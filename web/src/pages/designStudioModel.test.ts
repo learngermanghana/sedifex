@@ -1,7 +1,35 @@
 import { describe, expect, it } from 'vitest'
-import { blogShareLink, fresh, importDesign, makeLayer, template, templates, wrap } from './designStudioModel'
+import { applyBrand, textRuns, blogShareLink, fresh, importDesign, makeLayer, template, templates, wrap } from './designStudioModel'
 
 describe('local design documents',()=>{
+  it('uses real branding and does not invent a call to action for standalone cards',()=>{
+    const layers=template('News feature',{title:'Community event',brand:'My business',footer:'example.com · @mybusiness'})
+    expect(layers.some(l=>l.role==='footer'&&l.value==='example.com · @mybusiness')).toBe(true)
+    expect(layers.some(l=>l.value==='YOUR BUSINESS'||l.value==='Read the full story')).toBe(false)
+    const unbranded=template('Breaking news',{title:'Hello'})
+    expect(applyBrand(unbranded,'My business','example.com').find(l=>l.role==='footer')?.value).toBe('example.com')
+    expect(applyBrand(layers,'Other','other.com').find(l=>l.role==='footer')?.value).toBe('example.com · @mybusiness')
+  })
+  it('keeps both split photographs, masks and optional logo',()=>{
+    const photo='data:image/png;base64,AAAA',second='data:image/png;base64,BBBB'
+    const layers=template('Editorial split',{title:'Two views',image:photo,secondImage:second,logo:photo})
+    expect(layers.find(l=>l.mask==='left-diagonal')?.value).toBe(photo)
+    expect(layers.find(l=>l.mask==='right-diagonal')?.value).toBe(second)
+    expect(layers.find(l=>l.role==='logo')?.fit).toBe('contain')
+    expect(layers.some(l=>l.fade===1)).toBe(true)
+    expect(importDesign({...fresh(),layers}).layers).toHaveLength(layers.length)
+  })
+  it('highlights the selected phrase across wrapped lines, without changing other words',()=>{
+    const full='New business opens today'
+    expect(textRuns('New business','business opens',0,full)).toEqual([{text:'New ',highlight:false},{text:'business',highlight:true}])
+    expect(textRuns('opens today','business opens',13,full)).toEqual([{text:'opens',highlight:true},{text:' today',highlight:false}])
+    expect(textRuns('Today','today',0,'Today')).toEqual([{text:'Today',highlight:true}])
+  })
+  it('rejects invalid new text box styles while accepting legacy project files',()=>{
+    expect(()=>importDesign({...fresh(),layers:[{...makeLayer('text'),padding:500}]})).toThrow()
+    expect(()=>importDesign({...fresh(),layers:[{...makeLayer('text'),mask:'bad'}]})).toThrow()
+    expect(importDesign({...fresh(),layers:[makeLayer('text')]}).layers).toHaveLength(1)
+  })
   it('only adds a public article URL for published posts',()=>{
     expect(blogShareLink('store','hello world','published')).toBe('https://sedifex.com/public-blog/store/hello%20world')
     for(const status of ['draft','scheduled','archived',undefined]){
