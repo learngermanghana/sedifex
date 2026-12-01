@@ -1,10 +1,10 @@
 import { BarcodeFormat, QRCodeWriter } from '@zxing/library'
 
 export type Kind = 'text' | 'image' | 'shape' | 'qr'
-export type Layer = { id: string; kind: Kind; x: number; y: number; w: number; h: number; value: string; color: string; size: number; font: string; align: 'left'|'center'|'right'; rotation: number; zoom: number; cropX: number; cropY: number; brightness: number; contrast: number }
+export type Layer = { id: string; kind: Kind; x: number; y: number; w: number; h: number; value: string; color: string; size: number; font: string; align: 'left'|'center'|'right'; rotation: number; zoom: number; cropX: number; cropY: number; brightness: number; contrast: number; radius?: number; padding?: number; fill?: string; highlight?: string; highlightColor?: string; mask?: 'left-diagonal'|'right-diagonal'; fit?: 'cover'|'contain'; fade?: number; role?: 'brand'|'footer'|'headline'|'category'|'description'|'logo' }
 export type Design = { id: string; name: string; width: number; height: number; background: string; gradient: string; transparent: boolean; caption: string; link: string; layers: Layer[] }
 export const formats = [['Instagram square',1080,1080],['Instagram portrait',1080,1350],['Story / WhatsApp Status',1080,1920],['Facebook / blog share',1200,630],['YouTube thumbnail',1280,720]] as const
-export const templates = ['Editorial headline','News feature','Photo headline','Product promotion','Discount / sale','Event invitation','Service menu','Photo collage','Blank'] as const
+export const templates = ['Editorial headline','News feature','Photo headline','Product promotion','Discount / sale','Event invitation','Service menu','Photo collage','Blank','Breaking news','Editorial split','Feature portrait','Bold bulletin'] as const
 export const fonts = ['Arial','Georgia','Verdana','Trebuchet MS','Times New Roman','Courier New']
 export function blogShareLink(storeId:string,slug:string,status:unknown):string {
   return status==='published'&&slug.trim()
@@ -14,16 +14,24 @@ export function blogShareLink(storeId:string,slug:string,status:unknown):string 
 export const uid = () => crypto.randomUUID()
 export const clamp = (n:number,min:number,max:number) => Math.min(max,Math.max(min,n))
 export const makeLayer = (kind:Kind,x=.1,y=.1,w=.8,h=.2,value='',color='#743657',size=60):Layer => ({id:uid(),kind,x,y,w,h,value,color,size,font:'Arial',align:'center',rotation:0,zoom:1,cropX:0,cropY:0,brightness:100,contrast:100})
-export type Story = {title:string; description?:string; brand?:string; category?:string; link?:string; image?:string; price?:string}
+export type Story = {title:string; description?:string; brand?:string; category?:string; link?:string; image?:string; price?:string; secondImage?:string; logo?:string; footer?:string; accent?:string}
 export function template(name:typeof templates[number],s:Story={title:'Your headline'}):Layer[] {
   const t=(x:number,y:number,w:number,h:number,value:string,color='#30212c',size=60)=>makeLayer('text',x,y,w,h,value,color,size)
   const p=(x:number,y:number,w:number,h:number,value='')=>makeLayer('image',x,y,w,h,value)
   const b=(x:number,y:number,w:number,h:number,color:string)=>makeLayer('shape',x,y,w,h,'',color)
-  const brand=s.brand||'YOUR BUSINESS', category=s.category||'BUSINESS NEWS', desc=s.description||'Read the full story', footer=s.link||brand
+  const brand=s.brand||'', category=s.category||'BUSINESS NEWS', desc=s.description||'', footer=s.link||s.footer||brand
+  const accent=s.accent||'#a21840'
+  const title=(x:number,y:number,w:number,h:number,color:string,size:number)=>({...t(x,y,w,h,s.title,color,size),role:'headline' as const,highlightColor:accent})
+  const label=(x:number,y:number,w:number,h:number,value:string,color:string,size:number,role:Layer['role'])=>({...t(x,y,w,h,value,color,size),role})
+  const logo=s.logo?[{...p(.04,.035,.19,.10,s.logo),fit:'contain' as const,role:'logo' as const}]:[]
   switch(name){
-    case 'Editorial headline': return [p(.025,.025,.95,.58,s.image),b(.025,.62,.95,.28,'#fff8f2'),b(.04,.59,.45,.06,'#a21840'),t(.05,.595,.43,.045,category,'#ffffff',34),t(.06,.66,.88,.21,s.title,'#43162b',86),t(.04,.92,.92,.055,footer,'#ffffff',27)]
-    case 'News feature': return [b(0,0,1,.12,'#0c253b'),t(.04,.02,.92,.08,brand,'#ffffff',42),p(.04,.15,.92,.43,s.image),t(.04,.60,.92,.19,s.title,'#30212c',76),t(.04,.80,.92,.09,desc,'#743657',32),b(0,.91,1,.09,'#0c253b'),t(.04,.925,.92,.055,footer,'#ffffff',26)]
-    case 'Photo headline': return [p(0,0,1,.72,s.image),b(0,.62,1,.38,'#171b26'),t(.04,.64,.92,.06,category,'#e9bc5c',34),t(.04,.71,.92,.18,s.title,'#ffffff',82),t(.04,.92,.92,.05,footer,'#ffffff',27)]
+    case 'Editorial headline': return [p(0,0,1,.65,s.image),{...b(0,.43,1,.24,'#743657'),fade:1},{...b(.06,.56,.88,.34,'#fffaf7'),radius:65}, {...label(.56,.515,.38,.065,category,'#ffffff',31,'category'),fill:accent,radius:12,padding:8},title(.09,.61,.82,.25,'#43162b',86),label(.04,.925,.92,.05,footer,'#ffffff',27,'footer'),...logo]
+    case 'News feature': return [p(0,0,1,.55,s.image),{...label(.025,.485,.41,.075,category,'#ffffff',35,'category'),fill:accent,padding:9,radius:5},b(0,.56,1,.35,'#ffffff'),title(.055,.59,.89,desc ? .23 : .29,'#25212a',86),...(desc?[label(.05,.83,.9,.06,desc,'#743657',30,'description')]:[]),b(0,.91,1,.09,'#0c253b'),label(.04,.925,.92,.05,footer,'#ffffff',28,'footer'),...logo]
+    case 'Photo headline': return [p(0,0,1,1,s.image),{...b(0,.32,1,.68,'#171b26'),fade:1},label(.05,.64,.9,.06,category,'#e9bc5c',34,'category'),title(.05,.71,.9,.18,'#ffffff',82),label(.04,.92,.92,.05,footer,'#ffffff',27,'footer'),...logo]
+    case 'Breaking news': return [p(0,0,1,.52,s.image),{...label(0,.455,.43,.075,s.category||'NEWS ALERT','#ffffff',37,'category'),fill:accent,padding:8},b(0,.53,1,.38,'#ffffff'),title(.045,.55,.91,desc ? .25 : .34,'#25212a',95),...(desc?[label(.05,.81,.9,.075,desc,accent,32,'description')]:[]),b(0,.91,1,.09,accent),label(.045,.925,.91,.05,footer,'#ffffff',29,'footer'),...logo]
+    case 'Editorial split': return [{...p(0,0,.60,.60,s.image),mask:'left-diagonal'},{...p(.40,0,.60,.60,s.secondImage),mask:'right-diagonal'},{...b(0,.43,1,.20,'#743657'),fade:1},{...b(.06,.54,.88,.36,'#fffaf7'),radius:75},{...label(.56,.49,.38,.065,category,'#ffffff',31,'category'),fill:accent,padding:8},title(.09,.60,.82,.25,'#43162b',83),label(.04,.925,.92,.05,footer,'#ffffff',27,'footer'),...logo]
+    case 'Feature portrait': return [p(0,0,1,.64,s.image),{...b(0,.40,1,.26,'#172a42'),fade:1},{...b(.07,.59,.86,.30,'#fffaf7'),radius:80},label(.10,.61,.80,.06,category,accent,31,'category'),title(.10,.68,.80,.18,'#172a42',79),label(.04,.92,.92,.055,footer,'#ffffff',27,'footer'),...logo]
+    case 'Bold bulletin': return [p(0,0,1,.49,s.image),{...b(0,.40,1,.16,'#151923'),fade:1},{...label(.05,.46,.90,.09,category,'#ffffff',46,'category'),fill:accent,radius:20,padding:14},title(.05,.59,.90,.23,'#151923',100),...(desc?[{...label(.12,.82,.76,.07,desc,'#ffffff',33,'description'),fill:accent,radius:12,padding:6}]:[]),b(0,.92,1,.08,accent),label(.04,.935,.92,.045,footer,'#ffffff',26,'footer'),...logo]
     case 'Product promotion': return [p(.06,.04,.88,.51,s.image),t(.06,.56,.88,.075,'NEW ARRIVAL','#743657',34),t(.06,.64,.88,.13,s.title),t(.06,.78,.88,.10,s.price||'GHS 0.00','#743657',52),t(.06,.90,.88,.07,'SHOP NOW · '+footer,'#30212c',28)]
     case 'Discount / sale': return [b(.05,.05,.9,.9,'#173b31'),t(.1,.12,.8,.12,brand,'#ffffff',38),t(.1,.28,.8,.16,'SPECIAL OFFER','#ffffff',68),t(.1,.46,.8,.25,'30% OFF','#f9d78c',155),t(.1,.78,.8,.12,'Limited time only','#ffffff',44)]
     case 'Event invitation': return [b(.04,.04,.92,.92,'#efe3f4'),t(.12,.13,.76,.1,'YOU ARE INVITED','#6c467e',34),t(.1,.28,.8,.25,'Grand opening','#443252',94),t(.1,.58,.8,.14,'Date · Time · Venue','#443252',48),t(.1,.77,.8,.13,brand,'#6c467e',36)]
@@ -32,7 +40,7 @@ export function template(name:typeof templates[number],s:Story={title:'Your head
     default:return []
   }
 }
-export function fresh():Design{return {id:uid(),name:'Untitled design',width:1080,height:1080,background:'#743657',gradient:'',transparent:false,caption:'',link:'',layers:template('Editorial headline')}}
+export function fresh(brand:Story={title:'Your headline'}):Design{return {id:uid(),name:'Untitled design',width:1080,height:1080,background:'#743657',gradient:'',transparent:false,caption:'',link:'',layers:template('Editorial headline',brand)}}
 type RecordEntry={key:string;scope:string;design:Design;updated:number}
 function database():Promise<IDBDatabase>{return new Promise((resolve,reject)=>{const req=indexedDB.open('sedifex-design-studio',1);req.onupgradeneeded=()=>{const s=req.result.createObjectStore('projects',{keyPath:'key'});s.createIndex('scope','scope')};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);req.onblocked=()=>reject(new Error('Local database blocked'))})}
 let queue:Promise<unknown>=Promise.resolve()
@@ -52,16 +60,70 @@ export function wrap(ctx:Pick<CanvasRenderingContext2D,'measureText'>,value:stri
   for(const para of value.split('\n')){let line='';for(const word of para.split(/\s+/)){if(line&&ctx.measureText(line+' '+word).width>width){lines.push(line);line=''}if(ctx.measureText(word).width>width){if(line){lines.push(line);line=''}for(const ch of word){if(line&&ctx.measureText(line+ch).width>width){lines.push(line);line=''}line+=ch}}else line=line?line+' '+word:word}lines.push(line)}
   return lines
 }
+export function templateBackground(name:typeof templates[number]){
+  return name==='Editorial headline'||name==='Editorial split'?'#743657':name==='Photo headline'?'#171b26':name==='Feature portrait'?'#172a42':'#f4ede7'
+}
+export function applyBrand(layers:Layer[],name:string,footer:string):Layer[]{
+  return layers.map(l=>{
+    if(l.kind!=='text')return l
+    const placeholder=!l.value.trim()||/^your business$/i.test(l.value.trim())
+    if(!placeholder)return l
+    if(l.role==='footer')return {...l,value:footer||name}
+    if(l.role==='brand'||/^your business$/i.test(l.value.trim()))return {...l,value:name}
+    return l
+  })
+}
+export function textRuns(line:string,phrase:string,offset:number,fullText:string){
+  const text=fullText.toLowerCase(),needle=phrase.trim().replace(/\s+/g,' ').toLowerCase()
+  if(!needle)return [{text:line,highlight:false}]
+  const runs:{text:string;highlight:boolean}[]=[]
+  let i=0
+  while(i<line.length){
+    const position=offset+i
+    let highlighted=false
+    let match=text.indexOf(needle)
+    while(match!==-1&&match<=position){
+      if(position<match+needle.length){highlighted=true;break}
+      match=text.indexOf(needle,match+Math.max(1,needle.length))
+    }
+    const last=runs[runs.length-1]
+    if(last&&last.highlight===highlighted)last.text+=line[i]
+    else runs.push({text:line[i],highlight:highlighted})
+    i++
+  }
+  return runs
+}
+function roundedPath(ctx:CanvasRenderingContext2D,w:number,h:number,r:number){
+  const radius=Math.max(0,Math.min(r,w/2,h/2))
+  ctx.beginPath();ctx.moveTo(radius,0);ctx.lineTo(w-radius,0);ctx.quadraticCurveTo(w,0,w,radius);ctx.lineTo(w,h-radius);ctx.quadraticCurveTo(w,h,w-radius,h);ctx.lineTo(radius,h);ctx.quadraticCurveTo(0,h,0,h-radius);ctx.lineTo(0,radius);ctx.quadraticCurveTo(0,0,radius,0);ctx.closePath()
+}
 export async function draw(canvas:HTMLCanvasElement,d:Design,preview=false){
   canvas.width=d.width;canvas.height=d.height;const ctx=canvas.getContext('2d');if(!ctx)throw new Error('Canvas unavailable')
   if(!d.transparent){ctx.fillStyle=d.background;if(d.gradient){const g=ctx.createLinearGradient(0,0,d.width,d.height);g.addColorStop(0,d.background);g.addColorStop(1,d.gradient);ctx.fillStyle=g}ctx.fillRect(0,0,d.width,d.height)}
   let overflow=false
   for(const l of d.layers){const x=l.x*d.width,y=l.y*d.height,w=l.w*d.width,h=l.h*d.height
-    ctx.save();ctx.translate(x+w/2,y+h/2);ctx.rotate(l.rotation*Math.PI/180);ctx.translate(-w/2,-h/2);ctx.beginPath();ctx.rect(0,0,w,h);ctx.clip()
-    if(l.kind==='shape'){ctx.fillStyle=l.color;ctx.fillRect(0,0,w,h)}
-    else if(l.kind==='image'){if(l.value){const img=await imageFrom(l.value);const scale=Math.max(w/img.width,h/img.height)*l.zoom,iw=img.width*scale,ih=img.height*scale;ctx.filter='brightness('+l.brightness+'%) contrast('+l.contrast+'%)';ctx.drawImage(img,(w-iw)*(l.cropX+1)/2,(h-ih)*(l.cropY+1)/2,iw,ih)}else if(preview){ctx.fillStyle='#ded7d6';ctx.fillRect(0,0,w,h);ctx.fillStyle='#625761';ctx.font='28px Arial';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('Add photo',w/2,h/2,Math.max(1,w-12))}}
+    ctx.save();ctx.translate(x+w/2,y+h/2);ctx.rotate(l.rotation*Math.PI/180);ctx.translate(-w/2,-h/2);roundedPath(ctx,w,h,l.radius||0);ctx.clip();if(l.mask){ctx.beginPath();if(l.mask==='left-diagonal'){ctx.moveTo(0,0);ctx.lineTo(w,0);ctx.lineTo(w*2/3,h);ctx.lineTo(0,h)}else{ctx.moveTo(w/3,0);ctx.lineTo(w,0);ctx.lineTo(w,h);ctx.lineTo(0,h)}ctx.closePath();ctx.clip()}
+    if(l.kind==='shape'){if(l.fade){const g=ctx.createLinearGradient(0,0,0,h);g.addColorStop(0,l.color+'00');g.addColorStop(1,l.color+Math.round(l.fade*255).toString(16).padStart(2,'0'));ctx.fillStyle=g}else ctx.fillStyle=l.color;ctx.fillRect(0,0,w,h)}
+    else if(l.kind==='image'){if(l.value){const img=await imageFrom(l.value);const scale=(l.fit==='contain'?Math.min(w/img.width,h/img.height):Math.max(w/img.width,h/img.height))*l.zoom,iw=img.width*scale,ih=img.height*scale;ctx.filter='brightness('+l.brightness+'%) contrast('+l.contrast+'%)';ctx.drawImage(img,(w-iw)*(l.cropX+1)/2,(h-ih)*(l.cropY+1)/2,iw,ih)}else if(preview){ctx.fillStyle='#ded7d6';ctx.fillRect(0,0,w,h);ctx.fillStyle='#625761';ctx.font='28px Arial';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('Add photo',w/2,h/2,Math.max(1,w-12))}}
     else if(l.kind==='qr'){if(l.value){const s=Math.floor(Math.min(w,h));if(s<64)overflow=true;else{const m=new QRCodeWriter().encode(l.value,BarcodeFormat.QR_CODE,s,s);ctx.fillStyle='#ffffff';ctx.fillRect((w-s)/2,(h-s)/2,s,s);ctx.fillStyle='#000000';for(let yy=0;yy<m.getHeight();yy++)for(let xx=0;xx<m.getWidth();xx++)if(m.get(xx,yy))ctx.fillRect((w-s)/2+xx,(h-s)/2+yy,1,1)}}}
-    else{let size=l.size;let rows:string[]=[];for(;size>=12;size-=2){ctx.font='700 '+size+'px "'+l.font+'"';rows=wrap(ctx,l.value,Math.max(1,w-12));if(rows.length*size*1.2<=h)break}size=Math.max(12,size);ctx.font='700 '+size+'px "'+l.font+'"';rows=wrap(ctx,l.value,Math.max(1,w-12));if(rows.length*size*1.2>h)overflow=true;ctx.textAlign=l.align;ctx.textBaseline='middle';ctx.fillStyle=l.color;const tx=l.align==='left'?6:l.align==='right'?w-6:w/2;rows.forEach((row,i)=>ctx.fillText(row,tx,h/2+(i-(rows.length-1)/2)*size*1.2,Math.max(1,w-12)))}
+    else{
+      if(l.fill){ctx.fillStyle=l.fill;ctx.fillRect(0,0,w,h)}
+      const pad=Math.min(l.padding??8,w/3,h/3),innerW=Math.max(1,w-pad*2),innerH=Math.max(1,h-pad*2)
+      let size=l.size;let rows:string[]=[]
+      for(;size>=12;size-=2){ctx.font='700 '+size+'px "'+l.font+'"';rows=wrap(ctx,l.value,innerW);if(rows.length*size*1.16<=innerH)break}
+      size=Math.max(12,size);ctx.font='700 '+size+'px "'+l.font+'"';rows=wrap(ctx,l.value,innerW)
+      if(rows.length*size*1.16>innerH)overflow=true
+      ctx.textAlign='left';ctx.textBaseline='middle'
+      const normalized=l.value.replace(/\s+/g,' ').trim();let cursor=0
+      rows.forEach((row,i)=>{
+        const rowWidth=ctx.measureText(row).width
+        let tx=l.align==='left'?pad:l.align==='right'?w-pad-rowWidth:(w-rowWidth)/2
+        const y=h/2+(i-(rows.length-1)/2)*size*1.16
+        while(normalized[cursor]===' ')cursor++
+        for(const run of textRuns(row,l.highlight||'',cursor,normalized)){ctx.fillStyle=run.highlight?l.highlightColor||l.color:l.color;ctx.fillText(run.text,tx,y);tx+=ctx.measureText(run.text).width}
+        cursor+=row.length
+      })
+    }
     ctx.restore()
   }
   return overflow
@@ -75,6 +137,7 @@ export function importDesign(value:unknown):Design{
   const color=(v:unknown)=>typeof v==='string'&&/^#[0-9a-f]{6}$/i.test(v)
   if(!str(d.name,100)||!num(d.width,320,3000)||!num(d.height,320,3000)||!color(d.background)||!(d.gradient===''||color(d.gradient))||typeof d.transparent!=='boolean'||!str(d.caption,5000)||!str(d.link,2000)||!Array.isArray(d.layers)||d.layers.length>40)throw new Error('Invalid project settings')
   for(const l of d.layers){if(!l||!['text','image','shape','qr'].includes(l.kind)||!str(l.value,l.kind==='image'?12_000_000:5000)||!color(l.color)||!num(l.x,0,1)||!num(l.y,0,1)||!num(l.w,.03,1)||!num(l.h,.03,1)||l.x+l.w>1.001||l.y+l.h>1.001||!num(l.size,12,200)||!fonts.includes(l.font)||!['left','center','right'].includes(l.align)||!num(l.rotation,-180,180)||!num(l.zoom,1,3)||!num(l.cropX,-1,1)||!num(l.cropY,-1,1)||!num(l.brightness,30,200)||!num(l.contrast,30,200))throw new Error('Invalid layer settings')
+    if((l.radius!==undefined&&!num(l.radius,0,300))||(l.padding!==undefined&&!num(l.padding,0,150))||(l.fill!==undefined&&l.fill!==''&&!color(l.fill))||(l.highlight!==undefined&&!str(l.highlight,500))||(l.highlightColor!==undefined&&!color(l.highlightColor))||(l.fade!==undefined&&!num(l.fade,0,1))||(l.mask!==undefined&&!['left-diagonal','right-diagonal'].includes(l.mask))||(l.fit!==undefined&&!['cover','contain'].includes(l.fit))||(l.role!==undefined&&!['brand','footer','headline','category','description','logo'].includes(l.role)))throw new Error('Invalid layer style')
     if(l.kind==='image'&&l.value&&!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(l.value))throw new Error('Only local embedded images are supported');if(l.kind==='qr'&&l.value.length>500)throw new Error('QR text too long')}
   return {...d,id:uid(),layers:d.layers.map(l=>({...l,id:uid()}))}
 }
