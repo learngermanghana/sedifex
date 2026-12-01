@@ -1,7 +1,8 @@
 import { BarcodeFormat, QRCodeWriter } from '@zxing/library'
 
 export type Kind = 'text' | 'image' | 'shape' | 'qr'
-export type Layer = { id: string; kind: Kind; x: number; y: number; w: number; h: number; value: string; color: string; size: number; font: string; align: 'left'|'center'|'right'; rotation: number; zoom: number; cropX: number; cropY: number; brightness: number; contrast: number; radius?: number; padding?: number; fill?: string; highlight?: string; highlightColor?: string; mask?: 'left-diagonal'|'right-diagonal'; fit?: 'cover'|'contain'; fade?: number; role?: 'brand'|'footer'|'headline'|'category'|'description'|'logo' }
+export type TextColorSpan = { start:number; end:number; color:string }
+export type Layer = { id: string; kind: Kind; x: number; y: number; w: number; h: number; value: string; color: string; size: number; font: string; align: 'left'|'center'|'right'; rotation: number; zoom: number; cropX: number; cropY: number; brightness: number; contrast: number; radius?: number; padding?: number; fill?: string; highlight?: string; highlightColor?: string; textColors?: TextColorSpan[]; mask?: 'left-diagonal'|'right-diagonal'; fit?: 'cover'|'contain'; fade?: number; role?: 'brand'|'footer'|'headline'|'category'|'description'|'logo' }
 export type Design = { id: string; name: string; width: number; height: number; background: string; gradient: string; transparent: boolean; caption: string; link: string; layers: Layer[] }
 export const formats = [['Instagram square',1080,1080],['Instagram portrait',1080,1350],['Story / WhatsApp Status',1080,1920],['Facebook / blog share',1200,630],['YouTube thumbnail',1280,720]] as const
 export const templates = ['Editorial headline','News feature','Photo headline','Product promotion','Discount / sale','Event invitation','Service menu','Photo collage','Blank','Breaking news','Editorial split','Feature portrait','Bold bulletin'] as const
@@ -55,10 +56,85 @@ export async function localImage(blob:Blob){
   try{const img=await imageFrom(url);if(img.width*img.height>40_000_000)throw new Error('Resize this large image first.');const scale=Math.min(1,1800/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.width*scale));c.height=Math.max(1,Math.round(img.height*scale));const ctx=c.getContext('2d');if(!ctx)throw new Error('Canvas unavailable.');ctx.drawImage(img,0,0,c.width,c.height);return c.toDataURL('image/webp',.88)}finally{URL.revokeObjectURL(url)}
 }
 export async function remoteImage(url:string){const parsed=new URL(url,window.location.origin);if(!['https:','http:'].includes(parsed.protocol))throw new Error('Unsupported image URL');const response=await fetch(parsed,{credentials:'omit',referrerPolicy:'no-referrer'});if(!response.ok)throw new Error('Cannot read existing image');return localImage(await response.blob())}
-export function wrap(ctx:Pick<CanvasRenderingContext2D,'measureText'>,value:string,width:number){
-  const lines:string[]=[]
-  for(const para of value.split('\n')){let line='';for(const word of para.split(/\s+/)){if(line&&ctx.measureText(line+' '+word).width>width){lines.push(line);line=''}if(ctx.measureText(word).width>width){if(line){lines.push(line);line=''}for(const ch of word){if(line&&ctx.measureText(line+ch).width>width){lines.push(line);line=''}line+=ch}}else line=line?line+' '+word:word}lines.push(line)}
+// Source offsets are UTF-16 indices, matching textarea selectionStart/selectionEnd.
+export type MappedLine = { text:string; offsets:number[] }
+export function wrapMapped(ctx:Pick<CanvasRenderingContext2D,'measureText'>,value:string,width:number):MappedLine[]{
+  const lines:MappedLine[]=[]
+  let paragraphStart=0
+  for(const paragraph of value.split('\n')){
+    let text='',offsets:number[]=[]
+    const flush=()=>{lines.push({text,offsets});text='';offsets=[]}
+    for(const match of paragraph.matchAll(/\S+/g)){
+      const word=match[0],start=paragraphStart+(match.index??0)
+      if(text&&ctx.measureText(text+' '+word).width>width)flush()
+      if(ctx.measureText(word).width>width){
+        if(text)flush()
+        let index=start
+        for(const ch of word){
+          if(text&&ctx.measureText(text+ch).width>width)flush()
+          text+=ch
+          for(let j=0;j<ch.length;j++)offsets.push(index+j)
+          index+=ch.length
+        }
+      }else{
+        if(text){text+=' ';offsets.push(start-1)}
+        text+=word
+        for(let j=0;j<word.length;j++)offsets.push(start+j)
+      }
+    }
+    flush();paragraphStart+=paragraph.length+1
+  }
   return lines
+}
+export function wrap(ctx:Pick<CanvasRenderingContext2D,'measureText'>,value:string,width:number){
+  return wrapMapped(ctx,value,width).map(line=>line.text)
+}
+function compressColors(colors:(string|undefined)[]):TextColorSpan[]{
+  const spans:TextColorSpan[]=[]
+  for(let i=0;i<colors.length;i++){
+    const color=colors[i];if(!color)continue
+    const last=spans[spans.length-1]
+    if(last&&last.end===i&&last.color===color)last.end=i+1
+    else spans.push({start:i,end:i+1,color})
+  }
+  return spans
+}
+function expandColors(layer:Pick<Layer,'value'|'textColors'|'highlight'|'highlightColor'|'color'>):(string|undefined)[]{
+  const colors=Array<string|undefined>(layer.value.length).fill(undefined)
+  if(layer.textColors!==undefined){
+    for(const span of layer.textColors)for(let i=Math.max(0,span.start);i<Math.min(layer.value.length,span.end);i++)colors[i]=span.color
+  }else if(layer.highlight?.trim()){
+    const escaped=layer.highlight.trim().split(/\s+/).map(word=>word.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('\\s+')
+    for(const match of layer.value.matchAll(new RegExp(escaped,'giu'))){
+      const start=match.index??0
+      for(let i=start;i<start+match[0].length;i++)colors[i]=layer.highlightColor||layer.color
+    }
+  }
+  return colors
+}
+export function selectedTextColor(layer:Layer,start:number,end:number,color?:string):TextColorSpan[]{
+  const colors=expandColors(layer)
+  for(let i=Math.max(0,start);i<Math.min(end,colors.length);i++)colors[i]=color
+  return compressColors(colors)
+}
+// Preserve formatting before and after a contiguous edit; newly typed text
+// uses the base colour unless explicitly formatted by the user.
+export function editTextColors(layer:Layer,next:string):TextColorSpan[]{
+  const old=layer.value,colors=expandColors(layer)
+  let prefix=0,suffix=0
+  while(prefix<old.length&&prefix<next.length&&old[prefix]===next[prefix])prefix++
+  while(suffix<old.length-prefix&&suffix<next.length-prefix&&old[old.length-1-suffix]===next[next.length-1-suffix])suffix++
+  return compressColors([...colors.slice(0,prefix),...Array<string|undefined>(next.length-prefix-suffix).fill(undefined),...(suffix?colors.slice(old.length-suffix):[])])
+}
+export function coloredRuns(line:MappedLine,layer:Layer,colors=expandColors(layer)){
+  const runs:{text:string;color:string}[]=[]
+  for(let i=0;i<line.text.length;i++){
+    const color=colors[line.offsets[i]]||layer.color
+    const last=runs[runs.length-1]
+    if(last&&last.color===color)last.text+=line.text[i]
+    else runs.push({text:line.text[i],color})
+  }
+  return runs
 }
 export function templateBackground(name:typeof templates[number]){
   return name==='Editorial headline'||name==='Editorial split'?'#743657':name==='Photo headline'?'#171b26':name==='Feature portrait'?'#172a42':'#f4ede7'
@@ -105,19 +181,18 @@ export async function draw(canvas:HTMLCanvasElement,d:Design,preview=false){
     else{
       if(l.fill){ctx.fillStyle=l.fill;ctx.fillRect(0,0,w,h)}
       const pad=Math.min(l.padding??8,w/3,h/3),innerW=Math.max(1,w-pad*2),innerH=Math.max(1,h-pad*2)
-      let size=l.size;let rows:string[]=[]
-      for(;size>=12;size-=2){ctx.font='700 '+size+'px "'+l.font+'"';rows=wrap(ctx,l.value,innerW);if(rows.length*size*1.16<=innerH)break}
-      size=Math.max(12,size);ctx.font='700 '+size+'px "'+l.font+'"';rows=wrap(ctx,l.value,innerW)
+      let size=l.size;let rows:MappedLine[]=[]
+      for(;size>=12;size-=2){ctx.font='700 '+size+'px "'+l.font+'"';rows=wrapMapped(ctx,l.value,innerW);if(rows.length*size*1.16<=innerH)break}
+      size=Math.max(12,size);ctx.font='700 '+size+'px "'+l.font+'"';rows=wrapMapped(ctx,l.value,innerW)
       if(rows.length*size*1.16>innerH)overflow=true
       ctx.textAlign='left';ctx.textBaseline='middle'
-      const normalized=l.value.replace(/\s+/g,' ').trim();let cursor=0
+      const colors=expandColors(l)
       rows.forEach((row,i)=>{
-        const rowWidth=ctx.measureText(row).width
+        const rowWidth=ctx.measureText(row.text).width
         let tx=l.align==='left'?pad:l.align==='right'?w-pad-rowWidth:(w-rowWidth)/2
         const y=h/2+(i-(rows.length-1)/2)*size*1.16
-        while(normalized[cursor]===' ')cursor++
-        for(const run of textRuns(row,l.highlight||'',cursor,normalized)){ctx.fillStyle=run.highlight?l.highlightColor||l.color:l.color;ctx.fillText(run.text,tx,y);tx+=ctx.measureText(run.text).width}
-        cursor+=row.length
+        const baseX=tx;let painted=''
+        for(const run of coloredRuns(row,l,colors)){ctx.fillStyle=run.color;ctx.fillText(run.text,baseX+ctx.measureText(painted).width,y);painted+=run.text}
       })
     }
     ctx.restore()
@@ -134,6 +209,14 @@ export function importDesign(value:unknown):Design{
   if(!str(d.name,100)||!num(d.width,320,3000)||!num(d.height,320,3000)||!color(d.background)||!(d.gradient===''||color(d.gradient))||typeof d.transparent!=='boolean'||!str(d.caption,5000)||!str(d.link,2000)||!Array.isArray(d.layers)||d.layers.length>40)throw new Error('Invalid project settings')
   for(const l of d.layers){if(!l||!['text','image','shape','qr'].includes(l.kind)||!str(l.value,l.kind==='image'?12_000_000:5000)||!color(l.color)||!num(l.x,0,1)||!num(l.y,0,1)||!num(l.w,.03,1)||!num(l.h,.03,1)||l.x+l.w>1.001||l.y+l.h>1.001||!num(l.size,12,200)||!fonts.includes(l.font)||!['left','center','right'].includes(l.align)||!num(l.rotation,-180,180)||!num(l.zoom,1,3)||!num(l.cropX,-1,1)||!num(l.cropY,-1,1)||!num(l.brightness,30,200)||!num(l.contrast,30,200))throw new Error('Invalid layer settings')
     if((l.radius!==undefined&&!num(l.radius,0,300))||(l.padding!==undefined&&!num(l.padding,0,150))||(l.fill!==undefined&&l.fill!==''&&!color(l.fill))||(l.highlight!==undefined&&!str(l.highlight,500))||(l.highlightColor!==undefined&&!color(l.highlightColor))||(l.fade!==undefined&&!num(l.fade,0,1))||(l.mask!==undefined&&!['left-diagonal','right-diagonal'].includes(l.mask))||(l.fit!==undefined&&!['cover','contain'].includes(l.fit))||(l.role!==undefined&&!['brand','footer','headline','category','description','logo'].includes(l.role)))throw new Error('Invalid layer style')
+    if(l.textColors!==undefined){
+      if(l.kind!=='text'||!Array.isArray(l.textColors)||l.textColors.length>5000)throw new Error('Invalid text colours')
+      let previousEnd=0
+      for(const span of l.textColors){
+        if(!span||!Number.isInteger(span.start)||!Number.isInteger(span.end)||span.start<previousEnd||span.end<=span.start||span.end>l.value.length||!color(span.color))throw new Error('Invalid text colour range')
+        previousEnd=span.end
+      }
+    }
     if(l.kind==='image'&&l.value&&!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(l.value))throw new Error('Only local embedded images are supported');if(l.kind==='qr'&&l.value.length>500)throw new Error('QR text too long')}
   return {...d,id:uid(),layers:d.layers.map(l=>({...l,id:uid()}))}
 }
