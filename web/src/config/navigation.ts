@@ -40,6 +40,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'automations', label: 'Automations', type: 'module', target: '/settings/automations', rolesAllowed: ['owner'], sortOrder: 59.5 },
   { id: 'blog', label: 'Blog', type: 'module', target: '/blog', rolesAllowed: ['owner', 'staff'], sortOrder: 60 },
   { id: 'promo', label: 'Promo', type: 'module', target: '/promo', parentTarget: '/settings/integrations/website', hideFromPrimaryNav: true, rolesAllowed: ['owner', 'staff'], sortOrder: 61.1 },
+  { id: 'design-studio', label: 'Design Studio', type: 'module', target: '/design-studio', rolesAllowed: ['owner', 'staff'], sortOrder: 60.6 },
   { id: 'media-library', label: 'Media Manager', type: 'module', target: '/media-library', rolesAllowed: ['owner', 'staff'], sortOrder: 60.5 },
   { id: 'gallery', label: 'Gallery', type: 'module', target: '/gallery', parentTarget: '/settings/integrations/website', hideFromPrimaryNav: true, rolesAllowed: ['owner', 'staff'], sortOrder: 61.2 },
   { id: 'website-hero-slides', label: 'Website Hero Slides', type: 'module', target: '/website-hero-slides', parentTarget: '/settings/integrations/website', hideFromPrimaryNav: true, rolesAllowed: ['owner', 'staff'], sortOrder: 61.3 },
@@ -130,7 +131,7 @@ export function resolveNavigation(input: NavigationResolverInput): NavItem[] {
     if (!item.rolesAllowed.includes(role)) return false
     if (item.industries && !item.industries.includes(workspaceProfile.industry)) return false
     if (item.hideFromPrimaryNav) return false
-    if (!['account', 'settlement', 'inventory'].includes(item.id) && !enabledModules.has(item.id)) return false
+    if (!['account', 'settlement', 'inventory', 'design-studio'].includes(item.id) && !enabledModules.has(item.id)) return false
     return hasPermissions(item.requiredPermissions, grantedPermissions)
   }).map(item => {
     const customLabel = workspaceProfile.customLabels?.[item.target]?.trim()
