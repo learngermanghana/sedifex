@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { INDUSTRY_ENABLED_MODULE_PRESETS, resolveNavigation } from './navigation'
 
 describe('resolveNavigation', () => {
+  it('makes the free local Design Studio available to owners and staff in every industry', () => {
+    for (const industry of ['shop', 'travel', 'ngo', 'school', 'event', 'cleaning'] as const) {
+      for (const role of ['owner','staff'] as const) {
+        expect(resolveNavigation({role,workspaceProfile:{industry,labelPolicy:'shared',enabledModules:['dashboard']}}).find(item=>item.id==='design-studio')).toMatchObject({target:'/design-studio'})
+      }
+    }
+  })
   it('shows a staff-only read-only Inventory link without enabling item editing', () => {
     for (const industry of ['shop', 'travel', 'ngo', 'school', 'event', 'cleaning'] as const) {
       const workspaceProfile = { industry, labelPolicy: 'shared' as const, enabledModules: ['sell'] }
@@ -61,7 +68,7 @@ describe('resolveNavigation', () => {
       },
     })
 
-    expect(items.map(item => item.id)).toEqual(['dashboard', 'products', 'sell', 'settlement', 'account'])
+    expect(items.map(item => item.id)).toEqual(['dashboard', 'products', 'sell', 'settlement', 'design-studio', 'account'])
   })
 
   it('applies industry preset aliases, module toggles, custom items, role and permissions', () => {
@@ -95,7 +102,7 @@ describe('resolveNavigation', () => {
       },
     })
 
-    expect(items.map(item => item.id)).toEqual(['reports', 'inventory', 'sell', 'customers', 'blog'])
+    expect(items.map(item => item.id)).toEqual(['reports', 'inventory', 'sell', 'customers', 'blog', 'design-studio'])
     expect(items.find(item => item.id === 'customers')?.label).toBe('Customers')
   })
 
@@ -126,7 +133,7 @@ describe('resolveNavigation', () => {
       },
     })
 
-    expect(items.map(item => item.id)).toEqual(['inventory'])
+    expect(items.map(item => item.id)).toEqual(['inventory', 'design-studio'])
   })
 
   it('keeps signup presets focused on the selected business type', () => {
@@ -189,7 +196,7 @@ describe('resolveNavigation', () => {
     ])
     expect(owner.map(item => item.id)).toEqual([
       'dashboard', 'products', 'customers', 'bookings', 'upcoming-events',
-      'invoices', 'expenses', 'reports', 'settlement', 'account',
+      'invoices', 'design-studio', 'expenses', 'reports', 'settlement', 'account',
     ])
     expect(owner.find(item => item.id === 'products')).toMatchObject({ label: 'Services & Pricing', target: '/products' })
     expect(owner.find(item => item.id === 'customers')).toMatchObject({ label: 'Clients', target: '/customers' })
@@ -202,7 +209,7 @@ describe('resolveNavigation', () => {
       workspaceProfile: { industry: 'cleaning', labelPolicy: 'industry_aliases' },
     })
     expect(staff.map(item => item.id)).toEqual([
-      'inventory', 'customers', 'bookings', 'upcoming-events', 'invoices', 'expenses', 'reports',
+      'inventory', 'customers', 'bookings', 'upcoming-events', 'invoices', 'design-studio', 'expenses', 'reports',
     ])
   })
 
@@ -215,7 +222,7 @@ describe('resolveNavigation', () => {
         customLabels: { '/customers': 'Property clients' },
       },
     })
-    expect(owner.map(item => item.id)).toEqual(['customers', 'bookings', 'bulk-email', 'settlement', 'account'])
+    expect(owner.map(item => item.id)).toEqual(['customers', 'bookings', 'design-studio', 'bulk-email', 'settlement', 'account'])
     expect(owner.find(item => item.id === 'customers')?.label).toBe('Property clients')
   })
 
