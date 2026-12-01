@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import SafeFirebaseImage from '../components/SafeFirebaseImage'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import './BlogPage.css'
@@ -724,6 +725,7 @@ export default function BlogPage() {
                     </div>
                   </div>
                   <div className="blog-post-item__actions">
+                    {post.status === 'published' && post.slug ? <Link className="button button--ghost" to={'/design-studio?post=' + encodeURIComponent(post.id)}>Create social graphic</Link> : null}
                     {post.status !== 'published' ? <button className="button button--ghost" onClick={() => void publishPost(post.id)}>Publish</button> : null}
                     <button onClick={() => editPost(post)}>Edit</button>
                     <button className="button button--ghost" onClick={() => void archivePost(post.id)}>Archive</button>

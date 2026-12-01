@@ -72,7 +72,7 @@ const NAV_GROUPS: Array<{ id: NavGroupId; label: string; itemIds: string[] }> = 
   {
     id: 'website',
     label: 'Website',
-    itemIds: ['integrations', 'media-library', 'blog', 'bulk-email', 'bulk-messaging', 'automations'],
+    itemIds: ['integrations', 'media-library', 'design-studio', 'blog', 'bulk-email', 'bulk-messaging', 'automations'],
   },
   {
     id: 'manage',
