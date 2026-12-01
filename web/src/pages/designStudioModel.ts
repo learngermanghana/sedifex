@@ -25,17 +25,17 @@ export function template(name:typeof templates[number],s:Story={title:'Your head
   const label=(x:number,y:number,w:number,h:number,value:string,color:string,size:number,role:Layer['role'])=>({...t(x,y,w,h,value,color,size),role})
   const logo=s.logo?[{...p(.04,.035,.19,.10,s.logo),fit:'contain' as const,role:'logo' as const}]:[]
   switch(name){
-    case 'Editorial headline': return [p(0,0,1,.65,s.image),{...b(0,.43,1,.24,'#743657'),fade:1},{...b(.06,.56,.88,.34,'#fffaf7'),radius:65}, {...label(.56,.515,.38,.065,category,'#ffffff',31,'category'),fill:accent,radius:12,padding:8},title(.09,.61,.82,.25,'#43162b',86),label(.04,.925,.92,.05,footer,'#ffffff',27,'footer'),...logo]
+    case 'Editorial headline': return [p(0,0,1,.65,s.image),{...b(0,.43,1,.24,'#743657'),fade:1},{...b(.06,.56,.88,.34,'#fffaf7'),radius:65}, {...label(.56,.515,.38,.065,category,'#ffffff',31,'category'),fill:accent,radius:12,padding:8},title(.09,.61,.82,desc ? .19 : .25,'#43162b',86),...(desc?[label(.10,.81,.80,.055,desc,'#743657',30,'description')]:[]),label(.04,.925,.92,.05,footer,'#ffffff',27,'footer'),...logo]
     case 'News feature': return [p(0,0,1,.55,s.image),{...label(.025,.485,.41,.075,category,'#ffffff',35,'category'),fill:accent,padding:9,radius:5},b(0,.56,1,.35,'#ffffff'),title(.055,.59,.89,desc ? .23 : .29,'#25212a',86),...(desc?[label(.05,.83,.9,.06,desc,'#743657',30,'description')]:[]),b(0,.91,1,.09,'#0c253b'),label(.04,.925,.92,.05,footer,'#ffffff',28,'footer'),...logo]
     case 'Photo headline': return [p(0,0,1,1,s.image),{...b(0,.32,1,.68,'#171b26'),fade:1},label(.05,.64,.9,.06,category,'#e9bc5c',34,'category'),title(.05,.71,.9,.18,'#ffffff',82),label(.04,.92,.92,.05,footer,'#ffffff',27,'footer'),...logo]
     case 'Breaking news': return [p(0,0,1,.52,s.image),{...label(0,.455,.43,.075,s.category||'NEWS ALERT','#ffffff',37,'category'),fill:accent,padding:8},b(0,.53,1,.38,'#ffffff'),title(.045,.55,.91,desc ? .25 : .34,'#25212a',95),...(desc?[label(.05,.81,.9,.075,desc,accent,32,'description')]:[]),b(0,.91,1,.09,accent),label(.045,.925,.91,.05,footer,'#ffffff',29,'footer'),...logo]
     case 'Editorial split': return [{...p(0,0,.60,.60,s.image),mask:'left-diagonal'},{...p(.40,0,.60,.60,s.secondImage),mask:'right-diagonal'},{...b(0,.43,1,.20,'#743657'),fade:1},{...b(.06,.54,.88,.36,'#fffaf7'),radius:75},{...label(.56,.49,.38,.065,category,'#ffffff',31,'category'),fill:accent,padding:8},title(.09,.60,.82,.25,'#43162b',83),label(.04,.925,.92,.05,footer,'#ffffff',27,'footer'),...logo]
     case 'Feature portrait': return [p(0,0,1,.64,s.image),{...b(0,.40,1,.26,'#172a42'),fade:1},{...b(.07,.59,.86,.30,'#fffaf7'),radius:80},label(.10,.61,.80,.06,category,accent,31,'category'),title(.10,.68,.80,.18,'#172a42',79),label(.04,.92,.92,.055,footer,'#ffffff',27,'footer'),...logo]
     case 'Bold bulletin': return [p(0,0,1,.49,s.image),{...b(0,.40,1,.16,'#151923'),fade:1},{...label(.05,.46,.90,.09,category,'#ffffff',46,'category'),fill:accent,radius:20,padding:14},title(.05,.59,.90,.23,'#151923',100),...(desc?[{...label(.12,.82,.76,.07,desc,'#ffffff',33,'description'),fill:accent,radius:12,padding:6}]:[]),b(0,.92,1,.08,accent),label(.04,.935,.92,.045,footer,'#ffffff',26,'footer'),...logo]
-    case 'Product promotion': return [p(.06,.04,.88,.51,s.image),t(.06,.56,.88,.075,'NEW ARRIVAL','#743657',34),t(.06,.64,.88,.13,s.title),t(.06,.78,.88,.10,s.price||'GHS 0.00','#743657',52),t(.06,.90,.88,.07,'SHOP NOW · '+footer,'#30212c',28)]
-    case 'Discount / sale': return [b(.05,.05,.9,.9,'#173b31'),t(.1,.12,.8,.12,brand,'#ffffff',38),t(.1,.28,.8,.16,'SPECIAL OFFER','#ffffff',68),t(.1,.46,.8,.25,'30% OFF','#f9d78c',155),t(.1,.78,.8,.12,'Limited time only','#ffffff',44)]
-    case 'Event invitation': return [b(.04,.04,.92,.92,'#efe3f4'),t(.12,.13,.76,.1,'YOU ARE INVITED','#6c467e',34),t(.1,.28,.8,.25,'Grand opening','#443252',94),t(.1,.58,.8,.14,'Date · Time · Venue','#443252',48),t(.1,.77,.8,.13,brand,'#6c467e',36)]
-    case 'Service menu': return [b(0,0,1,.2,'#78573d'),t(.06,.04,.88,.12,'OUR SERVICES','#ffffff',72),t(.08,.28,.84,.48,'Service one\nService two\nService three','#30212c',56),t(.08,.81,.84,.12,'BOOK NOW · '+brand,'#78573d',36)]
+    case 'Product promotion': return [p(.06,.04,.88,.51,s.image),t(.06,.56,.88,.075,'NEW ARRIVAL','#743657',34),title(.06,.64,.88,.13,'#30212c',60),t(.06,.78,.88,.10,s.price||'GHS 0.00','#743657',52),label(.06,.90,.88,.07,footer,'#30212c',28,'footer'),...logo]
+    case 'Discount / sale': return [b(.05,.05,.9,.9,'#173b31'),label(.1,.12,.8,.12,brand,'#ffffff',38,'brand'),t(.1,.28,.8,.16,'SPECIAL OFFER','#ffffff',68),t(.1,.46,.8,.25,'30% OFF','#f9d78c',155),t(.1,.78,.8,.12,'Limited time only','#ffffff',44)]
+    case 'Event invitation': return [b(.04,.04,.92,.92,'#efe3f4'),t(.12,.13,.76,.1,'YOU ARE INVITED','#6c467e',34),t(.1,.28,.8,.25,'Grand opening','#443252',94),t(.1,.58,.8,.14,'Date · Time · Venue','#443252',48),label(.1,.77,.8,.13,brand,'#6c467e',36,'brand')]
+    case 'Service menu': return [b(0,0,1,.2,'#78573d'),t(.06,.04,.88,.12,'OUR SERVICES','#ffffff',72),t(.08,.28,.84,.48,'Service one\nService two\nService three','#30212c',56),label(.08,.81,.84,.12,footer,'#78573d',36,'footer'),...logo]
     case 'Photo collage': return [p(.03,.03,.455,.38,s.image),p(.515,.03,.455,.38),p(.03,.44,.455,.38),p(.515,.44,.455,.38),t(.03,.85,.94,.12,'Explore our collection')]
     default:return []
   }
@@ -68,8 +68,8 @@ export function applyBrand(layers:Layer[],name:string,footer:string):Layer[]{
     if(l.kind!=='text')return l
     const placeholder=!l.value.trim()||/^your business$/i.test(l.value.trim())
     if(!placeholder)return l
-    if(l.role==='footer')return {...l,value:footer||name}
-    if(l.role==='brand'||/^your business$/i.test(l.value.trim()))return {...l,value:name}
+    if(l.role==='footer'&&(footer||name))return {...l,value:footer||name}
+    if(name&&(l.role==='brand'||/^your business$/i.test(l.value.trim())))return {...l,value:name}
     return l
   })
 }
@@ -80,12 +80,8 @@ export function textRuns(line:string,phrase:string,offset:number,fullText:string
   let i=0
   while(i<line.length){
     const position=offset+i
-    let highlighted=false
-    let match=text.indexOf(needle)
-    while(match!==-1&&match<=position){
-      if(position<match+needle.length){highlighted=true;break}
-      match=text.indexOf(needle,match+Math.max(1,needle.length))
-    }
+    const match=text.lastIndexOf(needle,position)
+    const highlighted=match>=0&&position<match+needle.length
     const last=runs[runs.length-1]
     if(last&&last.highlight===highlighted)last.text+=line[i]
     else runs.push({text:line[i],highlight:highlighted})
