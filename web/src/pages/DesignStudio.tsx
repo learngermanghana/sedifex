@@ -55,14 +55,14 @@ function Editor({scope,storeId,postId}:{scope:string;storeId:string;postId:strin
         const snap=await getDoc(doc(db,'blogPosts',postId))
         const post=snap.data()
         if(!post||post.storeId!==storeId||post.status!=='published'||!str(post.slug))throw new Error('Only published blog posts in this workspace can be shared.')
-        const link=new URL('/public-blog/'+encodeURIComponent(storeId)+'/'+encodeURIComponent(str(post.slug)),window.location.origin).href
+        const link=new URL('/public-blog/'+encodeURIComponent(storeId)+'/'+encodeURIComponent(str(post.slug)),'https://sedifex.com').href
         const title=str(post.title)||'Blog article'
         const description=(str(post.excerpt)||str(post.metaDescription)).slice(0,350)
         let image='',warning=''
         const imageUrl=str(post.imageUrl)||str(post.ogImage)
         if(imageUrl){try{image=await remoteImage(imageUrl)}catch{warning='The existing image cannot be read by this browser. Upload a copy or use another photo.'}}
         if(!active||seq!==sequence.current)return
-        const source:Story={title,description,category:'BLOG / NEWS',brand:readBrand(scope).name,link:displayLink(link),image}
+        const source:Story={title,description,category:(Array.isArray(post.tags)?str(post.tags[0]):'')||'BLOG / NEWS',brand:readBrand(scope).name,link:displayLink(link),image}
         const next={...fresh(),name:title.slice(0,100),background:'#743657',caption:[title,description,link].filter(Boolean).join('\n\n'),link,layers:template('Editorial headline',source)}
         setStory(source);setDesign(next);current.current=next;setSelected('');setPast([]);setFuture([]);setPanel('Templates');setError(warning)
       }catch(e){if(active&&seq===sequence.current)setError(errorText(e))}
