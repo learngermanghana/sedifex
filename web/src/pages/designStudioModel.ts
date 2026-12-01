@@ -27,7 +27,7 @@ export function template(name:typeof templates[number],s:Story={title:'Your head
     default:return []
   }
 }
-export function fresh():Design{return {id:uid(),name:'Untitled design',width:1080,height:1080,background:'#f4ede7',gradient:'',transparent:false,caption:'',link:'',layers:template('Editorial headline')}}
+export function fresh():Design{return {id:uid(),name:'Untitled design',width:1080,height:1080,background:'#743657',gradient:'',transparent:false,caption:'',link:'',layers:template('Editorial headline')}}
 type RecordEntry={key:string;scope:string;design:Design;updated:number}
 function database():Promise<IDBDatabase>{return new Promise((resolve,reject)=>{const req=indexedDB.open('sedifex-design-studio',1);req.onupgradeneeded=()=>{const s=req.result.createObjectStore('projects',{keyPath:'key'});s.createIndex('scope','scope')};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);req.onblocked=()=>reject(new Error('Local database blocked'))})}
 let queue:Promise<unknown>=Promise.resolve()
