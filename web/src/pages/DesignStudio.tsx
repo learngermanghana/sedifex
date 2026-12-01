@@ -20,7 +20,7 @@ function safeName(name:string){return name.trim().replace(/[^a-z0-9_-]+/gi,'-').
 function errorText(error:unknown){return error instanceof Error?error.message:'Something went wrong. Try again.'}
 
 function Editor({scope,storeId,postId}:{scope:string;storeId:string;postId:string}){
-  const [design,setDesign]=useState<Design>(()=>fresh({title:'Your headline',brand:readBrand(scope).name,footer:brandFooter(readBrand(scope))}))
+  const [design,setDesign]=useState<Design>(()=>{const b=readBrand(scope);return fresh({title:'Your headline',brand:b.name,footer:brandFooter(b),logo:b.logo,accent:b.color})})
   const [projects,setProjects]=useState<Design[]>([])
   const [ready,setReady]=useState(false)
   const [selected,setSelected]=useState('')
@@ -55,12 +55,14 @@ function Editor({scope,storeId,postId}:{scope:string;storeId:string;postId:strin
       const website=[d.websiteUrl,d.website,d.publicWebsiteUrl].map(str).find(Boolean)||''
       const contact=[d.phone,d.phoneNumber,d.businessPhone,d.contactPhone].map(str).find(Boolean)||''
       setBrand(b=>({...b,name:b.name||name,website:b.website||website,contact:b.contact||contact}))
+      const logoUrl=[d.logoUrl,d.logo,d.brandLogoUrl].map(str).find(Boolean)||''
+      if(logoUrl&&!brandRef.current.logo)void remoteImage(logoUrl).then(logo=>{if(active&&!brandEdited.current)setBrand(b=>({...b,logo:b.logo||logo}))}).catch(()=>undefined)
     }).catch(()=>undefined)
     return()=>{active=false}
   },[storeId])
   useEffect(()=>{
-    if(!ready||(!brand.name&&!brand.website&&!brand.contact&&!brand.social))return
-    setDesign(d=>{const layers=applyBrand(d.layers,brand.name,brandFooter(brand));return layers.some((l,i)=>l!==d.layers[i])?{...d,layers}:d})
+    if(!ready||(!brand.name&&!brand.website&&!brand.contact&&!brand.social&&!brand.logo))return
+    setDesign(d=>{let layers=applyBrand(d.layers,brand.name,brandFooter(brand));if(brand.logo&&d.name==='Untitled design'&&!layers.some(l=>l.role==='logo')&&layers.length<40&&layers.some(l=>l.role==='headline'&&l.value==='Your headline'))layers=[...layers,{...makeLayer('image',.04,.035,.19,.10,brand.logo),role:'logo',fit:'contain'}];return layers.length!==d.layers.length||layers.some((l,i)=>l!==d.layers[i])?{...d,layers}:d})
   },[ready,brand])
   useEffect(()=>{if(!ready)return;let active=true;setStatus('Saving…');storage(scope,'put',design).then(()=>{if(active){setProjects(p=>[...p.filter(v=>v.id!==design.id),design]);setStatus('Saved on this device')}}).catch(()=>{if(active){setStatus('Not saved');setError('Local storage failed or is full. Export a project backup.')}});return()=>{active=false}},[design,ready,scope])
   useEffect(()=>{let active=true;const temp=document.createElement('canvas');draw(temp,design,true).then(result=>{if(!active||!canvas.current)return;const c=canvas.current;c.width=temp.width;c.height=temp.height;c.getContext('2d')?.drawImage(temp,0,0);setOverflow(result)}).catch(()=>{if(active)setError('Unable to preview. Check images or QR text.')});return()=>{active=false}},[design])
@@ -147,12 +149,12 @@ function Editor({scope,storeId,postId}:{scope:string;storeId:string;postId:strin
       brandEdited.current=true;setBrand(b=>({...b,name:name||b.name,website:website||b.website,logo,contact:[d.phone,d.phoneNumber,d.businessPhone,d.contactPhone].map(str).find(Boolean)||b.contact}))
     }catch(e){setError(errorText(e))}finally{setBusy(false)}
   }
-  async function uploadLogo(file?:File){if(!file)return;setBusy(true);try{const logo=await localImage(file);setBrand(b=>({...b,logo}))}catch(e){setError(errorText(e))}finally{setBusy(false)}}
+  async function uploadLogo(file?:File){if(!file)return;brandEdited.current=true;setBusy(true);try{const logo=await localImage(file);setBrand(b=>({...b,logo}))}catch(e){setError(errorText(e))}finally{setBusy(false)}}
   function saveBrand(){try{localStorage.setItem('sedifex-design-brand:'+scope,JSON.stringify(brand));setStatus('Brand kit saved on this device')}catch{setError('Could not save brand kit. Local storage may be full.')}}
   function reorder(delta:number){const items=[...current.current.layers];const i=items.findIndex(item=>item.id===selected),j=i+delta;if(i<0||j<0||j>=items.length)return;[items[i],items[j]]=[items[j],items[i]];patch({layers:items})}
   function pointerDown(e:ReactPointerEvent<HTMLCanvasElement>){
     const rect=e.currentTarget.getBoundingClientRect();const x=(e.clientX-rect.left)/rect.width,y=(e.clientY-rect.top)/rect.height
-    const item=[...design.layers].reverse().find(v=>x>=v.x&&x<=v.x+v.w&&y>=v.y&&y<=v.y+v.h)
+    const item=[...design.layers].reverse().find(v=>{if(v.fade||x<v.x||x>v.x+v.w||y<v.y||y>v.y+v.h)return false;const rx=(x-v.x)/v.w,ry=(y-v.y)/v.h;return v.mask==='left-diagonal'?rx<=1-ry/3:v.mask==='right-diagonal'?rx>=(1-ry)/3:true})
     setSelected(item?.id||'');if(!item)return
     setPanel('Layers');e.currentTarget.setPointerCapture(e.pointerId);drag.current={id:item.id,x,y,left:item.x,top:item.y,w:item.w,h:item.h,nextX:item.x,nextY:item.y}
   }
