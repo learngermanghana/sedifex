@@ -144,8 +144,8 @@ export function applyBrand(layers:Layer[],name:string,footer:string):Layer[]{
     if(l.kind!=='text')return l
     const placeholder=!l.value.trim()||/^your business$/i.test(l.value.trim())
     if(!placeholder)return l
-    if(l.role==='footer'&&(footer||name))return {...l,value:footer||name}
-    if(name&&(l.role==='brand'||/^your business$/i.test(l.value.trim())))return {...l,value:name}
+    if(l.role==='footer'&&(footer||name))return {...l,value:footer||name,textColors:undefined,highlight:undefined}
+    if(name&&(l.role==='brand'||/^your business$/i.test(l.value.trim())))return {...l,value:name,textColors:undefined,highlight:undefined}
     return l
   })
 }
