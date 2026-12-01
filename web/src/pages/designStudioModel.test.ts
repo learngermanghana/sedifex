@@ -1,7 +1,45 @@
 import { describe, expect, it } from 'vitest'
-import { applyBrand, textRuns, blogShareLink, fresh, importDesign, makeLayer, template, templates, wrap } from './designStudioModel'
+import { selectedTextColor, editTextColors, coloredRuns, wrapMapped, applyBrand, textRuns, blogShareLink, fresh, importDesign, makeLayer, template, templates, wrap } from './designStudioModel'
 
 describe('local design documents',()=>{
+  it('applies multiple independent colours and replaces only the selected range',()=>{
+    const layer=makeLayer('text',.1,.1,.8,.3,'News today in Accra','#25212a')
+    layer.textColors=selectedTextColor(layer,0,4,'#743657')
+    layer.textColors=selectedTextColor(layer,14,19,'#e84c24')
+    expect(layer.textColors).toEqual([{start:0,end:4,color:'#743657'},{start:14,end:19,color:'#e84c24'}])
+    layer.textColors=selectedTextColor(layer,2,4,'#1565c0')
+    expect(layer.textColors).toEqual([{start:0,end:2,color:'#743657'},{start:2,end:4,color:'#1565c0'},{start:14,end:19,color:'#e84c24'}])
+    expect(selectedTextColor(layer,0,4)).toEqual([{start:14,end:19,color:'#e84c24'}])
+  })
+  it('keeps colours attached to source characters across spaces and line breaks',()=>{
+    const layer=makeLayer('text',.1,.1,.8,.3,'New   story\nAccra today','#25212a')
+    layer.textColors=selectedTextColor(layer,6,17,'#e84c24')
+    const ctx={measureText:(text:string)=>({width:text.length} as TextMetrics)}
+    const lines=wrapMapped(ctx,layer.value,8)
+    expect(lines.map(l=>l.text)).toEqual(['New','story','Accra','today'])
+    expect(coloredRuns(lines[0],layer)).toEqual([{text:'New',color:'#25212a'}])
+    expect(coloredRuns(lines[1],layer)).toEqual([{text:'story',color:'#e84c24'}])
+    expect(coloredRuns(lines[2],layer)).toEqual([{text:'Accra',color:'#e84c24'}])
+    expect(coloredRuns(lines[3],layer)).toEqual([{text:'today',color:'#25212a'}])
+  })
+  it('shifts preserved colours after inserting or deleting text',()=>{
+    const layer=makeLayer('text',.1,.1,.8,.3,'Hello world','#25212a')
+    layer.textColors=selectedTextColor(layer,6,11,'#e84c24')
+    expect(editTextColors(layer,'Big Hello world')).toEqual([{start:10,end:15,color:'#e84c24'}])
+    expect(editTextColors(layer,'world')).toEqual([{start:0,end:5,color:'#e84c24'}])
+    expect(editTextColors(layer,'Hello new world')).toEqual([{start:10,end:15,color:'#e84c24'}])
+  })
+  it('preserves legacy phrase highlighting when adding another colour',()=>{
+    const layer={...makeLayer('text',.1,.1,.8,.3,'Hello (world) today','#25212a'),highlight:'(world)',highlightColor:'#743657'}
+    expect(selectedTextColor(layer,14,19,'#e84c24')).toEqual([{start:6,end:13,color:'#743657'},{start:14,end:19,color:'#e84c24'}])
+  })
+  it('round trips multi-colour designs and rejects invalid ranges',()=>{
+    const layer=makeLayer('text',.1,.1,.8,.3,'Hello world')
+    layer.textColors=selectedTextColor(layer,6,11,'#e84c24')
+    expect(importDesign({...fresh(),layers:[layer]}).layers[0].textColors).toEqual(layer.textColors)
+    expect(()=>importDesign({...fresh(),layers:[{...layer,textColors:[{start:6,end:99,color:'#e84c24'}]}]})).toThrow()
+    expect(()=>importDesign({...fresh(),layers:[{...layer,textColors:[{start:0,end:3,color:'invalid'}]}]})).toThrow()
+  })
   it('uses real branding and does not invent a call to action for standalone cards',()=>{
     const layers=template('News feature',{title:'Community event',brand:'My business',footer:'example.com · @mybusiness'})
     expect(layers.some(l=>l.role==='footer'&&l.value==='example.com · @mybusiness')).toBe(true)
