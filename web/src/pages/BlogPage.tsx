@@ -585,6 +585,7 @@ export default function BlogPage() {
           <div className="blog-page__title">
             <h1>Blog</h1>
             <p>Write updates and publish polished posts for your public audience.</p>
+            <Link className="button button--ghost" to="/design-studio">Create standalone social graphic</Link>
           </div>
           <div className="blog-page__top-actions">
             <div className="blog-page__image-panel">
@@ -725,7 +726,7 @@ export default function BlogPage() {
                     </div>
                   </div>
                   <div className="blog-post-item__actions">
-                    {post.status === 'published' && post.slug ? <Link className="button button--ghost" to={'/design-studio?post=' + encodeURIComponent(post.id)}>Create social graphic</Link> : null}
+                    <Link className="button button--ghost" to={'/design-studio?post=' + encodeURIComponent(post.id)}>Create social graphic</Link>
                     {post.status !== 'published' ? <button className="button button--ghost" onClick={() => void publishPost(post.id)}>Publish</button> : null}
                     <button onClick={() => editPost(post)}>Edit</button>
                     <button className="button button--ghost" onClick={() => void archivePost(post.id)}>Archive</button>
