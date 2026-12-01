@@ -5,7 +5,7 @@ import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/
 import { db } from '../firebase'
 import { useActiveStore } from '../hooks/useActiveStore'
 import { useAuthUser } from '../hooks/useAuthUser'
-import { applyBrand, templateBackground, blogShareLink, clamp, download, draw, fonts, formats, fresh, importDesign, localImage, makeLayer, remoteImage, storage, template, templates, uid } from './designStudioModel'
+import { selectedTextColor, editTextColors, applyBrand, templateBackground, blogShareLink, clamp, download, draw, fonts, formats, fresh, importDesign, localImage, makeLayer, remoteImage, storage, template, templates, uid } from './designStudioModel'
 import type { Design, Layer, Story } from './designStudioModel'
 import './DesignStudio.css'
 
@@ -18,6 +18,37 @@ function displayLink(link:string){try{return new URL(link).hostname}catch{return
 function brandFooter(b:Brand){return [displayLink(b.website),b.social,b.contact].filter(Boolean).join(' · ')||b.name}
 function safeName(name:string){return name.trim().replace(/[^a-z0-9_-]+/gi,'-').slice(0,75)||'sedifex-design'}
 function errorText(error:unknown){return error instanceof Error?error.message:'Something went wrong. Try again.'}
+
+// Native textarea selection is accessible on desktop and mobile; keep the
+// selection in state while the user opens the browser's colour picker.
+function TextColourEditor({layer,accent,onEdit}:{layer:Layer;accent:string;onEdit:(patch:Partial<Layer>)=>void}){
+  const [selection,setSelection]=useState({start:0,end:0})
+  const [colour,setColour]=useState(layer.highlightColor||accent)
+  const textarea=useRef<HTMLTextAreaElement>(null)
+  const start=Math.min(selection.start,layer.value.length),end=Math.min(selection.end,layer.value.length)
+  const hasSelection=end>start
+  const capture=(field:HTMLTextAreaElement)=>setSelection({start:field.selectionStart,end:field.selectionEnd})
+  function format(color?:string){
+    if(!hasSelection)return
+    onEdit({textColors:selectedTextColor(layer,start,end,color),highlight:undefined})
+    textarea.current?.focus()
+    textarea.current?.setSelectionRange(start,end)
+  }
+  return <div className="design-rich-text">
+    <label>Text<textarea ref={textarea} rows={5} maxLength={5000} value={layer.value} onSelect={e=>capture(e.currentTarget)} onBlur={e=>capture(e.currentTarget)} onChange={e=>{const value=e.currentTarget.value;capture(e.currentTarget);onEdit({value,textColors:editTextColors(layer,value),highlight:undefined})}}/></label>
+    <div className="design-text-format">
+      <strong>Colour selected text</strong>
+      <p>Select any words in the text box above, choose a colour and apply it. Repeat for as many words or sentences as you like.</p>
+      <div role="status" className="design-text-selection">{hasSelection?<span>Selected: {layer.value.slice(start,end)}</span>:'No text selected'}</div>
+      <div className="design-text-swatches" aria-label="Quick text colours">{Array.from(new Set([layer.color,accent,'#ffffff','#25212a','#743657','#e84c24','#64149c','#1565c0','#16834c'])).map(value=><button type="button" key={value} title={'Choose '+value} aria-label={'Choose colour '+value} aria-pressed={colour===value} style={{background:value}} onClick={()=>setColour(value)}/>)}</div>
+      <label>Custom selected-text colour<input type="color" value={colour} onChange={e=>setColour(e.target.value)}/></label>
+      <button type="button" className="design-primary" disabled={!hasSelection} onClick={()=>format(colour)}>Apply colour to selection</button>
+      <button type="button" disabled={!hasSelection} onClick={()=>format()}>Reset selected text to base colour</button>
+      <button type="button" disabled={!layer.textColors?.length&&!layer.highlight} onClick={()=>onEdit({textColors:[],highlight:undefined})}>Clear all text colours</button>
+      <p>Use Colour below to change the base colour of the remaining text.</p>
+    </div>
+  </div>
+}
 
 function Editor({scope,storeId,postId}:{scope:string;storeId:string;postId:string}){
   const [design,setDesign]=useState<Design>(()=>{const b=readBrand(scope);return fresh({title:'Your headline',brand:b.name,footer:brandFooter(b),logo:b.logo,accent:b.color})})
@@ -102,7 +133,7 @@ function Editor({scope,storeId,postId}:{scope:string;storeId:string;postId:strin
   function applyTemplate(name:typeof templates[number]){
     const d=current.current
     const photos=d.layers.filter(v=>v.kind==='image'&&v.role!=='logo'&&v.value);const headline=d.layers.find(v=>v.role==='headline');const source:Story={title:headline?.value|| (d.name==='Untitled design'?'Your headline':d.name),description:d.layers.find(v=>v.role==='description')?.value??story?.description,brand:brand.name,category:d.layers.find(v=>v.role==='category')?.value||story?.category,link:displayLink(d.link),footer:brandFooter(brand),logo:brand.logo,accent:brand.color,image:photos[0]?.value||story?.image,secondImage:photos[1]?.value,price:story?.price}
-    const layers=template(name,source).map(v=>v.role==='headline'&&headline?{...v,highlight:headline.highlight,highlightColor:headline.highlightColor||v.highlightColor}:v);patch({background:templateBackground(name),transparent:false,gradient:'',layers});setSelected('')
+    const layers=template(name,source).map(v=>{const previous=v.kind==='text'&&v.role?d.layers.find(old=>old.kind==='text'&&old.role===v.role&&old.value===v.value):undefined;return previous?{...v,color:previous.color,textColors:previous.textColors,highlight:previous.highlight,highlightColor:previous.highlightColor||v.highlightColor}:v});patch({background:templateBackground(name),transparent:false,gradient:'',layers});setSelected('')
   }
   function insertImages(sources:string[],target:string){
     const old=current.current;let layers=[...old.layers]
@@ -189,7 +220,7 @@ function Editor({scope,storeId,postId}:{scope:string;storeId:string;postId:strin
       </aside>
       <section className="design-preview"><div className="design-preview-head"><div><h2>Live preview</h2><p>{design.width} × {design.height} · Drag elements to move</p></div><label>Zoom<select value={zoom} onChange={e=>setZoom(e.target.value)}><option value="fit">Fit entire design</option>{[50,75,100,125,150,200].map(v=><option key={v} value={String(v)}>{v}%</option>)}</select></label></div><div className={'design-stage-scroll'+(zoom==='fit'?' is-fit':'')}><div className="design-stage" style={{width:zoom==='fit'?'min(100%, 680px, calc(max(200px, 100dvh - var(--design-fit-offset, 300px)) * '+design.width/design.height+'))':zoom+'%',aspectRatio:design.width+' / '+design.height}}><canvas ref={canvas} aria-label="Design preview; use layer properties to move elements with a keyboard" onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={()=>{drag.current=null;setPosition(null)}}/>{l&&<div className="design-selection" style={{left:(position?.x??l.x)*100+'%',top:(position?.y??l.y)*100+'%',width:l.w*100+'%',height:l.h*100+'%',transform:'rotate('+l.rotation+'deg)'}}/>}</div></div>{overflow&&<p className="design-error" role="status">Some text or QR content does not fit. Enlarge its box or shorten the text.</p>}<p className="design-note">Nothing is uploaded by the editor. Existing photos are read only when requested; business branding may load automatically. Download or back up before clearing browser data.</p></section>
       <aside className="design-panel design-properties"><h2>Properties</h2>{!l?<p>Select an element to edit it.</p>:<><div className="design-pair"><button onClick={()=>reorder(1)}>Bring forward</button><button onClick={()=>reorder(-1)}>Send backward</button></div><div className="design-pair"><button onClick={()=>add({...l,id:uid()})}>Duplicate</button><button onClick={()=>{patch({layers:design.layers.filter(v=>v.id!==l.id)});setSelected('')}}>Delete</button></div>
-        {l.kind==='text'&&<><label>Text<textarea rows={4} maxLength={5000} value={l.value} onChange={e=>edit({value:e.target.value})}/></label><label>Font<select value={l.font} onChange={e=>edit({font:e.target.value})}>{fonts.map(f=><option key={f}>{f}</option>)}</select></label>{number('Font size',l.size,12,200,1,n=>edit({size:n}))}<label>Highlight words or phrase<input value={l.highlight||''} maxLength={500} placeholder="Type exact words from headline" onChange={e=>edit({highlight:e.target.value})}/></label><label>Highlight colour<input type="color" value={l.highlightColor||brand.color} onChange={e=>edit({highlightColor:e.target.value})}/></label><label className="design-check"><input type="checkbox" checked={Boolean(l.fill)} onChange={e=>edit({fill:e.target.checked?brand.color:''})}/>Text box background</label>{l.fill&&<label>Box colour<input type="color" value={l.fill} onChange={e=>edit({fill:e.target.value})}/></label>}{slider('Padding',l.padding??8,0,150,1,n=>edit({padding:n}))}<label>Alignment<select value={l.align} onChange={e=>edit({align:e.target.value as Layer['align']})}><option>left</option><option>center</option><option>right</option></select></label></>}
+        {l.kind==='text'&&<><TextColourEditor key={l.id} layer={l} accent={brand.color} onEdit={p=>edit(p,l.id)}/><label>Font<select value={l.font} onChange={e=>edit({font:e.target.value})}>{fonts.map(f=><option key={f}>{f}</option>)}</select></label>{number('Font size',l.size,12,200,1,n=>edit({size:n}))}<label className="design-check"><input type="checkbox" checked={Boolean(l.fill)} onChange={e=>edit({fill:e.target.checked?brand.color:''})}/>Text box background</label>{l.fill&&<label>Box colour<input type="color" value={l.fill} onChange={e=>edit({fill:e.target.value})}/></label>}{slider('Padding',l.padding??8,0,150,1,n=>edit({padding:n}))}<label>Alignment<select value={l.align} onChange={e=>edit({align:e.target.value as Layer['align']})}><option>left</option><option>center</option><option>right</option></select></label></>}
         {(l.kind==='text'||l.kind==='shape')&&<label>Colour<input type="color" value={l.color} onChange={e=>edit({color:e.target.value})}/></label>}
         {(l.kind==='text'||l.kind==='shape'||l.kind==='image')&&slider('Rounded corners',l.radius||0,0,300,1,n=>edit({radius:n}))}{l.kind==='shape'&&slider('Gradient fade',l.fade||0,0,1,.05,n=>edit({fade:n}))}
         {l.kind==='image'&&<><label>Image fit<select value={l.fit||'cover'} onChange={e=>edit({fit:e.target.value as Layer['fit']})}><option value="cover">Fill frame</option><option value="contain">Fit entire image / logo</option></select></label><label>Image frame<select value={l.mask||'rectangle'} onChange={e=>edit({mask:e.target.value==='rectangle'?undefined:e.target.value as Layer['mask']})}><option value="rectangle">Rectangle</option><option value="left-diagonal">Left diagonal</option><option value="right-diagonal">Right diagonal</option></select></label>{l.role==='logo'&&<div className="design-pair">{([[0,0],[1,0],[0,1],[1,1]] as const).map(([x,y],i)=><button key={i} onClick={()=>edit({x:x?Math.max(0,1-l.w-.04):.04,y:y?Math.max(0,1-l.h-.04):.04})}>{['Top left','Top right','Bottom left','Bottom right'][i]}</button>)}</div>}<label>Replace photo<input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" disabled={busy} onChange={e=>{void upload(e.target.files);e.target.value=''}}/></label>{slider('Crop zoom',l.zoom,1,3,.05,n=>edit({zoom:n}))}{slider('Crop horizontal',l.cropX,-1,1,.05,n=>edit({cropX:n}))}{slider('Crop vertical',l.cropY,-1,1,.05,n=>edit({cropY:n}))}{slider('Brightness',l.brightness,30,200,5,n=>edit({brightness:n}))}{slider('Contrast',l.contrast,30,200,5,n=>edit({contrast:n}))}<button onClick={()=>edit({value:''})}>Clear photo</button></>}
