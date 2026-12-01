@@ -6,6 +6,11 @@ export type Design = { id: string; name: string; width: number; height: number; 
 export const formats = [['Instagram square',1080,1080],['Instagram portrait',1080,1350],['Story / WhatsApp Status',1080,1920],['Facebook / blog share',1200,630],['YouTube thumbnail',1280,720]] as const
 export const templates = ['Editorial headline','News feature','Photo headline','Product promotion','Discount / sale','Event invitation','Service menu','Photo collage','Blank'] as const
 export const fonts = ['Arial','Georgia','Verdana','Trebuchet MS','Times New Roman','Courier New']
+export function blogShareLink(storeId:string,slug:string,status:unknown):string {
+  return status==='published'&&slug.trim()
+    ? 'https://sedifex.com/public-blog/'+encodeURIComponent(storeId)+'/'+encodeURIComponent(slug)
+    : ''
+}
 export const uid = () => crypto.randomUUID()
 export const clamp = (n:number,min:number,max:number) => Math.min(max,Math.max(min,n))
 export const makeLayer = (kind:Kind,x=.1,y=.1,w=.8,h=.2,value='',color='#743657',size=60):Layer => ({id:uid(),kind,x,y,w,h,value,color,size,font:'Arial',align:'center',rotation:0,zoom:1,cropX:0,cropY:0,brightness:100,contrast:100})
