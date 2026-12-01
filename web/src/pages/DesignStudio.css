@@ -34,3 +34,6 @@
   .design-properties { display:flex; }
   .design-topbar label { flex:1 1 100%; }
 }
+
+.design-rich-text{display:grid;gap:8px;min-width:0}.design-text-format{display:grid;gap:8px;padding:10px;border:1px solid #e2d6df;border-radius:9px;background:#faf7f9;min-width:0}.design-text-format p{margin:0;font-size:.78rem}.design-text-selection{font-size:.8rem;padding:6px;background:#fff;border-radius:5px;overflow-wrap:anywhere;max-height:90px;overflow:auto}.design-text-swatches{display:flex;flex-wrap:wrap;gap:6px}.design-studio .design-text-swatches button{width:25px;height:25px;min-width:25px;padding:0;border:1px solid #b6aab2;border-radius:5px}.design-studio .design-text-swatches button[aria-pressed=true]{outline:2px solid #743657;outline-offset:2px}.design-text-format label{margin:0}.design-text-format button{white-space:normal}.design-rich-text textarea::selection{background:#b5d6ff;color:#172a42}
+@media(max-width:1200px){.design-rich-text{grid-column:1/-1}}
