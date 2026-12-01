@@ -1,7 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { fresh, importDesign, makeLayer, template, templates, wrap } from './designStudioModel'
+import { blogShareLink, fresh, importDesign, makeLayer, template, templates, wrap } from './designStudioModel'
 
 describe('local design documents',()=>{
+  it('only adds a public article URL for published posts',()=>{
+    expect(blogShareLink('store','hello world','published')).toBe('https://sedifex.com/public-blog/store/hello%20world')
+    for(const status of ['draft','scheduled','archived',undefined]){
+      expect(blogShareLink('store','hello-world',status)).toBe('')
+    }
+    expect(blogShareLink('store','','published')).toBe('')
+  })
+  it('creates standalone graphics without an article or public URL',()=>{
+    const design=fresh()
+    expect(design.link).toBe('')
+    expect(design.layers.some(l=>l.kind==='image'&&l.value==='')).toBe(true)
+    expect(design.layers.some(l=>l.kind==='text'&&l.value==='Your headline')).toBe(true)
+  })
   it('creates distinct templates with unique layer ids and bounded frames',()=>{
     const fingerprints=new Set<string>()
     for(const name of templates){
