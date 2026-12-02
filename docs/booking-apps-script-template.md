@@ -28,28 +28,14 @@ Store clicks Confirm booking, Cancel booking, or Complete booking
 ↓
 Sedifex updates the booking and queues sync if App Script sync is configured
 ↓
-The store's Apps Script updates the Sheet and sends follow-up emails/reminders
+The store's Apps Script updates the Sheet
 ```
 
 ## Notification ownership
 
-To avoid duplicate emails, each part of the system has a clear job.
+Sedifex sends transactional booking emails using the store's Automation Center rules. The Sheet keeps its booking data in sync.
 
-| Stage | Owner | Notes |
-| --- | --- | --- |
-| Booking received | Sedifex Market / connected website | First notification to customer and store when the booking is submitted. |
-| Confirm booking | Store admin in Sedifex + store Apps Script | Means the client has paid and the store accepts the booking. Sends confirmation and starts reminder flow. |
-| Cancel booking | Store admin in Sedifex + store Apps Script | Sends cancellation/update to customer and updates the Sheet. |
-| Complete booking | Store admin in Sedifex + store Apps Script | Marks the appointment/class/service done and can send completion/thank-you follow-up. |
-| Reminders | Store Apps Script | Sends 3-day, 2-day, and 1-day reminders after confirmation/payment. |
-
-By default, this template does **not** send the first booking-received email. That first email should already come from Sedifex Market or the connected website flow. This avoids duplicate customer emails.
-
-Set this to `true` only if a store wants the Google Sheet script to send the first booking-received email too:
-
-```javascript
-sendInitialBookingReceivedEmail: false
-```
+For an existing deployment, replace the Apps Script code with this version, redeploy the Web App, and remove the old scheduled email trigger from the Apps Script project. An older deployed script or trigger can continue sending through the business's Gmail account until it is updated or removed.
 
 ## Sedifex admin action meanings
 
@@ -124,7 +110,7 @@ reminder_1d_sent_at
 thank_you_sent_at
 ```
 
-`syncStatus` and `syncReason` are mainly Sedifex-side tracking fields. The Sheet script receives the booking payload, updates the Sheet, and sends emails/reminders. If a future sync worker marks records as `synced`, the Bookings Report will show that as well.
+`syncStatus` and `syncReason` are mainly Sedifex-side tracking fields. The Sheet script receives the booking payload and updates the Sheet. If a future sync worker marks records as `synced`, the Bookings Report will show that as well.
 
 ## Expected sync payload from Sedifex admin
 
@@ -174,7 +160,6 @@ Stores that already installed an older version should update their Apps Script w
 3. Paste the script below into Extensions → Apps Script.
 4. Deploy as Web App.
 5. Save the Web App URL in the store's Sedifex booking sync settings.
-6. Run **Sedifex Automation → Install 5-minute trigger** from the Sheet menu.
 
 ## Apps Script code
 
@@ -186,8 +171,7 @@ const CONFIG = {
   secretProperty: 'BOOKING_WEBHOOK_SECRET',
   fromName: 'Booking Team',
 
-  // Keep false when Sedifex Market/website already sends the first booking notification.
-  // Set true only for stores that want this Sheet script to send the first booking-received email too.
+  // Applies to standalone Sheet bookings only.
   sendInitialBookingReceivedEmail: false,
 };
 
@@ -543,6 +527,8 @@ function sendEmailAndRecordError_(sheet, rowNum, row, stage) {
 }
 
 function sendImmediateEmail_(sheet, rowNum, row, stage) {
+  // Sedifex owns transactional email for bookings synchronized from the platform.
+  if (row.store_id) return false;
   if (!row.customer_email) return false;
 
   const msg = messageForStage_(row, stage);
@@ -1179,7 +1165,7 @@ function sendTestEmailToMe() {
 
   const row = {
     booking_id: 'TEST-' + new Date().getTime(),
-    store_id: 'demo-store',
+    store_id: '',
     service_id: 'demo-service',
     service_name: 'Beauty Consultation',
     customer_name: 'Test Customer',

@@ -241,7 +241,7 @@ async function createDelivery(args: { payload: NotificationPayload; brand: Store
       updatedAt: now,
     }, { merge: true })
     if (!webhook.attempted) await outboxRef.set({
-      status: 'queued_no_live_sender',
+      status: webhook.deliveryStatus === 'suppressed' ? 'suppressed' : 'queued_no_live_sender',
       deliveryChannel: webhook.channel,
       deliveryStatus: webhook.deliveryStatus,
       senderName: webhook.senderName || null,

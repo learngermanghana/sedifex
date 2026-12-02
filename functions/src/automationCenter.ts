@@ -28,10 +28,6 @@ function text(value: unknown, max = 1000) {
   return typeof value === 'string' ? value.trim().slice(0, max) : ''
 }
 
-function record(value: unknown): RecordMap {
-  return value && typeof value === 'object' && !Array.isArray(value) ? value as RecordMap : {}
-}
-
 function normalized(value: unknown) {
   return text(value, 100).toLowerCase().replace(/[\s-]+/g, '_')
 }
@@ -66,24 +62,13 @@ async function assertOwnerAccess(storeId: string, context: functions.https.Calla
   return store
 }
 
-async function channelReadiness(storeId: string, store: RecordMap) {
-  const settingsSnapshot = await defaultDb.collection('storeSettings').doc(storeId).get()
-  const settings = record(settingsSnapshot.data())
-  const notifications = record(settings.notifications)
-  const integration = {
-    ...record(store.bulkEmailIntegration),
-    ...record(settings.bulkEmailIntegration),
-  }
+function channelReadiness(store: RecordMap) {
   const gateway = resolveStoreSmsGateway(store)
   const balance = typeof store.bulkMessagingCredits === 'number' && Number.isFinite(store.bulkMessagingCredits)
     ? Math.max(0, store.bulkMessagingCredits)
     : 0
 
   return {
-    email: {
-      storeEmailConfigured: Boolean(text(integration.webAppUrl, 1200) && text(integration.sharedToken, 1200)),
-      customWebhookConfigured: notifications.customWebhookEnabled === true && Boolean(text(notifications.customWebhookUrl, 1200)),
-    },
     sms: {
       configured: Boolean(gateway),
       senderId: gateway?.senderId || null,
@@ -96,8 +81,7 @@ function responseSettings(settings: AutomationSettings) {
   return {
     emailEnabled: settings.emailEnabled,
     smsEnabled: settings.smsEnabled,
-    deliveryPreference: settings.deliveryPreference,
-    fallbackToSedifex: settings.fallbackToSedifex,
+    paidBookingEmailOnly: settings.paidBookingEmailOnly,
     channels: settings.channels,
   }
 }
@@ -146,10 +130,8 @@ export const getAutomationCenterState = functions.https.onCall(async (data, cont
   const storeId = text(data?.storeId, 180)
   if (!storeId) throw new functions.https.HttpsError('invalid-argument', 'storeId is required')
   const store = await assertOwnerAccess(storeId, context)
-  const [settings, readiness] = await Promise.all([
-    loadAutomationSettings(storeId),
-    channelReadiness(storeId, store),
-  ])
+  const settings = await loadAutomationSettings(storeId)
+  const readiness = channelReadiness(store)
   return { settings: responseSettings(settings), readiness }
 })
 
@@ -170,9 +152,7 @@ export const saveAutomationCenterSettings = functions.https.onCall(async (data, 
     updatedBy: context.auth?.uid || null,
   }, { merge: true })
 
-  const [readiness, clearedSmsQueues] = await Promise.all([
-    channelReadiness(storeId, store),
-    purgeDisabledSmsQueues(storeId, settings),
-  ])
+  const readiness = channelReadiness(store)
+  const clearedSmsQueues = await purgeDisabledSmsQueues(storeId, settings)
   return { ok: true, settings: responseSettings(settings), readiness, clearedSmsQueues }
 })
