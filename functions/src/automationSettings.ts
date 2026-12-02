@@ -1,6 +1,5 @@
 import { defaultDb } from './firestore'
 
-export type DeliveryPreference = 'automatic' | 'sedifex' | 'store_email' | 'custom_webhook'
 export type SmsAutomationStage =
   | 'booking_received'
   | 'booking_confirmed'
@@ -15,8 +14,7 @@ export type AutomationChannelRule = { email: boolean; sms: boolean }
 export type AutomationSettings = {
   emailEnabled: boolean
   smsEnabled: boolean
-  deliveryPreference: DeliveryPreference
-  fallbackToSedifex: boolean
+  paidBookingEmailOnly: boolean
   channels: Record<string, AutomationChannelRule>
 }
 
@@ -63,12 +61,6 @@ function record(value: unknown): RecordMap {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as RecordMap : {}
 }
 
-function deliveryPreference(value: unknown): DeliveryPreference {
-  return ['automatic', 'sedifex', 'store_email', 'custom_webhook'].includes(String(value || ''))
-    ? value as DeliveryPreference
-    : 'automatic'
-}
-
 export function defaultAutomationSettings(): AutomationSettings {
   const channels: Record<string, AutomationChannelRule> = {}
   for (const eventType of AUTOMATION_EMAIL_EVENTS) {
@@ -80,8 +72,7 @@ export function defaultAutomationSettings(): AutomationSettings {
   return {
     emailEnabled: true,
     smsEnabled: true,
-    deliveryPreference: 'automatic',
-    fallbackToSedifex: true,
+    paidBookingEmailOnly: false,
     channels,
   }
 }
@@ -105,8 +96,7 @@ export function parseAutomationSettings(value: unknown): AutomationSettings {
   return {
     emailEnabled: source.emailEnabled !== false,
     smsEnabled: source.smsEnabled !== false,
-    deliveryPreference: deliveryPreference(source.deliveryPreference),
-    fallbackToSedifex: source.fallbackToSedifex !== false,
+    paidBookingEmailOnly: source.paidBookingEmailOnly === true,
     channels,
   }
 }
@@ -123,7 +113,10 @@ export function isSmsAutomationEvent(eventType: string) {
   return SMS_EVENT_SET.has(eventType)
 }
 
-export function isEmailAutomationEnabled(settings: AutomationSettings, eventType: string) {
+export function isEmailAutomationEnabled(settings: AutomationSettings, eventType: string, automaticBookingEmail = false) {
+  if (settings.paidBookingEmailOnly && (eventType.startsWith('booking.') || automaticBookingEmail)) {
+    return settings.emailEnabled && eventType === 'booking.payment_confirmed'
+  }
   if (!isKnownEmailAutomationEvent(eventType)) return true
   return settings.emailEnabled && settings.channels[eventType]?.email !== false
 }

@@ -20,7 +20,7 @@ type ContractEmailAction = {
 }
 
 export type EventEmailDeliveryProfile = {
-  channel: 'apps_script_gmail' | 'sedifex_notification'
+  channel: 'sedifex_notification'
   senderName: string
   senderEmail: string
   configured: boolean
@@ -52,11 +52,6 @@ function text(value: unknown, max = 5000) {
 function email(value: unknown) {
   const cleaned = text(value, 220).toLowerCase()
   return cleaned.includes('@') ? cleaned : ''
-}
-
-function numberValue(value: unknown, fallback = 0) {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : fallback
 }
 
 function record(value: unknown): RecordMap {
@@ -111,64 +106,23 @@ function buildText(input: ContractEmailInput) {
 }
 
 async function deliverySettings(storeId: string) {
-  const [storeSnapshot, settingsSnapshot] = await Promise.all([
-    defaultDb.collection('stores').doc(storeId).get(),
-    defaultDb.collection('storeSettings').doc(storeId).get(),
-  ])
-  const storeData = record(storeSnapshot.data())
-  const settingsData = record(settingsSnapshot.data())
-  const notifications = record(settingsData.notifications)
-  const emailIntegration = {
-    ...record(storeData.bulkEmailIntegration),
-    ...record(settingsData.bulkEmailIntegration),
-  }
-  const appsScriptUrl = safeUrl(emailIntegration.webAppUrl)
-  const appsScriptToken = text(emailIntegration.sharedToken, 1200)
-  const appsScriptFromName = text(emailIntegration.fromName, 180)
-    || text(storeData.displayName, 180)
-    || text(storeData.businessName, 180)
-    || text(storeData.name, 180)
-    || 'Sedifex Store'
-  const appsScriptSenderEmail = email(emailIntegration.senderEmail)
-  const centralUrl = SEDIFEX_NOTIFICATION_WEBHOOK_URL.value()?.trim() || process.env.SEDIFEX_NOTIFICATION_WEBHOOK_URL?.trim() || ''
-  const customEnabled = notifications.customWebhookEnabled === true
-  const customUrl = safeUrl(notifications.customWebhookUrl)
-  const url = customEnabled && customUrl ? customUrl : centralUrl
+  const settingsSnapshot = await defaultDb.collection('storeSettings').doc(storeId).get()
+  const notifications = record(settingsSnapshot.data()?.notifications)
+  const url = safeUrl(SEDIFEX_NOTIFICATION_WEBHOOK_URL.value()?.trim() || process.env.SEDIFEX_NOTIFICATION_WEBHOOK_URL?.trim())
   const secret = SEDIFEX_NOTIFICATION_SHARED_SECRET.value()?.trim() || process.env.SEDIFEX_NOTIFICATION_SHARED_SECRET?.trim() || ''
   const adminEmails = Array.isArray(notifications.adminEmails)
     ? notifications.adminEmails.map(email).filter(Boolean)
     : []
-  return {
-    url,
-    secret,
-    adminEmails,
-    appsScript: {
-      configured: Boolean(appsScriptUrl && appsScriptToken),
-      url: appsScriptUrl,
-      token: appsScriptToken,
-      fromName: appsScriptFromName,
-      senderEmail: appsScriptSenderEmail,
-    },
-  }
+  return { url, secret, adminEmails }
 }
 
 export async function eventEmailDeliveryProfile(storeId: string): Promise<EventEmailDeliveryProfile> {
   const settings = await deliverySettings(storeId)
-  if (settings.appsScript.configured) {
-    const senderDetail = settings.appsScript.senderEmail || settings.appsScript.fromName
-    return {
-      channel: 'apps_script_gmail',
-      senderName: settings.appsScript.fromName,
-      senderEmail: settings.appsScript.senderEmail,
-      configured: true,
-      label: `Google Apps Script / Gmail · ${senderDetail}`,
-    }
-  }
   return {
     channel: 'sedifex_notification',
     senderName: 'Sedifex notification sender',
     senderEmail: '',
-    configured: true,
+    configured: Boolean(settings.url),
     label: 'Sedifex notification sender',
   }
 }
@@ -195,17 +149,11 @@ export async function sendEventContractEmail(input: ContractEmailInput) {
   const to = email(input.to)
   if (!to) return { ok: false, reason: 'missing-recipient', channel: 'none' as const, deliveryStatus: 'failed' }
   const settings = await deliverySettings(input.storeId)
-  const profile = settings.appsScript.configured
-    ? {
-        channel: 'apps_script_gmail' as const,
-        senderName: settings.appsScript.fromName,
-        senderEmail: settings.appsScript.senderEmail,
-      }
-    : {
-        channel: 'sedifex_notification' as const,
-        senderName: 'Sedifex notification sender',
-        senderEmail: '',
-      }
+  const profile = {
+    channel: 'sedifex_notification' as const,
+    senderName: 'Sedifex notification sender',
+    senderEmail: '',
+  }
   const logKey = safeId(`${input.storeId}|${input.eventType}|${input.reference}|${input.recipientType}|${to}`)
   const logRef = defaultDb.collection('notification_delivery_log').doc(logKey)
   const outboxRef = defaultDb.collection('notification_outbox').doc()
@@ -259,82 +207,6 @@ export async function sendEventContractEmail(input: ContractEmailInput) {
       senderName: profile.senderName,
       senderEmail: profile.senderEmail,
       deliveryStatus: 'duplicate',
-    }
-  }
-
-  if (settings.appsScript.configured) {
-    try {
-      const campaignId = safeId(`event-${input.storeId}-${input.eventType}-${input.reference}-${to}`)
-      const response = await fetch(settings.appsScript.url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          token: settings.appsScript.token,
-          campaignId,
-          fromName: settings.appsScript.fromName,
-          subject: input.subject,
-          html,
-          recipients: [{
-            id: text(input.data?.eventId, 220) || input.reference,
-            name: text(input.customer?.name, 180) || to,
-            email: to,
-          }],
-        }),
-      })
-      const body = await response.json().catch(() => ({})) as RecordMap
-      const sent = Math.max(0, numberValue(body.sent))
-      const queuedForRetry = Math.max(0, numberValue(body.queuedForRetry))
-      const duplicate = body.duplicate === true
-      const accepted = response.ok && body.ok !== false && (sent > 0 || queuedForRetry > 0 || duplicate)
-      const deliveryStatus = duplicate
-        ? 'duplicate'
-        : sent > 0
-          ? 'sent'
-          : queuedForRetry > 0
-            ? 'queued'
-            : 'failed'
-      await updateDeliveryRecords(outboxRef, logRef, {
-        status: accepted ? 'apps_script_accepted' : 'apps_script_failed',
-        deliveryStatus,
-        deliveryChannel: 'apps_script_gmail',
-        appsScriptStatus: response.status,
-        appsScriptSent: sent,
-        appsScriptQueuedForRetry: queuedForRetry,
-        appsScriptFailed: Math.max(0, numberValue(body.failed)),
-        appsScriptError: accepted ? null : text(body.error, 1200) || `HTTP ${response.status}`,
-        senderName: settings.appsScript.fromName,
-        senderEmail: settings.appsScript.senderEmail || null,
-        sentAt: sent > 0 ? now : null,
-      })
-      return {
-        ok: accepted,
-        channel: 'apps_script_gmail' as const,
-        senderName: settings.appsScript.fromName,
-        senderEmail: settings.appsScript.senderEmail,
-        deliveryStatus,
-        sent,
-        queuedForRetry,
-        duplicate,
-        reason: accepted ? undefined : text(body.error, 1200) || `apps-script-http-${response.status}`,
-      }
-    } catch (error) {
-      const reason = error instanceof Error ? error.message : 'apps-script-error'
-      await updateDeliveryRecords(outboxRef, logRef, {
-        status: 'apps_script_error',
-        deliveryStatus: 'failed',
-        deliveryChannel: 'apps_script_gmail',
-        errorMessage: reason,
-        senderName: settings.appsScript.fromName,
-        senderEmail: settings.appsScript.senderEmail || null,
-      })
-      return {
-        ok: false,
-        channel: 'apps_script_gmail' as const,
-        senderName: settings.appsScript.fromName,
-        senderEmail: settings.appsScript.senderEmail,
-        deliveryStatus: 'failed',
-        reason,
-      }
     }
   }
 

@@ -5,17 +5,14 @@ import { app } from '../firebase'
 import { useActiveStore } from '../hooks/useActiveStore'
 import './AutomationCenter.css'
 
-type DeliveryPreference = 'automatic' | 'sedifex' | 'store_email' | 'custom_webhook'
 type ChannelRule = { email: boolean; sms: boolean }
 type AutomationSettings = {
   emailEnabled: boolean
   smsEnabled: boolean
-  deliveryPreference: DeliveryPreference
-  fallbackToSedifex: boolean
+  paidBookingEmailOnly: boolean
   channels: Record<string, ChannelRule>
 }
 type Readiness = {
-  email: { storeEmailConfigured: boolean; customWebhookConfigured: boolean }
   sms: { configured: boolean; senderId: string | null; creditBalance: number }
 }
 type AutomationState = { settings: AutomationSettings; readiness: Readiness }
@@ -29,7 +26,7 @@ type Rule = {
 }
 
 const RULES: Rule[] = [
-  { eventType: 'booking.received', label: 'Booking received', detail: 'Tell the customer that a booking request has been received.', group: 'Booking', smsSupported: true },
+  { eventType: 'booking.received', label: 'Booking received · payment pending', detail: 'Acknowledge the booking while payment is pending.', group: 'Booking', smsSupported: true },
   { eventType: 'booking.confirmed', label: 'Booking confirmed', detail: 'Send confirmation after the booking is approved.', group: 'Booking', smsSupported: true },
   { eventType: 'booking.rescheduled', label: 'Booking rescheduled', detail: 'Send the updated date and time after a schedule change.', group: 'Booking', smsSupported: true },
   { eventType: 'booking.cancelled', label: 'Booking cancelled', detail: 'Tell the customer when a booking is cancelled.', group: 'Booking', smsSupported: true },
@@ -40,13 +37,6 @@ const RULES: Rule[] = [
   { eventType: 'booking.reminder_2d', label: '2-day booking reminder', detail: 'Remind confirmed, paid customers two days before the booking.', group: 'Reminders', smsSupported: true },
   { eventType: 'booking.reminder_1d', label: '1-day booking reminder', detail: 'Remind confirmed, paid customers the day before the booking.', group: 'Reminders', smsSupported: true },
   { eventType: 'booking.completed', label: 'Completion thank-you', detail: 'Thank the customer after the booking is marked completed.', group: 'Follow-up', smsSupported: true },
-]
-
-const PREFERENCES: Array<{ value: DeliveryPreference; title: string; detail: string }> = [
-  { value: 'automatic', title: 'Automatic', detail: 'Try the business email first, then configured fallbacks.' },
-  { value: 'sedifex', title: 'Sedifex Email', detail: 'Use the Sedifex transactional email sender.' },
-  { value: 'store_email', title: 'Business Gmail', detail: 'Use the connected business Gmail / Apps Script sender.' },
-  { value: 'custom_webhook', title: 'Custom webhook', detail: 'Send through the configured custom email webhook.' },
 ]
 
 function cloneSettings(settings: AutomationSettings): AutomationSettings {
@@ -101,7 +91,7 @@ export default function AutomationCenter() {
   }, [load, storeId, storeLoading])
 
   const changed = useMemo(() => Boolean(state && draft && JSON.stringify(state.settings) !== JSON.stringify(draft)), [draft, state])
-  const activeEmailRules = useMemo(() => draft ? RULES.filter(rule => draft.emailEnabled && draft.channels[rule.eventType]?.email).length : 0, [draft])
+  const activeEmailRules = useMemo(() => draft ? RULES.filter(rule => draft.emailEnabled && (draft.paidBookingEmailOnly ? rule.eventType === 'booking.payment_confirmed' : draft.channels[rule.eventType]?.email)).length : 0, [draft])
   const activeSmsRules = useMemo(() => draft ? RULES.filter(rule => rule.smsSupported && draft.smsEnabled && draft.channels[rule.eventType]?.sms).length : 0, [draft])
 
   const updateRule = (eventType: string, channel: 'email' | 'sms', enabled: boolean) => {
@@ -147,10 +137,6 @@ export default function AutomationCenter() {
   }
 
   const readiness = state.readiness
-  const emailPreferenceUnavailable = (preference: DeliveryPreference) =>
-    (preference === 'store_email' && !readiness.email.storeEmailConfigured)
-    || (preference === 'custom_webhook' && !readiness.email.customWebhookConfigured)
-
   return (
     <main className="automation-page">
       <section className="automation-hero">
@@ -172,7 +158,7 @@ export default function AutomationCenter() {
         <article className="automation-summary-card">
           <span>Email automations</span>
           <strong>{draft.emailEnabled ? `${activeEmailRules} active` : 'Off'}</strong>
-          <small>{readiness.email.storeEmailConfigured ? 'Business email connected' : 'Sedifex/fallback delivery available'}</small>
+          <small>{draft.paidBookingEmailOnly ? 'Payment confirmation only' : 'Custom booking email rules'}</small>
         </article>
         <article className="automation-summary-card">
           <span>SMS automations</span>
@@ -181,8 +167,7 @@ export default function AutomationCenter() {
         </article>
         <article className="automation-summary-card">
           <span>Email route</span>
-          <strong>{PREFERENCES.find(option => option.value === draft.deliveryPreference)?.title || 'Automatic'}</strong>
-          <small>{draft.fallbackToSedifex ? 'Sedifex fallback on' : 'Sedifex fallback off'}</small>
+          <strong>Sedifex Email</strong>
         </article>
       </section>
 
@@ -192,8 +177,7 @@ export default function AutomationCenter() {
             <div><p className="automation-eyebrow">Channel</p><h2>Email</h2></div>
             <Toggle checked={draft.emailEnabled} onChange={checked => setDraft(current => current ? { ...current, emailEnabled: checked } : current)} label="Enable email automations" />
           </div>
-          <p className="automation-muted">Email automations use your selected delivery route and keep the existing Sedifex notification safeguards.</p>
-          <Link className="automation-link" to="/settings/integrations/email">Manage email integration</Link>
+          <p className="automation-muted">Sedifex sends automated emails. Replies can go to your business email.</p>
         </article>
 
         <article className="automation-card automation-channel-card">
@@ -211,36 +195,15 @@ export default function AutomationCenter() {
 
       <section className="automation-card">
         <div className="automation-section-heading">
-          <div><p className="automation-eyebrow">Email delivery</p><h2>Choose how automated email is sent</h2></div>
-        </div>
-        <div className="automation-preference-grid">
-          {PREFERENCES.map(option => {
-            const unavailable = emailPreferenceUnavailable(option.value)
-            return (
-              <button
-                type="button"
-                key={option.value}
-                className={`automation-preference ${draft.deliveryPreference === option.value ? 'selected' : ''}`}
-                disabled={unavailable}
-                onClick={() => setDraft(current => current ? { ...current, deliveryPreference: option.value } : current)}
-              >
-                <strong>{option.title}</strong>
-                <span>{option.detail}</span>
-                {unavailable && <small>Not configured</small>}
-              </button>
-            )
-          })}
-        </div>
-        <label className="automation-fallback-row">
-          <input type="checkbox" checked={draft.fallbackToSedifex} onChange={event => setDraft(current => current ? { ...current, fallbackToSedifex: event.target.checked } : current)} />
-          <span><strong>Fallback to Sedifex Email</strong><small>If the selected business sender fails or is unavailable, allow Sedifex to try its transactional sender.</small></span>
-        </label>
-      </section>
-
-      <section className="automation-card">
-        <div className="automation-section-heading">
           <div><p className="automation-eyebrow">Rules</p><h2>Booking communication automations</h2></div>
           <p>Email and SMS can be controlled independently for each supported trigger.</p>
+        </div>
+        <div className="automation-card-heading">
+          <div>
+            <strong>Send only after payment</strong>
+            <p className="automation-muted">Send only the payment confirmation email for bookings.</p>
+          </div>
+          <Toggle checked={draft.paidBookingEmailOnly} onChange={checked => setDraft(current => current ? { ...current, paidBookingEmailOnly: checked } : current)} label="Send only after payment" />
         </div>
         <div className="automation-rule-header"><span>Automation</span><span>Email</span><span>SMS</span></div>
         <div className="automation-rule-list">
@@ -253,7 +216,7 @@ export default function AutomationCenter() {
                 {groupStart && <div className="automation-rule-group">{rule.group}</div>}
                 <div className="automation-rule-row">
                   <div><strong>{rule.label}</strong><p>{rule.detail}</p></div>
-                  <div className="automation-rule-control"><Toggle checked={channel.email} disabled={!draft.emailEnabled} onChange={checked => updateRule(rule.eventType, 'email', checked)} label={`${rule.label} email`} /></div>
+                  <div className="automation-rule-control"><Toggle checked={draft.paidBookingEmailOnly ? rule.eventType === 'booking.payment_confirmed' : channel.email} disabled={!draft.emailEnabled || draft.paidBookingEmailOnly} onChange={checked => updateRule(rule.eventType, 'email', checked)} label={`${rule.label} email`} /></div>
                   <div className="automation-rule-control">
                     {rule.smsSupported ? (
                       <Toggle checked={channel.sms} disabled={!draft.smsEnabled || !readiness.sms.configured} onChange={checked => updateRule(rule.eventType, 'sms', checked)} label={`${rule.label} SMS`} />

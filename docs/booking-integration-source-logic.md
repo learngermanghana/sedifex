@@ -366,28 +366,11 @@ Recommended update:
 }
 ```
 
-## App Script notification rule
+## Booking email settings
 
-The store Apps Script should normally not send the first booking-received email.
+Sedifex sends booking emails using the store's settings under **Settings → Automations**. To suppress the initial email, switch off **Booking received · payment pending**. To send only the verified payment receipt, enable **Send only after payment**.
 
-Use:
-
-```javascript
-sendInitialBookingReceivedEmail: false
-```
-
-This prevents duplicate emails.
-
-The Apps Script should handle:
-
-- booking confirmed email,
-- booking cancelled email,
-- booking completed email,
-- reschedule/update email,
-- 3-day reminder,
-- 2-day reminder,
-- 1-day reminder,
-- thank-you follow-up.
+The Apps Script template syncs bookings to the Sheet. Update older deployments and remove their scheduled email triggers using the [booking Apps Script template](booking-apps-script-template.md#notification-ownership).
 
 ## Reports logic
 

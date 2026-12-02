@@ -186,7 +186,8 @@ async function ensurePortalForBooking(storeId: string, customerId: string, store
 function communicationStatus(delivery: TransactionalEmailDeliveryResult | null, hasEmail: boolean) {
   if (!hasEmail) return 'needs_customer_email'
   if (!delivery) return 'failed'
-  if (delivery.ok && delivery.channel !== 'outbox_only') return delivery.deliveryStatus === 'queued' ? 'queued' : 'sent'
+  if (delivery.deliveryStatus === 'suppressed') return 'suppressed'
+  if (delivery.ok && delivery.attempted) return 'sent'
   if (delivery.channel === 'outbox_only') return 'queued_no_live_sender'
   return 'failed'
 }
@@ -201,9 +202,11 @@ async function logPortalCommunication(input: {
   const status = communicationStatus(input.customerDelivery, Boolean(input.portal.customerEmail))
   const deliveryChannel = input.customerDelivery?.channel || 'none'
   const subject = `Your customer portal`
-  const body = input.portal.customerEmail
-    ? `Sedifex automatically shared the secure customer portal after booking ${input.bookingReference}. Customer email: ${input.portal.customerEmail}. Delivery: ${status} via ${deliveryChannel}.`
-    : `Sedifex created the secure customer portal after booking ${input.bookingReference}, but no customer email is saved. Add an email address and share the portal from the customer profile.`
+  const body = status === 'suppressed'
+    ? `Sedifex created the secure customer portal after booking ${input.bookingReference}. The store's booking email settings disabled automatic sharing.`
+    : input.portal.customerEmail
+      ? `Sedifex created the secure customer portal after booking ${input.bookingReference}. Customer email: ${input.portal.customerEmail}. Delivery: ${status} via ${deliveryChannel}.`
+      : `Sedifex created the secure customer portal after booking ${input.bookingReference}, but no customer email is saved. Add an email address and share the portal from the customer profile.`
   const now = admin.firestore.FieldValue.serverTimestamp()
 
   await defaultDb.collection('customers').doc(input.portal.customerId).collection('messages').doc(`sedifex-portal-${input.bookingId}`).set({
@@ -268,6 +271,7 @@ async function notifyStoreOfPortalWork(input: {
   const plain = `${intro}\nBooking: ${input.bookingReference}\nCustomer: ${input.portal.customerName}\nCustomer email: ${input.portal.customerEmail || 'Not saved'}\nDelivery: ${status}\nPortal: ${input.portal.portalUrl}`
 
   await Promise.allSettled(recipients.map(to => deliverTransactionalEmail({
+    automaticBookingEmail: true,
     storeId: input.storeId,
     eventType: 'customer.portal_store_activity',
     reference: `${input.bookingId}-portal-store-${to}`.slice(0, 220),
@@ -299,6 +303,7 @@ async function sendAutomaticPortalEmail(input: {
   const brand = storeBrand(input.store)
   const subject = `Your customer portal - ${brand.storeName}`
   return deliverTransactionalEmail({
+    automaticBookingEmail: true,
     storeId: input.storeId,
     eventType: 'customer.portal_shared',
     reference: `${input.bookingId}-auto-customer-portal`.slice(0, 220),

@@ -7,12 +7,6 @@ const SEDIFEX_NOTIFICATION_SHARED_SECRET = defineString('SEDIFEX_NOTIFICATION_SH
 
 type RecordMap = Record<string, unknown>
 
-type DeliveryChannel =
-  | 'apps_script_gmail'
-  | 'custom_webhook'
-  | 'sedifex_notification'
-  | 'outbox_only'
-
 export type TransactionalEmailDeliveryInput = {
   storeId: string
   eventType: string
@@ -27,14 +21,15 @@ export type TransactionalEmailDeliveryInput = {
   payment?: RecordMap | null
   data?: RecordMap | null
   webhookPayload?: RecordMap | null
+  automaticBookingEmail?: boolean
 }
 
 export type TransactionalEmailDeliveryResult = {
   attempted: boolean
   ok: boolean
   status: number | null
-  channel: DeliveryChannel
-  deliveryStatus: 'sent' | 'queued' | 'duplicate' | 'failed' | 'outbox'
+  channel: 'sedifex_notification' | 'outbox_only'
+  deliveryStatus: 'sent' | 'failed' | 'outbox' | 'suppressed'
   senderName: string
   senderEmail: string
   replyToEmail: string
@@ -111,10 +106,6 @@ function safeUrl(value: unknown) {
   return /^https:\/\//i.test(candidate) ? candidate : ''
 }
 
-function safeId(value: string) {
-  return value.replace(/\//g, '_').replace(/[^A-Za-z0-9._|@+-]/g, '_').slice(0, 1400)
-}
-
 function numberValue(value: unknown) {
   const parsed = Number(value)
   return Number.isFinite(parsed) ? parsed : 0
@@ -130,11 +121,6 @@ async function resolveSettings(storeId: string) {
   const store = record(storeSnapshot.data())
   const settings = record(settingsSnapshot.data())
   const notifications = record(settings.notifications)
-  const integration = {
-    ...record(store.bulkEmailIntegration),
-    ...record(settings.bulkEmailIntegration),
-  }
-
   const storeName = text(store.displayName, 180)
     || text(store.businessName, 180)
     || text(store.name, 180)
@@ -142,13 +128,6 @@ async function resolveSettings(storeId: string) {
   const storeEmail = email(store.email) || email(store.ownerEmail) || email(store.firstSignupEmail)
   const replyToEmail = email(notifications.replyToEmail) || storeEmail
 
-  const appsScriptUrl = safeUrl(integration.webAppUrl)
-  const appsScriptToken = text(integration.sharedToken, 1200)
-  const appsScriptFromName = text(integration.fromName, 180) || storeName
-  const appsScriptSenderEmail = email(integration.senderEmail)
-
-  const customEnabled = notifications.customWebhookEnabled === true
-  const customUrl = customEnabled ? safeUrl(notifications.customWebhookUrl) : ''
   const centralUrl = SEDIFEX_NOTIFICATION_WEBHOOK_URL.value()?.trim()
     || process.env.SEDIFEX_NOTIFICATION_WEBHOOK_URL?.trim()
     || ''
@@ -159,91 +138,15 @@ async function resolveSettings(storeId: string) {
   return {
     storeName,
     replyToEmail,
-    appsScript: {
-      configured: Boolean(appsScriptUrl && appsScriptToken),
-      url: appsScriptUrl,
-      token: appsScriptToken,
-      fromName: appsScriptFromName,
-      senderEmail: appsScriptSenderEmail,
-    },
-    customUrl,
     centralUrl: safeUrl(centralUrl),
     secret,
     automation,
-    deliveryPreference: automation.deliveryPreference,
-    fallbackToSedifex: automation.fallbackToSedifex,
-  }
-}
-
-async function sendAppsScript(
-  input: TransactionalEmailDeliveryInput,
-  settings: Awaited<ReturnType<typeof resolveSettings>>,
-): Promise<TransactionalEmailDeliveryResult> {
-  try {
-    const campaignId = safeId(`transactional-${input.storeId}-${input.eventType}-${input.reference}-${input.to}`)
-    const response = await fetch(settings.appsScript.url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        token: settings.appsScript.token,
-        campaignId,
-        fromName: settings.appsScript.fromName,
-        replyTo: settings.replyToEmail || undefined,
-        subject: input.subject,
-        html: input.html,
-        recipients: [{
-          id: text(input.data?.bookingId, 220) || input.reference,
-          name: text(input.customer?.name, 180) || input.to,
-          email: input.to,
-        }],
-      }),
-    })
-    const body = record(await response.json().catch(() => ({})))
-    const sent = Math.max(0, numberValue(body.sent))
-    const queuedForRetry = Math.max(0, numberValue(body.queuedForRetry))
-    const duplicate = body.duplicate === true
-    const accepted = response.ok && body.ok !== false && (sent > 0 || duplicate)
-    const deliveryStatus = duplicate
-      ? 'duplicate'
-      : sent > 0
-        ? 'sent'
-        : 'failed'
-
-    return {
-      attempted: true,
-      ok: accepted,
-      status: response.status,
-      channel: 'apps_script_gmail',
-      deliveryStatus,
-      senderName: settings.appsScript.fromName,
-      senderEmail: settings.appsScript.senderEmail,
-      replyToEmail: settings.replyToEmail,
-      reason: accepted
-        ? undefined
-        : queuedForRetry > 0
-          ? 'apps-script-quota-deferred-without-durable-retry'
-          : text(body.error, 500) || `apps-script-http-${response.status}`,
-    }
-  } catch (error) {
-    return {
-      attempted: true,
-      ok: false,
-      status: null,
-      channel: 'apps_script_gmail',
-      deliveryStatus: 'failed',
-      senderName: settings.appsScript.fromName,
-      senderEmail: settings.appsScript.senderEmail,
-      replyToEmail: settings.replyToEmail,
-      reason: error instanceof Error ? error.message : 'apps-script-error',
-    }
   }
 }
 
 async function sendWebhook(
   input: TransactionalEmailDeliveryInput,
   settings: Awaited<ReturnType<typeof resolveSettings>>,
-  url: string,
-  channel: 'custom_webhook' | 'sedifex_notification',
 ): Promise<TransactionalEmailDeliveryResult> {
   const payload: RecordMap = {
     ...(input.webhookPayload ? record(input.webhookPayload) : buildCompatibleWebhookPayload(input)),
@@ -252,7 +155,7 @@ async function sendWebhook(
   }
 
   try {
-    const response = await fetch(url, {
+    const response = await fetch(settings.centralUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -271,24 +174,24 @@ async function sendWebhook(
       attempted: true,
       ok: accepted,
       status: response.status,
-      channel,
+      channel: 'sedifex_notification',
       deliveryStatus: accepted ? 'sent' : 'failed',
       senderName: settings.storeName,
       senderEmail: '',
       replyToEmail: settings.replyToEmail,
-      reason: accepted ? undefined : text(body.error, 500) || (explicitlyRejected ? `${channel}-rejected` : `${channel}-http-${response.status}`),
+      reason: accepted ? undefined : text(body.error, 500) || (explicitlyRejected ? `sedifex-notification-rejected` : `sedifex-notification-http-${response.status}`),
     }
   } catch (error) {
     return {
       attempted: true,
       ok: false,
       status: null,
-      channel,
+      channel: 'sedifex_notification',
       deliveryStatus: 'failed',
       senderName: settings.storeName,
       senderEmail: '',
       replyToEmail: settings.replyToEmail,
-      reason: error instanceof Error ? error.message : `${channel}-error`,
+      reason: error instanceof Error ? error.message : `sedifex-notification-error`,
     }
   }
 }
@@ -299,7 +202,7 @@ function noSenderResult(settings: Awaited<ReturnType<typeof resolveSettings>>, r
     ok: true,
     status: null,
     channel: 'outbox_only',
-    deliveryStatus: 'outbox',
+    deliveryStatus: reason === 'automation-disabled' ? 'suppressed' : 'outbox',
     senderName: settings.storeName,
     senderEmail: '',
     replyToEmail: settings.replyToEmail,
@@ -311,47 +214,11 @@ export async function deliverTransactionalEmail(
   input: TransactionalEmailDeliveryInput,
 ): Promise<TransactionalEmailDeliveryResult> {
   const settings = await resolveSettings(input.storeId)
-  if (!isEmailAutomationEnabled(settings.automation, input.eventType)) {
+  if (!isEmailAutomationEnabled(settings.automation, input.eventType, input.automaticBookingEmail)) {
     return noSenderResult(settings, 'automation-disabled')
   }
-
-  const preference = settings.deliveryPreference
-  let lastFailure: TransactionalEmailDeliveryResult | null = null
-  let attemptedCustomUrl = ''
-
-  const shouldTryStoreEmail = preference === 'automatic' || preference === 'store_email'
-  if (shouldTryStoreEmail && settings.appsScript.configured) {
-    const appsScript = await sendAppsScript(input, settings)
-    if (appsScript.ok || appsScript.deliveryStatus === 'duplicate') return appsScript
-    lastFailure = appsScript
+  if (!settings.centralUrl) {
+    return noSenderResult(settings, 'sedifex-live-sender-not-configured')
   }
-
-  if (preference === 'store_email' && !settings.fallbackToSedifex) {
-    return lastFailure || noSenderResult(settings, 'store-email-not-configured')
-  }
-
-  const shouldTryCustom = preference === 'automatic' || preference === 'custom_webhook'
-  if (shouldTryCustom && settings.customUrl) {
-    attemptedCustomUrl = settings.customUrl
-    const custom = await sendWebhook(input, settings, settings.customUrl, 'custom_webhook')
-    if (custom.ok) return custom
-    lastFailure = custom
-  }
-
-  if (preference === 'custom_webhook' && !settings.fallbackToSedifex) {
-    return lastFailure || noSenderResult(settings, 'custom-webhook-not-configured')
-  }
-
-  const shouldTrySedifex = preference === 'sedifex' || settings.fallbackToSedifex
-  if (shouldTrySedifex && settings.centralUrl && settings.centralUrl !== attemptedCustomUrl) {
-    const sedifex = await sendWebhook(input, settings, settings.centralUrl, 'sedifex_notification')
-    if (sedifex.ok) return sedifex
-    lastFailure = sedifex
-  }
-
-  if (lastFailure) return lastFailure
-  return noSenderResult(
-    settings,
-    preference === 'sedifex' ? 'sedifex-live-sender-not-configured' : 'no-live-email-sender-configured',
-  )
+  return sendWebhook(input, settings)
 }
