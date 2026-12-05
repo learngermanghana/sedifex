@@ -19,6 +19,14 @@ jobs:
           printf '%s' "$SEDIFEX_GCP_CREDENTIAL" > "$credential_path"
           gcloud auth activate-service-account --key-file="$credential_path" --quiet >/dev/null
           gcloud functions describe integrationCheckoutCreate --no-gen2 --region=us-central1 --project=sedifex-web --format='table(updateTime,versionId,status)' || true
+          runtime_key="$(gcloud functions describe integrationCheckoutCreate --no-gen2 --region=us-central1 --project=sedifex-web --format='value(environmentVariables.PAYSTACK_SECRET_KEY)')"
+          case "$runtime_key" in
+            sk_live_*) echo "Live Paystack key is configured." ;;
+            sk_test_*) echo "Test Paystack key is configured." ;;
+            '') echo "Paystack key is missing from runtime configuration." ;;
+            *) echo "Paystack key does not have a recognized key prefix." ;;
+          esac
+          unset runtime_key
           gcloud logging read 'resource.type="cloud_function" AND jsonPayload.paymentStage:* AND (resource.labels.function_name="integrationCheckoutCreate" OR resource.labels.function_name="openBookingPaymentLink" OR resource.labels.function_name="v1IntegrationBookings")' --project=sedifex-web --freshness=60m --limit=35 --format='json(timestamp,resource.labels.function_name,jsonPayload.paymentStage,jsonPayload.errorCode,jsonPayload.httpStatus,jsonPayload.providerCode,jsonPayload.firestoreCode)' | python3 -c '
           import json, re, sys
           for event in json.load(sys.stdin):
