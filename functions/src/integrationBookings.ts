@@ -403,6 +403,29 @@ function isPublicPaidSlot(slot: Record<string, unknown>, now: number, checkCapac
     && (!checkCapacity || !(Number(slot.capacity) > 0 && Number(slot.seatsBooked || 0) >= Number(slot.capacity)))
 }
 
+// Direct bookings use the canonical published service, not a synthetic slot.
+export function publicBookService(id: string, record: Record<string, unknown>, storeId: string) {
+  const status = clean(record.status, 40).toLowerCase()
+  if (!/^[A-Za-z0-9_-]{1,180}$/.test(id) || record.storeId !== storeId
+    || clean(record.itemType, 40).toLowerCase() !== 'service'
+    || record.isPublished === false || ['draft', 'private', 'inactive', 'archived', 'deleted', 'removed', 'hidden'].includes(status)
+    || (record.publicBookingEnabled !== true && (record.publicBookingEnabled === false || record.isWebsiteVisible !== true))
+    || (record.isPublished !== true && status !== 'published')) return null
+  const name = clean(record.name ?? record.serviceName, 220)
+  const currency = (clean(record.currency, 20) || 'GHS').toUpperCase()
+  const minor = record.priceMinor ?? record.amountMinor
+  const price = Math.round((minor != null ? toNumber(minor, -100) / 100 : toNumber(record.price ?? record.sellingPrice ?? record.salePrice ?? record.amount ?? record.fee, -1)) * 100) / 100
+  if (!name || price <= 0 || !['GHS', 'USD'].includes(currency)
+    || record.salesMode === 'request_quote' || record.serviceKind === 'quote_request'
+    || record.serviceKind === 'tour_package' || record.enrollmentMode === 'scheduled'
+    || record.requiresDateTime === true || record.requiresNotes === true || record.requiresDestinationOrTopic === true) return null
+  return { id, name, description: clean(record.description, 1200), price, currency,
+    startAt: null, date: '', time: '', location: clean(record.location, 180), direct: true as const }
+}
+function serviceSlots(storeId: string, serviceId: string) {
+  return defaultDb.collection('stores').doc(storeId).collection('integrationAvailabilitySlots')
+    .where('serviceId', '==', serviceId).limit(1)
+}
 export const v1IntegrationBookings = functions.https.onRequest(async (req, res): Promise<void> => {
   setCors(res)
   if (req.method === 'OPTIONS') {
@@ -423,7 +446,8 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       const websiteCursor = clean(req.query.websiteCursor, 180)
       const enabledCursor = clean(req.query.enabledCursor, 180)
       const slotCursor = clean(req.query.slotCursor, 400)
-      if ([websiteCursor, enabledCursor].some(v => v && v !== 'done' && !/^[A-Za-z0-9_-]+$/.test(v))
+      const serviceCursor = clean(req.query.serviceCursor, 180)
+      if ([websiteCursor, enabledCursor, serviceCursor].some(v => v && v !== 'done' && !/^[A-Za-z0-9_-]+$/.test(v))
         || (slotCursor && slotCursor !== 'done' && !/^stores\/[A-Za-z0-9_-]+\/integrationAvailabilitySlots\/[A-Za-z0-9_-]+$/.test(slotCursor))) {
         res.status(400).json({ error: 'invalid-directory-cursor' })
         return
@@ -439,15 +463,26 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
           .where('status', '==', 'open').orderBy(admin.firestore.FieldPath.documentId())
         return (await (slotCursor ? query.startAfter(defaultDb.doc(slotCursor)) : query).limit(size).get()).docs
       }
-      const [websites, enabled, slots] = await Promise.all([
+      const pageServices = async () => {
+        if (serviceCursor === 'done') return []
+        const query = defaultDb.collection('products').where('itemType', '==', 'service').orderBy(admin.firestore.FieldPath.documentId())
+        return (await (serviceCursor ? query.startAfter(serviceCursor) : query).limit(size).get()).docs
+      }
+      const [websites, enabled, slots, services] = await Promise.all([
         pageSettings('websiteBuilder.status', 'published', websiteCursor),
         pageSettings('publicBooking.enabled', true, enabledCursor),
         pageSlots(),
+        pageServices(),
       ])
       const ids = new Set([...websites, ...enabled].map(doc => doc.id))
       for (const slot of slots) {
         const parent = slot.ref.parent.parent
         if (parent?.parent.path === 'stores' && isPublicPaidSlot(slot.data(), Date.now())) ids.add(parent.id)
+      }
+      for (const doc of services) {
+        const record = doc.data()
+        const id = clean(record.storeId, 180)
+        if (publicBookService(doc.id, record, id)) ids.add(id)
       }
       const safeIds = [...ids].filter(id => /^[A-Za-z0-9_-]{1,180}$/.test(id))
       const settingsById = new Map([...websites, ...enabled].map(doc => [doc.id, doc as FirebaseFirestore.DocumentSnapshot]))
@@ -472,6 +507,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         websiteCursor: websites.length === size ? websites[size - 1].id : 'done',
         enabledCursor: enabled.length === size ? enabled[size - 1].id : 'done',
         slotCursor: slots.length === size ? slots[size - 1].ref.path : 'done',
+        serviceCursor: services.length === size ? services[size - 1].id : 'done',
       } })
     } catch (error) {
       functions.logger.error('Public booking directory unavailable', { error })
@@ -534,7 +570,15 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         cursor = page.docs[page.size - 1]
       }
     }
-    if (directStoreId && !publishedSlug(website) && asObject(website.get('publicBooking')).enabled !== true && !offers.length) {
+    const serviceDocs = await defaultDb.collection('products').where('storeId', '==', id).limit(100).get()
+    const directOffers = await Promise.all(serviceDocs.docs.map(async doc => {
+      const service = publicBookService(doc.id, doc.data(), id)
+      if (!service) return null
+      const linked = await serviceSlots(id, doc.id).get()
+      return linked.empty ? service : null
+    }))
+    const directServices = directOffers.filter((offer): offer is NonNullable<typeof offer> => offer !== null)
+    if (directStoreId && !publishedSlug(website) && asObject(website.get('publicBooking')).enabled !== true && !offers.length && !directServices.length) {
       res.status(404).json({ error: 'booking-page-unavailable' }); return
     }
     const business = publicBookingBusiness(id, website, store)
@@ -545,7 +589,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       logoUrl: business?.logoUrl || null,
       contactEmail: clean((published ? settings.email : null) || profile.email, 240),
       contactPhone: clean((published ? settings.phone : null) || profile.phone, 80),
-      bookingPolicy: clean(published ? settings.bookingPolicy : '', 1200), offers,
+      bookingPolicy: clean(published ? settings.bookingPolicy : '', 1200), offers, directServices,
     })
     return
   }
@@ -557,7 +601,10 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
   }
 
   const publicSlotRequest = req.method === 'POST' && req.query.publicSlot === '1'
-  if (!publicSlotRequest && !(await isAuthorized(req, storeId))) {
+  const publicServiceRequest = req.method === 'POST' && req.query.publicService === '1'
+  const publicRequest = publicSlotRequest || publicServiceRequest
+  if (publicSlotRequest && publicServiceRequest) { res.status(400).json({ error: 'invalid-public-booking-request' }); return }
+  if (!publicRequest && !(await isAuthorized(req, storeId))) {
     res.status(401).json({
       error: 'unauthorized',
       message: 'Invalid API key for storeId or missing credentials.',
@@ -588,6 +635,23 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
 
     const submitted = asObject(req.body) as BookingRequestBody
     let body = submitted
+    if (publicServiceRequest) {
+      const id = clean(submitted.serviceId, 180)
+      if (!/^[A-Za-z0-9_-]{1,180}$/.test(id) || !clean(submitted.idempotencyKey, 120)
+        || !validEmail(clean(asObject(submitted.customer).email, 240))) {
+        res.status(400).json({ error: 'invalid-public-booking-request' }); return
+      }
+      const [settings, product, store] = await defaultDb.getAll(
+        defaultDb.collection('storeSettings').doc(storeId),
+        defaultDb.collection('products').doc(id), defaultDb.collection('stores').doc(storeId))
+      const service = publicBookService(id, product.data() ?? {}, storeId)
+      if (!directoryEnabled(settings) || !store.exists || !service || !(await serviceSlots(storeId, id).get()).empty) {
+        res.status(409).json({ error: 'public-service-unavailable', message: 'This service cannot be booked directly.' }); return
+      }
+      body = { serviceId: id, serviceName: service.name, quantity: 1, customer: submitted.customer,
+        idempotencyKey: submitted.idempotencyKey, sourceChannel: 'client_website',
+        paymentAmount: service.price, attributes: { currency: service.currency, publicBooking: true }, initializePayment: true }
+    }
     if (publicSlotRequest) {
       const slotId = clean(submitted.slotId, 180)
       if (!/^[A-Za-z0-9_-]{1,180}$/.test(slotId) || !clean(submitted.idempotencyKey, 120)) {
@@ -838,6 +902,16 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         const snapshot = await tx.get(bookingRef)
         if (snapshot.exists) return snapshot.data()!
       }
+      if (publicServiceRequest) {
+        const [settings, product, store, linked] = await Promise.all([
+          tx.get(defaultDb.collection('storeSettings').doc(storeId)),
+          tx.get(defaultDb.collection('products').doc(serviceId)),
+          tx.get(storeRef), tx.get(serviceSlots(storeId, serviceId)),
+        ])
+        const current = publicBookService(serviceId, product.data() ?? {}, storeId)
+        if (!directoryEnabled(settings) || !store.exists || !current || !linked.empty
+          || current.price !== paymentAmount || current.currency !== checkoutCurrency) throw new Error('service-changed')
+      }
       if (slotRef) {
         const slot = (await tx.get(slotRef)).data()
         if (!slot) throw new Error('slot-not-found')
@@ -867,7 +941,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
     }
     Object.assign(bookingRecord, { serviceId: resolvedServiceId, serviceName: resolvedServiceName || null })
 
-    const publicPaymentLink = publicSlotRequest
+    const publicPaymentLink = publicRequest
       ? await getOrCreateBookingPaymentLink(storeId, bookingRef.id).catch(() => null)
       : null
     if (initializePayment) {
@@ -877,7 +951,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
           storeId,
           bookingId: bookingRef.id,
           bookingReference: reference,
-          serviceId: publicSlotRequest ? '' : resolvedServiceId,
+          serviceId: publicRequest ? '' : resolvedServiceId,
           quantity,
           serviceName: resolvedServiceName || serviceName,
           customer: { name: customerName, email: customerEmail, phone: customerPhone },
@@ -922,7 +996,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       ok: true,
       bookingId: bookingRef.id,
       reference,
-      ...(!publicSlotRequest ? { booking: bookingRecord } : {}),
+      ...(!publicRequest ? { booking: bookingRecord } : {}),
       paymentUrl: initializedPayment?.paymentUrl || null,
       checkoutUrl: initializedPayment?.paymentUrl || null,
       paymentReference: initializedPayment?.paymentReference || null,
@@ -936,7 +1010,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : 'integration-booking-failed'
-    const known = new Set(['slot-not-found', 'slot-not-open', 'slot-capacity-exceeded', 'slot-service-mismatch', 'slot-changed'])
+    const known = new Set(['slot-not-found', 'slot-not-open', 'slot-capacity-exceeded', 'slot-service-mismatch', 'slot-changed', 'service-changed'])
     if (!known.has(message)) functions.logger.error('Booking request failed', { storeId, error })
     res.status(known.has(message) ? 400 : 500).json({ error: known.has(message) ? message : 'integration-booking-failed' })
   }
