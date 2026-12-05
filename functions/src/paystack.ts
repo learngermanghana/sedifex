@@ -57,8 +57,7 @@ const APP_BASE_URL = defineString('APP_BASE_URL')
 
 const YEARLY_CONTRACT_MONTHS = 12
 const YEARLY_PLAN_AMOUNTS_GHS: Record<string, number> = {
-  business: 999,
-  growth_website: 1999,
+  growth_website: 1200,
 }
 
 let paystackConfigLogged = false
@@ -699,7 +698,7 @@ export const createCheckout = functions.https.onCall(async (data, context) => {
   const requestedAmount = Number(data?.amount)
   const configuredAmount = expectedYearlyAmount(plan)
   const amount = configuredAmount ?? requestedAmount
-  const contractMonths = getContractMonths(metadataIn)
+  const contractMonths = YEARLY_CONTRACT_MONTHS
 
   if (!email) {
     throw new functions.https.HttpsError('invalid-argument', 'A valid email is required')
@@ -710,7 +709,7 @@ export const createCheckout = functions.https.onCall(async (data, context) => {
   if (!plan || !configuredAmount) {
     throw new functions.https.HttpsError(
       'invalid-argument',
-      'Choose Business or Growth Website for yearly Paystack checkout.',
+      'Choose the Sedifex Business annual subscription.',
     )
   }
   if (!Number.isFinite(requestedAmount) || requestedAmount <= 0) {
@@ -719,7 +718,7 @@ export const createCheckout = functions.https.onCall(async (data, context) => {
       'Amount must be greater than zero',
     )
   }
-  if (Math.round(requestedAmount) !== Math.round(configuredAmount)) {
+  if (requestedAmount !== configuredAmount) {
     throw new functions.https.HttpsError(
       'invalid-argument',
       `Invalid amount for ${plan}. Expected GHS ${configuredAmount}.`,
@@ -731,16 +730,17 @@ export const createCheckout = functions.https.onCall(async (data, context) => {
   const payload = {
     email,
     amount: toKobo(amount),
+    currency: 'GHS',
     reference,
     callback_url: redirectUrl,
     metadata: {
+      ...metadataIn,
       storeId,
       plan: plan,
       billingCadence: 'yearly',
       contractMonths,
       yearlyAmountGhs: amount,
       createdBy: context.auth!.uid,
-      ...metadataIn,
     },
   }
 
