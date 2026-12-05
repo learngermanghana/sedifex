@@ -288,6 +288,51 @@ function routingFromBody(body: CheckoutBody): ResolvedPaymentRouting | null {
   })
 }
 
+// A legacy subaccount record is not enough to authorize a settlement destination.
+// Confirm ownership using the metadata written by Sedifex during Paystack setup.
+async function resolveDedicatedSubaccount(storeId: string): Promise<ResolvedPaymentRouting | null> {
+  const snapshot = await defaultDb.collection('paystackSubaccounts').doc(storeId).get()
+  const record = getRecord(snapshot.data())
+  const code = clean(record.subaccountCode, 140)
+  if (!snapshot.exists || record.storeId !== storeId || record.provider !== 'paystack'
+    || record.active !== true || clean(record.status, 80).toLowerCase() !== 'active'
+    || !/^ACCT_[A-Za-z0-9_]+$/.test(code)) return null
+  const key = PAYSTACK_SECRET_KEY.value()?.trim() || process.env.PAYSTACK_SECRET_KEY?.trim() || ''
+  if (!key) return null
+  try {
+    const response = await fetch(`https://api.paystack.co/subaccount/${encodeURIComponent(code)}`, {
+      headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
+      signal: AbortSignal.timeout(10000),
+    })
+    const payload = getRecord(await response.json().catch(() => null))
+    const account = getRecord(payload.data)
+    let metadata = getRecord(account.metadata)
+    if (typeof account.metadata === 'string') {
+      try { metadata = getRecord(JSON.parse(account.metadata)) } catch { return null }
+    }
+    if (!response.ok || payload.status !== true || account.subaccount_code !== code
+      || account.active !== true || account.currency !== 'GHS'
+      || metadata.storeId !== storeId || metadata.platform !== 'sedifex') return null
+    return normalizeRoutingSnapshot({
+      subaccount: code,
+      percentageCharge: account.percentage_charge,
+      settlementMode: 'subaccount',
+      status: 'active',
+      source: 'paystackSubaccounts.verified',
+    })
+  } catch {
+    functions.logger.warn('Merchant subaccount fallback verification unavailable', { storeId })
+    return null
+  }
+}
+
+function routingExplicitlyUnavailable(routing: Record<string, unknown>) {
+  const status = clean(routing.status, 80).toLowerCase()
+  const mode = clean(routing.settlementMode ?? routing.settlement_mode, 80).toLowerCase()
+  return routing.active === false || ['inactive', 'disabled', 'blocked', 'suspended', 'sync_failed'].includes(status)
+    || (Boolean(mode) && mode !== 'subaccount')
+}
+
 async function loadPaymentRoutingFromFirestore(storeId: string): Promise<ResolvedPaymentRouting> {
   const empty = normalizeRoutingSnapshot({
     subaccount: '',
@@ -299,6 +344,7 @@ async function loadPaymentRoutingFromFirestore(storeId: string): Promise<Resolve
   const storeSnap = await defaultDb.collection('stores').doc(storeId).get()
   const storeData = storeSnap.exists ? getRecord(storeSnap.data()) : {}
   const storeRouting = getRecord(storeData.paymentRouting)
+  if (routingExplicitlyUnavailable(storeRouting)) return empty
   const storeNestedCode = clean(storeRouting.paystackSubaccountCode ?? storeRouting.subaccountCode, 140)
   if (storeNestedCode) {
     return normalizeRoutingSnapshot({
@@ -326,6 +372,7 @@ async function loadPaymentRoutingFromFirestore(storeId: string): Promise<Resolve
   const settingsSnap = await defaultDb.collection('storeSettings').doc(storeId).get()
   const settingsData = settingsSnap.exists ? getRecord(settingsSnap.data()) : {}
   const settingsRouting = getRecord(settingsData.paymentRouting)
+  if (routingExplicitlyUnavailable(settingsRouting)) return empty
   const settingsNestedCode = clean(settingsRouting.paystackSubaccountCode ?? settingsRouting.subaccountCode, 140)
   if (settingsNestedCode) {
     return normalizeRoutingSnapshot({
@@ -350,7 +397,8 @@ async function loadPaymentRoutingFromFirestore(storeId: string): Promise<Resolve
     })
   }
 
-  return empty
+  // Existing trusted store routing keeps its precedence. Only recover a missing route.
+  return storeSnap.exists ? await resolveDedicatedSubaccount(storeId) ?? empty : empty
 }
 
 function normalizeItemType(value: unknown): NormalizedItemType | '' {

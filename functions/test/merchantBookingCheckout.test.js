@@ -52,7 +52,13 @@ process.env.PAYSTACK_SECRET_KEY = 'test-key'
 const sends = []
 let fail = false
 let verification = 'failed'
+let providerAccount = {}
+let subaccountChecks = 0
 global.fetch = async (url, options) => {
+  if (url.startsWith('https://api.paystack.co/subaccount/')) {
+    subaccountChecks++
+    return Response.json({ status: true, data: providerAccount })
+  }
   if (url.endsWith('/verify/IB-BOOKING-B')) return Response.json({
     status: true, data: { reference: 'IB-BOOKING-B', status: verification },
   })
@@ -113,6 +119,42 @@ async function run() {
   assert.equal(repeated.body.reference, replacement.body.reference)
   assert.equal(sends.length, 3)
 
+  // Missing legacy mirror, but an existing Paystack account is linked to this store.
+  const storeId = 'legacy-store'
+  const dedicatedPath = 'paystackSubaccounts/' + storeId
+  const record = { storeId, provider: 'paystack', subaccountCode: 'ACCT_legacy', status: 'active', active: true }
+  db.setRaw('stores/' + storeId, { name: 'Legacy merchant' })
+  db.setRaw(dedicatedPath, record)
+  db.setRaw('stores/' + storeId + '/integrationBookings/legacy-booking', { paymentAmount: 1000, currency: 'GHS', paymentStatus: 'pending' })
+  const legacy = { ...base, storeId, bookingId: 'legacy-booking', reference: 'BP-legacy', amount: 1000, currency: 'GHS', items: [] }
+  const account = { subaccount_code: 'ACCT_legacy', active: true, currency: 'GHS', percentage_charge: 3,
+    metadata: JSON.stringify({ storeId, platform: 'sedifex' }) }
+  providerAccount = { ...account, metadata: { storeId: 'other-store', platform: 'sedifex' } }
+  assert.equal((await createMerchantCheckout(legacy)).body.error, 'merchant-payment-routing-unavailable')
+  providerAccount = { ...account, active: false }
+  assert.equal((await createMerchantCheckout(legacy)).body.error, 'merchant-payment-routing-unavailable')
+  providerAccount = account
+  db.setRaw(dedicatedPath, { ...record, active: false })
+  assert.equal((await createMerchantCheckout(legacy)).body.error, 'merchant-payment-routing-unavailable')
+  db.setRaw(dedicatedPath, { ...record, storeId: 'other-store' })
+  assert.equal((await createMerchantCheckout(legacy)).body.error, 'merchant-payment-routing-unavailable')
+  db.setRaw(dedicatedPath, record)
+  db.setRaw('stores/' + storeId, { paymentRouting: { status: 'disabled' } })
+  assert.equal((await createMerchantCheckout(legacy)).body.error, 'merchant-payment-routing-unavailable')
+  db.setRaw('stores/' + storeId, { paymentRouting: { status: 'sync_failed' } })
+  assert.equal((await createMerchantCheckout(legacy)).body.error, 'merchant-payment-routing-unavailable')
+  assert.equal(sends.length, 3, 'No provider checkout for unsafe routes')
+  assert.equal(subaccountChecks, 2)
+  db.setRaw('stores/' + storeId, { name: 'Legacy merchant' })
+  const recovered = await createMerchantCheckout(legacy)
+  assert.equal(recovered.status, 200)
+  assert.equal(sends[3].subaccount, 'ACCT_legacy')
+  assert.equal(sends[3].transaction_charge, 3000)
+  assert.equal(sends[3].currency, 'GHS')
+  assert.equal(sends.length, 4)
+  const again = await createMerchantCheckout({ ...legacy, reference: 'BP-other-legacy' })
+  assert.equal(again.body.checkoutUrl, recovered.body.checkoutUrl)
+  assert.equal(sends.length, 4, 'Same booking recovers existing checkout')
 }
 run().then(() => console.log('merchant booking checkout behavior passed')).catch(error => {
   console.error(error)
