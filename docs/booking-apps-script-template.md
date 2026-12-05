@@ -1220,3 +1220,10 @@ function json_(status, payload) {
   payload.httpStatus = status;
   return ContentService.createTextOutput(JSON.stringify(payload)).setMimeType(ContentService.MimeType.JSON);
 }
+
+
+## Optional dedicated booking mailer
+
+Use `apps-script/SedifexBookingMailer.gs` only if a booking-specific sender is needed. Existing sender remains the default. Sedifex continues to determine eligibility, issue payment links and enforce automation preferences. No new time triggers are required.
+
+Deploy the mailer as a web app executing as the mailbox owner, with a private delivery-log Sheet. Set Script Properties `BOOKING_EMAIL_LOG_SHEET_ID` and `BOOKING_EMAIL_SHARED_SECRET` (random secret of at least 32 characters). Configure `SEDIFEX_BOOKING_EMAIL_WEBHOOK_URL` (the `/exec` URL) and `SEDIFEX_BOOKING_EMAIL_SHARED_SECRET` in the existing Functions environment only after testing. Never commit secrets. The authenticated mailer supports reminder_1d, reminder_2d and reminder_3d; test all three and duplicate delivery before enabling. Keep one sender per event. If a delivery is stuck in sending state, verify the mailbox and outbox before resending.
