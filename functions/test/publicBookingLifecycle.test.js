@@ -51,7 +51,7 @@ stub('firebase-functions/v1', {
   logger: { warn() {}, error() {} },
 })
 stub('../lib/firestore', { defaultDb: db, admin: { firestore: {
-  FieldValue: { serverTimestamp: () => MockTimestamp.now() }, Timestamp: MockTimestamp,
+  FieldValue: { serverTimestamp: () => MockTimestamp.now() }, Timestamp: MockTimestamp, FieldPath: { documentId: () => '__name__' },
 } } })
 const attempts = []
 let fail = false
@@ -119,20 +119,41 @@ async function checkAvailability() {
 }
 async function checkDirectory() {
   const originalCollection = db.collection
-  const records = [
-    { status: 'published', slug: 'sample-store', businessName: 'Sample Store', integrationApiKey: 'not-public', businessLogoUrl: 'https://example.com/logo.png' },
-    { status: 'draft', slug: 'draft-store', businessName: 'Draft Store' },
-    { status: 'published', slug: '../bad', businessName: 'Bad slug' },
-  ]
-  db.collection = name => {
-    assert.equal(name, 'storeSettings')
-    return { where(field, op, value) {
-      assert.deepEqual([field, op, value], ['websiteBuilder.status', '==', 'published'])
-      return { limit(size) {
-        assert.equal(size, 50)
-        return { get: async () => ({ docs: records.filter(row => row.status === value).map(row => ({ get: () => row })) }) }
-      } }
-    } }
+  const originalGetAll = db.getAll
+  const records = {
+    'sample-store-id': { websiteBuilder: { status: 'published', slug: 'sample-store', businessName: 'Sample Store', integrationApiKey: 'not-public', businessLogoUrl: 'https://example.com/logo.png' } },
+    'enabled-store': { publicBooking: { enabled: true } },
+    'hidden-store': { publicBooking: { enabled: false }, websiteBuilder: { status: 'published', slug: 'hidden-store', businessName: 'Hidden Store' } },
+    'draft-store': { websiteBuilder: { status: 'draft', slug: 'draft-store', businessName: 'Draft Store' } },
+  }
+  const stores = {
+    'sample-store-id': { name: 'Sample Store' },
+    'enabled-store': { name: 'External Store', businessCategory: 'Travel' },
+    'hidden-store': { name: 'Hidden Store' },
+    'slot-store': { name: 'Slot Store', businessCategory: 'Beauty' },
+    'private-store': { name: 'Private Store' },
+  }
+  function snap(id, row) {
+    return { id, exists: !!row, get: field => field.split('.').reduce((value, key) => value?.[key], row) }
+  }
+  function queryRows(rows, filters = []) {
+    return {
+      where: (field, op, value) => queryRows(rows, [...filters, [field, value]]),
+      orderBy: () => queryRows(rows, filters),
+      limit: size => ({ get: async () => ({ docs: rows.filter(row => filters.every(([field, value]) => row.get(field) === value)).slice(0, size) }) }),
+    }
+  }
+  db.collection = name => ({
+    ...queryRows(name === 'storeSettings' ? Object.entries(records).map(([id, row]) => snap(id, row)) : []),
+    doc: id => ({ id, path: name + '/' + id }),
+  })
+  db.getAll = async (...refs) => refs.map(ref => snap(ref.id, ref.path.startsWith('stores/') ? stores[ref.id] : records[ref.id]))
+  db.collectionGroup = name => {
+    assert.equal(name, 'integrationAvailabilitySlots')
+    return queryRows(['slot-store', 'hidden-store', 'private-store'].map(id => {
+      const row = { isPublic: id !== 'private-store', status: 'open', price: 90, currency: 'GHS' }
+      return { ...snap(id, row), data: () => row, ref: { path: 'stores/' + id + '/integrationAvailabilitySlots/s', parent: { parent: { id, parent: { path: 'stores' } } } } }
+    }))
   }
   try {
     const result = {}
@@ -140,8 +161,13 @@ async function checkDirectory() {
       set() {}, status(code) { result.status = code; return this }, json(data) { result.data = data },
     })
     assert.equal(result.status, 200)
-    assert.deepEqual(result.data.businesses, [{ slug: 'sample-store', name: 'Sample Store', logoUrl: 'https://example.com/logo.png' }])
-  } finally { db.collection = originalCollection }
+    assert.deepEqual(result.data.businesses, [
+      { slug: '~enabled-store', name: 'External Store', logoUrl: null, category: 'Travel' },
+      { slug: 'sample-store', name: 'Sample Store', logoUrl: 'https://example.com/logo.png', category: '' },
+      { slug: '~slot-store', name: 'Slot Store', logoUrl: null, category: 'Beauty' },
+    ])
+    assert.deepEqual(result.data.cursors, { websiteCursor: 'done', enabledCursor: 'done', slotCursor: 'done' })
+  } finally { db.collection = originalCollection; db.getAll = originalGetAll; delete db.collectionGroup }
 }
 async function run() {
   await checkDirectory()

@@ -1,7 +1,7 @@
 import SafeFirebaseImage from '../components/SafeFirebaseImage'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Timestamp, addDoc, collection, deleteDoc, doc, getDocs, limit, query, updateDoc, where } from 'firebase/firestore'
+import { Timestamp, addDoc, collection, deleteDoc, doc, getDoc, getDocs, limit, query, setDoc, updateDoc, where } from 'firebase/firestore'
 import { db } from '../firebase'
 import { useActiveStore } from '../hooks/useActiveStore'
 import { ProductImageUploadError, uploadProductImage } from '../api/productImageUpload'
@@ -110,6 +110,31 @@ function slugify(value: string) {
 export default function BookingsAvailability() {
   const { storeId } = useActiveStore()
   const [searchParams] = useSearchParams()
+  const [directoryMode, setDirectoryMode] = useState<'auto' | 'enabled' | 'disabled'>('auto')
+  const [directoryReady, setDirectoryReady] = useState(false)
+  const [directorySaving, setDirectorySaving] = useState(false)
+  useEffect(() => {
+    let active = true
+    setDirectoryReady(false)
+    setDirectoryMode('auto')
+    if (storeId) void getDoc(doc(db, 'storeSettings', storeId)).then(snapshot => {
+      if (!active) return
+      const enabled = snapshot.data()?.publicBooking?.enabled
+      setDirectoryMode(enabled === true ? 'enabled' : enabled === false ? 'disabled' : 'auto')
+      setDirectoryReady(true)
+    }).catch(() => { if (active) setDirectoryReady(false) })
+    return () => { active = false }
+  }, [storeId])
+  async function saveDirectoryMode(enabled: boolean) {
+    if (!storeId || directorySaving || !directoryReady) return
+    setDirectorySaving(true)
+    try {
+      await setDoc(doc(db, 'storeSettings', storeId), { publicBooking: { enabled } }, { merge: true })
+      setDirectoryMode(enabled ? 'enabled' : 'disabled')
+      setInfoMessage(enabled ? 'Your business is listed on Sedifex Book.' : 'Your Sedifex Book page is hidden. Existing bookings and payment links are unchanged.')
+    } catch { setErrorMessage('Unable to change public booking settings.') }
+    finally { setDirectorySaving(false) }
+  }
   const requestedServiceId = searchParams.get('serviceId')?.trim() || ''
   const requestedEventKind = searchParams.get('eventKind')?.trim().toLowerCase() || ''
   const [services, setServices] = useState<ServiceRecord[]>([])
@@ -490,6 +515,15 @@ export default function BookingsAvailability() {
     <main className="page availability-page">
       <section className="card stack gap-4">
         <header className="stack gap-1"><h1>Upcoming events</h1><p className="bookings-page__intro">Create public events, classes, service sessions, intakes, or programmes that your connected website can display automatically.</p></header>
+        <section className="stack gap-2" aria-label="Sedifex Book listing">
+          <strong>Public booking directory</strong>
+          <p>{directoryMode === 'auto' ? 'Automatic: listed when a website or eligible paid appointment is published.' : directoryMode === 'enabled' ? 'Your business is listed publicly.' : 'Your public booking page is hidden.'}</p>
+          <div className="availability-photo-actions">
+            <button type="button" className="btn btn-secondary" disabled={!directoryReady || directorySaving || directoryMode === 'enabled'} onClick={() => void saveDirectoryMode(true)}>Enable listing</button>
+            <button type="button" className="btn btn-secondary" disabled={!directoryReady || directorySaving || directoryMode === 'disabled'} onClick={() => void saveDirectoryMode(false)}>Hide listing</button>
+            {storeId && directoryMode !== 'disabled' && <a href={`https://book.sedifex.com/book/~${encodeURIComponent(storeId)}`} target="_blank" rel="noreferrer">View booking page</a>}
+          </div>
+        </section>
         <form className="availability-form" onSubmit={handleSaveSlot}>
           <div className="availability-form__banner" style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
             <strong>{editingSlotId ? 'Editing existing event' : 'Add new event'}</strong>

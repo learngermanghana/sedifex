@@ -65,3 +65,7 @@ jobs:
       - name: Test booking payment links
         run: node test/bookingPaymentLinks.test.js
         working-directory: functions
+
+      - name: Test public booking directory and lifecycle
+        run: node test/publicBookingLifecycle.test.js
+        working-directory: functions
