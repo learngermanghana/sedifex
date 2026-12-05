@@ -171,7 +171,7 @@ async function run() {
   assert.equal(again.body.checkoutUrl, recovered.body.checkoutUrl)
   assert.equal(sends.length, 4, 'Same booking recovers existing checkout')
 
-  process.env.SEDIFEX_PLATFORM_COLLECTION_STORES = ' no-routing, legacy-store '
+  process.env.SEDIFEX_PLATFORM_COLLECTION_STORES = ' legacy-store '
   const platformBooking = { ...base, storeId: 'no-routing', reference: 'PLATFORM-BOOKING-A', items: [] }
   assert.equal((await createMerchantCheckout(platformBooking)).body.error, 'merchant-payment-routing-unavailable')
   db.setRaw('stores/no-routing', { paymentRouting: { status: 'suspended' } })
@@ -187,6 +187,7 @@ async function run() {
   assert.equal(platformIntent.paymentStatus, 'pending')
   assert.equal(platformIntent.merchantSettlementStatus, 'awaiting_merchant_settlement')
   assert.equal(platformIntent.paymentRouting.settlementMode, 'platform_collection')
+  assert.equal(platformIntent.paymentRouting.source, 'platform_collection_default')
   assert.equal(platformIntent.storeId, 'no-routing')
   assert.equal(platformIntent.bookingId, 'booking-a')
   assert.equal(platformIntent.amountMinor, sends[4].amount)
@@ -218,7 +219,7 @@ async function run() {
 
 
   const oncoStoreId = 'YvRddOFEYlhYoNrwqSyHwShPioR2'
-  db.setRaw('stores/' + oncoStoreId, {})
+  db.setRaw('stores/' + oncoStoreId, { paymentRouting: { status: 'sync_failed' } })
   const onco = { ...quickPay, storeId: oncoStoreId, reference: 'ONCO-TEMPORARY-AUTHORIZATION' }
   const originalNow = Date.now
   try {

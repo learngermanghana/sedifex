@@ -326,10 +326,12 @@ async function runMissingSubaccountTest() {
   const { integrationCheckoutCreate } = loadQuickPayModule()
   const state = await post(integrationCheckoutCreate, quickPayBody({ reference: 'qp_no_subaccount' }))
 
-  assert.strictEqual(state.statusCode, 409)
-  assert.strictEqual(state.body.error, 'merchant-payment-routing-unavailable')
-  assert.strictEqual(paystackPayloads.length, 0)
-  assert.strictEqual(currentDefaultDb.getDoc('checkoutIntents/qp_no_subaccount'), undefined)
+  assert.strictEqual(state.statusCode, 200)
+  assert.strictEqual(paystackPayloads.length, 1)
+  assert.strictEqual(paystackPayloads[0].subaccount, undefined)
+  const intent = currentDefaultDb.getDoc('checkoutIntents/qp_no_subaccount')
+  assert.strictEqual(intent.paymentRouting.source, 'platform_collection_default')
+  assert.strictEqual(intent.merchantSettlementStatus, 'awaiting_merchant_settlement')
 }
 
 async function runUntrustedMerchantSubaccountTest() {

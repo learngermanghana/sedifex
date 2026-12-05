@@ -296,11 +296,9 @@ function routingFromBody(body: CheckoutBody): ResolvedPaymentRouting | null {
 
 // A legacy subaccount record is not enough to authorize a settlement destination.
 // Confirm ownership using the metadata written by Sedifex during Paystack setup.
-async function resolveDedicatedSubaccount(storeId: string): Promise<ResolvedPaymentRouting | null> {
-  const snapshot = await defaultDb.collection('paystackSubaccounts').doc(storeId).get()
-  const record = getRecord(snapshot.data())
+async function resolveDedicatedSubaccount(storeId: string, record: Record<string, unknown>): Promise<ResolvedPaymentRouting | null> {
   const code = clean(record.subaccountCode, 140)
-  if (!snapshot.exists || record.storeId !== storeId || record.provider !== 'paystack'
+  if (record.storeId !== storeId || record.provider !== 'paystack'
     || record.active !== true || clean(record.status, 80).toLowerCase() !== 'active'
     || !/^ACCT_[A-Za-z0-9_]+$/.test(code)) return null
   const key = PAYSTACK_SECRET_KEY.value()?.trim() || process.env.PAYSTACK_SECRET_KEY?.trim() || ''
@@ -380,15 +378,19 @@ async function loadPaymentRoutingFromFirestore(storeId: string): Promise<Resolve
     { data: storeData, routing: storeRouting, name: 'stores' },
     { data: settingsData, routing: settingsRouting, name: 'storeSettings' },
   ]
+  let hasUnresolvedRoute = sources.some(({ routing }) => clean(routing.status, 80).toLowerCase() === 'sync_failed')
   for (const { data, routing, name } of sources) {
-    if (!routingCanSplit(routing)) continue
     const candidates = [
       { code: routing.paystackSubaccountCode ?? routing.subaccountCode, source: name + '.paymentRouting' },
       { code: data.paystackSubaccountCode ?? data.paystack_subaccount_code, source: name + '.paystackSubaccountCode' },
     ]
     for (const candidate of candidates) {
+      const code = clean(candidate.code, 140)
+      if (!code) continue
+      hasUnresolvedRoute = true
+      if (!routingCanSplit(routing)) continue
       const route = normalizeRoutingSnapshot({
-        subaccount: clean(candidate.code, 140),
+        subaccount: code,
         percentageCharge: routing.percentageCharge ?? routing.percentage_charge,
         settlementMode: routing.settlementMode ?? routing.settlement_mode,
         status: routing.status,
@@ -399,23 +401,28 @@ async function loadPaymentRoutingFromFirestore(storeId: string): Promise<Resolve
     }
   }
 
-  if (sources.every(({ routing }) => routingCanSplit(routing))) {
-    const dedicated = await resolveDedicatedSubaccount(storeId)
+  const dedicatedSnapshot = await defaultDb.collection('paystackSubaccounts').doc(storeId).get()
+  const dedicatedRecord = getRecord(dedicatedSnapshot.data())
+  if (routingExplicitlyBlocked(dedicatedRecord)) return empty
+  if (dedicatedSnapshot.exists && sources.every(({ routing }) => routingCanSplit(routing))) {
+    const dedicated = await resolveDedicatedSubaccount(storeId, dedicatedRecord)
     if (dedicated) return dedicated
   }
+  hasUnresolvedRoute ||= dedicatedSnapshot.exists
 
-  // Only server configuration can authorize collecting for this merchant.
+  // Businesses without a settlement account use platform collection by default.
+  // An unresolved existing settlement route requires explicit authorization.
   const authorizedStores = (process.env.SEDIFEX_PLATFORM_COLLECTION_STORES || '')
     .split(',').map(value => value.trim())
   const temporaryAuthorization = storeId === ONCO_NURSE_TEMPORARY_COLLECTION.storeId
     && Date.now() < ONCO_NURSE_TEMPORARY_COLLECTION.expiresAt
-  if (authorizedStores.includes(storeId) || temporaryAuthorization) {
+  if (!hasUnresolvedRoute || authorizedStores.includes(storeId) || temporaryAuthorization) {
     return {
       ...empty,
       settlementMode: 'platform_collection',
       status: 'active',
-      source: 'platform_collection_allowlist',
-      splitDisabledReason: 'platform_collection_authorized',
+      source: hasUnresolvedRoute ? 'platform_collection_allowlist' : 'platform_collection_default',
+      splitDisabledReason: hasUnresolvedRoute ? 'platform_collection_authorized' : 'missing_paystack_subaccount',
     }
   }
   return empty
@@ -841,8 +848,7 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
   const paymentRouting = merchantCheckout ? await loadPaymentRoutingFromFirestore(storeId)
     : routingFromBody(body) ?? normalizeRoutingSnapshot({ subaccount: '', source: 'none' })
   const subaccount = paymentRouting.splitEnabled ? paymentRouting.paystackSubaccountCode : ''
-  const platformCollection = paymentRouting.settlementMode === 'platform_collection'
-    && paymentRouting.source === 'platform_collection_allowlist'
+  const platformCollection = merchantCheckout && paymentRouting.settlementMode === 'platform_collection'
   if (merchantCheckout && !subaccount && !platformCollection && !sandboxCheckout) {
     return { status: 409, body: { ok: false, error: 'merchant-payment-routing-unavailable' } }
   }
