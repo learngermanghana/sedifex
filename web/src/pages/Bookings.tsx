@@ -1,12 +1,16 @@
 import { hasAttendanceConfirmation } from '../lib/bookingAttendance';
 import { bookingPresentation, paymentPresentation, payoutPresentation, recordAmounts, formatRecordAmount } from '../lib/recordStatus';
 import { useStorePreferenceSync } from '../hooks/useStorePreferenceSync';
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   collection,
   deleteDoc,
   doc,
   getDocs,
+  limit,
+  orderBy,
+  startAfter,
+  type QueryDocumentSnapshot,
   query,
   Timestamp,
   where,
@@ -45,6 +49,7 @@ type BookingRecord = {
   duplicateMerged: boolean;
   sourcePath: "store" | "root" | "order";
   payment: Record<string, unknown>;
+  assignedStaffName: string | null;
 };
 
 function pickString(
@@ -322,6 +327,7 @@ export default function Bookings() {
         paymentReference:
           pickString(data, ["paymentReference"]) ??
           pickString(payment, ["reference"]),
+        assignedStaffName: pickString(data, ["assignedStaffName"]),
         duplicateMerged: false,
         sourcePath,
         payment,
@@ -330,52 +336,54 @@ export default function Bookings() {
     [],
   );
 
-  const loadBookings = useCallback(async () => {
+  const cursors = useRef<(QueryDocumentSnapshot | null | undefined)[]>([])
+  const catalog = useRef(new Map<string, string>())
+  const activeStore = useRef(storeId)
+  activeStore.current = storeId
+  const [hasMore, setHasMore] = useState(false)
+  const [filters, setFilters] = useState({
+    from: "", to: "", branch: "", staff: "", service: "", payment: "", status: "", source: "",
+  })
+
+  const loadBookings = useCallback(async (append = false) => {
     if (!storeId) return;
     setLoading(true);
     setErrorMessage(null);
     setSuccessMessage(null);
     try {
-      const serviceMap = new Map<string, string>();
-      for (const collectionName of [
-        "services",
-        "integrationServices",
-        "integrationAvailabilitySlots",
-      ]) {
-        const servicesSnapshot = await getDocs(
-          collection(db, "stores", storeId, collectionName),
-        );
-        servicesSnapshot.forEach((docSnap) => {
-          const data = docSnap.data() as Record<string, unknown>;
-          const name = pickString(data, ["name", "title", "serviceName"]);
-          if (name) {
-            serviceMap.set(docSnap.id, name);
-            const serviceId = pickString(data, ["serviceId"]);
-            if (serviceId) serviceMap.set(serviceId, name);
+      if (!append) {
+        cursors.current = []
+        catalog.current = new Map()
+        const collections = ["services", "integrationServices"]
+        const pages = await Promise.all(collections.map(name =>
+          getDocs(query(collection(db, "stores", storeId, name), limit(30))),
+        ))
+        if (activeStore.current !== storeId) return
+        for (const page of pages) {
+          for (const docSnap of page.docs) {
+            const data = docSnap.data()
+            const name = pickString(data, ["name", "title", "serviceName"])
+            if (name) catalog.current.set(docSnap.id, name)
           }
-        });
+        }
       }
-      const [
-        storeSnapshot,
-        rootSnapshot,
-        storeOrderSnapshot,
-        rootOrderSnapshot,
-      ] = await Promise.all([
-        getDocs(collection(db, "stores", storeId, "integrationBookings")),
-        getDocs(
-          query(
-            collection(db, "integrationBookings"),
-            where("storeId", "==", storeId),
-          ),
-        ),
-        getDocs(collection(db, "stores", storeId, "integrationOrders")),
-        getDocs(
-          query(
-            collection(db, "integrationOrders"),
-            where("storeId", "==", storeId),
-          ),
-        ),
-      ]);
+      const serviceMap = catalog.current
+      const sources = [
+        query(collection(db, "stores", storeId, "integrationBookings"), orderBy("createdAt", "desc")),
+        query(collection(db, "integrationBookings"), where("storeId", "==", storeId), orderBy("createdAt", "desc")),
+        query(collection(db, "stores", storeId, "integrationOrders"), orderBy("createdAt", "desc")),
+        query(collection(db, "integrationOrders"), where("storeId", "==", storeId), orderBy("createdAt", "desc")),
+      ]
+      const pageSize = 25
+      const pages = await Promise.all(sources.map((source, index) => {
+        const cursor = cursors.current[index]
+        if (cursor === null) return null
+        return getDocs(cursor ? query(source, startAfter(cursor), limit(pageSize)) : query(source, limit(pageSize)))
+      }))
+      if (activeStore.current !== storeId) return
+      cursors.current = pages.map(page => page?.size === pageSize ? page.docs[pageSize - 1] : null)
+      setHasMore(cursors.current.some(Boolean))
+      const [storeSnapshot, rootSnapshot, storeOrderSnapshot, rootOrderSnapshot] = pages
       const merged = new Map<string, BookingRecord>();
       const makeKey = (b: BookingRecord) =>
         b.bookingId ||
@@ -383,7 +391,7 @@ export default function Bookings() {
         b.paymentReference ||
         `${(b.customerPhone || b.customerEmail || "unknown").toLowerCase()}|${b.serviceId}|${b.bookingDate || ""}|${b.bookingTime || ""}`;
 
-      storeSnapshot.forEach((docSnap) => {
+      storeSnapshot?.forEach((docSnap) => {
         const booking = hydrateBooking(
           docSnap.id,
           docSnap.data() as Record<string, unknown>,
@@ -392,7 +400,7 @@ export default function Bookings() {
         );
         merged.set(makeKey(booking), booking);
       });
-      rootSnapshot.forEach((docSnap) => {
+      rootSnapshot?.forEach((docSnap) => {
         const booking = hydrateBooking(
           docSnap.id,
           docSnap.data() as Record<string, unknown>,
@@ -442,34 +450,42 @@ export default function Bookings() {
         }
         merged.set(key, booking);
       };
-      storeOrderSnapshot.forEach((docSnap) =>
+      storeOrderSnapshot?.forEach((docSnap) =>
         mergeOrderBooking(
           docSnap.id,
           docSnap.data() as Record<string, unknown>,
         ),
       );
-      rootOrderSnapshot.forEach((docSnap) =>
+      rootOrderSnapshot?.forEach((docSnap) =>
         mergeOrderBooking(
           docSnap.id,
           docSnap.data() as Record<string, unknown>,
         ),
       );
 
-      setBookings(
-        Array.from(merged.values()).sort(
-          (a, b) =>
-            (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0),
-        ),
-      );
+      setBookings(current => {
+        if (append) {
+          for (const booking of current) {
+            const key = makeKey(booking)
+            const incoming = merged.get(key)
+            if (!incoming || booking.sourcePath === "store" && incoming.sourcePath !== "store") merged.set(key, booking)
+          }
+        }
+        return [...merged.values()].sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0))
+      })
+
     } catch (error) {
       console.error(error);
       setErrorMessage("Unable to load bookings right now. Please try again.");
     } finally {
-      setLoading(false);
+      if (activeStore.current === storeId) setLoading(false);
     }
   }, [hydrateBooking, storeId]);
 
   useEffect(() => {
+    setBookings([]);
+    setSelectedIds([]);
+    setFilters({ from: "", to: "", branch: "", staff: "", service: "", payment: "", status: "", source: "" });
     void loadBookings();
   }, [loadBookings]);
 
@@ -510,21 +526,42 @@ export default function Bookings() {
     return directPaymentNeedsReview || paidNeedsConfirmation || ["pending", "pending_approval"].includes(booking.bookingStatus);
   }, []);
 
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Accra" })
+  const active = bookings.filter(booking => booking.status !== "deleted")
+  const paymentIssues = (booking: BookingRecord) =>
+    ["failed", "awaiting_verification"].includes(paymentPresentation(booking.sourceRecord).state)
+    || booking.sourceRecord.paymentInitializationStatus === "failed"
   const summary = {
-    needsAttention: bookings.filter(needsAttention).length,
-    confirmed: bookings.filter((booking) => booking.bookingStatus === "confirmed").length,
-    all: bookings.filter((booking) => !["deleted"].includes(booking.status)).length,
-  };
-
-  const visible = useMemo(
-    () =>
-      bookings.filter((booking) => {
-        if (activeTab === "needs_attention") return needsAttention(booking);
-        if (activeTab === "confirmed") return booking.bookingStatus === "confirmed";
-        return !["deleted"].includes(booking.status);
-      }),
-    [activeTab, bookings, needsAttention],
-  );
+    needsAttention: active.filter(needsAttention).length,
+    confirmed: active.filter(booking => booking.bookingStatus === "confirmed").length,
+    all: active.length,
+    unpaid: active.filter(booking => !["cancelled", "completed"].includes(booking.bookingStatus)
+      && recordAmounts(booking.sourceRecord).outstanding > 0).length,
+    issues: active.filter(paymentIssues).length,
+    upcoming: active.filter(booking => booking.bookingStatus === "confirmed" && Boolean(booking.bookingDate && booking.bookingDate >= today)).length,
+    completed: active.filter(booking => booking.bookingStatus === "completed").length,
+    cancelled: active.filter(booking => booking.bookingStatus === "cancelled").length,
+  }
+  const filterOptions = [
+    { key: "branch", label: "Branch", values: active.map(booking => booking.preferredBranch || "Main branch") },
+    { key: "staff", label: "Assigned staff", values: active.map(booking => booking.assignedStaffName || "Unassigned") },
+    { key: "service", label: "Service", values: active.map(booking => booking.serviceName) },
+    { key: "payment", label: "Payment status", values: active.map(booking => paymentPresentation(booking.sourceRecord).label) },
+    { key: "status", label: "Booking status", values: active.map(booking => bookingPresentation(booking.sourceRecord).label) },
+    { key: "source", label: "Source", values: active.map(booking => booking.sourceLabel) },
+  ] as const
+  const visible = active.filter(booking => {
+    if (activeTab === "needs_attention" && !needsAttention(booking) && !paymentIssues(booking)) return false
+    if (activeTab === "confirmed" && booking.bookingStatus !== "confirmed") return false
+    const date = booking.bookingDate || ""
+    return (!filters.from || date >= filters.from) && (!filters.to || Boolean(date && date <= filters.to))
+      && (!filters.branch || (booking.preferredBranch || "Main branch") === filters.branch)
+      && (!filters.staff || (booking.assignedStaffName || "Unassigned") === filters.staff)
+      && (!filters.service || booking.serviceName === filters.service)
+      && (!filters.payment || paymentPresentation(booking.sourceRecord).label === filters.payment)
+      && (!filters.status || bookingPresentation(booking.sourceRecord).label === filters.status)
+      && (!filters.source || booking.sourceLabel === filters.source)
+  })
 
   const deleteBookingRecords = useCallback(
     async (booking: BookingRecord) => {
@@ -616,16 +653,36 @@ export default function Bookings() {
       <section className="card stack gap-4 bookings-board">
         <header className="bookings-page__header">
           <div className="stack gap-2">
-            <h1>Bookings</h1>
+            <h1>Booking Control Centre</h1>
             <p className="bookings-page__intro">
               Focus first on bookings that need confirmation or payment review.
             </p>
           </div>
           <div className="bookings-page__header-actions">
             <Link to="/bookings/new" className="button button--primary">+ Add booking</Link>
-            <Link to="/reports/bookings" className="btn btn-secondary">Open report</Link>
+            <button type="button" className="btn btn-secondary" disabled={loading} onClick={() => void loadBookings()}>Refresh</button>
           </div>
         </header>
+
+        <div className="booking-control-summary" aria-label="Summary of loaded bookings">
+          {[
+            ["Loaded bookings", summary.all], ["Awaiting payment", summary.unpaid], ["Payment issues", summary.issues],
+            ["Confirmed", summary.confirmed], ["Upcoming", summary.upcoming], ["Completed", summary.completed],
+            ["Cancelled", summary.cancelled],
+          ].map(([label, count]) => <div key={label}><strong>{count}</strong><span>{label}</span></div>)}
+        </div>
+        <div className="booking-control-filters" aria-label="Filter loaded bookings">
+          <label>From <input type="date" value={filters.from} onChange={event => setFilters(previous => ({ ...previous, from: event.target.value }))} /></label>
+          <label>To <input type="date" value={filters.to} onChange={event => setFilters(previous => ({ ...previous, to: event.target.value }))} /></label>
+          {filterOptions.map(({ key, label, values }) => (
+            <label key={key}>{label}
+              <select value={filters[key]} onChange={event => setFilters(previous => ({ ...previous, [key]: event.target.value }))}>
+                <option value="">All</option>
+                {[...new Set(values)].sort().map(value => <option key={value} value={value}>{value}</option>)}
+              </select>
+            </label>
+          ))}
+        </div>
 
         <div className="bookings-page__tabs" role="tablist" aria-label="Booking views">
           <button
@@ -796,6 +853,7 @@ export default function Bookings() {
                         <strong>{b.bookingDate || "Date not set"}</strong>
                         <small>{b.bookingTime || "Time not set"}</small>
                         <small>{b.preferredBranch || "Main branch"}</small>
+                        <small>{b.assignedStaffName || "Unassigned"}</small>
                       </td>
                       <td>
                         <span className="bookings-badge">{b.sourceLabel}</span>
@@ -911,6 +969,9 @@ export default function Bookings() {
               ))}
             </div>
           </div>
+        )}
+        {hasMore && !errorMessage && (
+          <button type="button" className="btn btn-secondary" disabled={loading} onClick={() => void loadBookings(true)}>Load older bookings</button>
         )}
       </section>
     </main>

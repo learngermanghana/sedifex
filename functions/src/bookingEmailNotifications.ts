@@ -1,6 +1,7 @@
 import * as functions from 'firebase-functions/v1'
 import { admin, defaultDb } from './firestore'
 import { queueBrandedNotification } from './notifications'
+import { getOrCreateBookingPaymentLink } from './bookingPaymentLinks'
 
 const TIME_ZONE = 'Africa/Accra'
 const UNPAID_BOOKING_EVENT = 'booking.received'
@@ -119,7 +120,7 @@ function isPaymentSettled(data: RecordMap) {
 
 function isUnpaidBooking(data: RecordMap) {
   const status = bookingStatus(data)
-  if (['cancelled', 'canceled', 'completed', 'complete', 'confirmed'].includes(status)) return false
+  if (['cancelled', 'canceled', 'completed', 'complete'].includes(status)) return false
   if (isPaymentSettled(data)) return false
 
   const rawPaymentStatus = paymentStatus(data)
@@ -314,13 +315,23 @@ export async function queueUnpaidBookingEmails(storeId: string, bookingId: strin
     return false
   }
 
+  const current = await loadStoreScopedBooking(storeId, bookingId)
+  if (!current || !isUnpaidBooking(current)) return false
+  const customer = customerFromBooking(current)
+  const details = notificationData(bookingId, current)
+  if (customer.email) {
+    const link = await getOrCreateBookingPaymentLink(storeId, bookingId)
+    details.paymentUrl = link?.url ?? null
+  } else {
+    details.paymentUrl = null
+  }
   const result = await queueBrandedNotification({
     eventType: UNPAID_BOOKING_EVENT,
     storeId,
     reference: originalReference || firstText([data.reference, data.bookingReference, data.booking_reference], 220) || bookingId,
-    customer: customerFromBooking(data),
-    payment: paymentFromBooking(data),
-    data: notificationData(bookingId, data),
+    customer,
+    payment: paymentFromBooking(current),
+    data: details,
     forceStoreAlert: true,
   })
 

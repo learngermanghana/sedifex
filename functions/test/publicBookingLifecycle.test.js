@@ -1,0 +1,109 @@
+const assert = require('node:assert/strict')
+const { randomUUID } = require('node:crypto')
+const { MockFirestore, MockTimestamp } = require('./helpers/mockFirestore')
+
+const storeId = 'store-a'
+const slotPath = 'stores/store-a/integrationAvailabilitySlots/slot-a'
+const db = new MockFirestore({
+  'storeSettings/store-a': { websiteBuilder: { status: 'published', slug: 'sample-store', businessName: 'Sample Store' } },
+  [slotPath]: { isPublic: true, status: 'open', price: 90, currency: 'GHS', capacity: 2, seatsBooked: 0, serviceName: 'Consultation' },
+  'stores/store-a/integrationAvailabilitySlots/private': { isPublic: false, status: 'open', price: 90, currency: 'GHS' },
+})
+const collection = db.collection.bind(db)
+function snapshot(ref) {
+  const value = db.getRaw(ref.path)
+  return { id: ref.id, ref, exists: Boolean(value), data: () => value, get: key => value?.[key] }
+}
+db.getAll = async (...refs) => refs.map(snapshot)
+db.batch = () => {
+  const updates = []
+  return { update: (ref, values) => updates.push([ref, values]), commit: async () => {
+    for (const [ref, values] of updates) await ref.set(values, { merge: true })
+  } }
+}
+let queue = Promise.resolve()
+db.runTransaction = handler => {
+  const result = queue.then(async () => {
+    const writes = []
+    const value = await handler({
+      get: async ref => snapshot(ref),
+      set: (ref, data, options) => writes.push(() => ref.set(data, options)),
+      update: (ref, data) => writes.push(() => ref.set(data, { merge: true })),
+      create: (ref, data) => writes.push(() => {
+        assert.equal(db.getRaw(ref.path), undefined)
+        return ref.set(data)
+      }),
+    })
+    for (const write of writes) await write()
+    return value
+  })
+  queue = result.catch(() => {})
+  return result
+}
+// The repository mock supports top-level collections and nested document references.
+db.collection = collection
+function stub(path, exports) {
+  const id = require.resolve(path)
+  require.cache[id] = { id, filename: id, loaded: true, exports }
+}
+stub('firebase-functions/v1', {
+  https: { onRequest: handler => handler },
+  logger: { warn() {}, error() {} },
+})
+stub('../lib/firestore', { defaultDb: db, admin: { firestore: {
+  FieldValue: { serverTimestamp: () => MockTimestamp.now() }, Timestamp: MockTimestamp,
+} } })
+const attempts = []
+let fail = false
+stub('../lib/integrationQuickPayCheckoutCreate', { createMerchantCheckout: async input => {
+  const booking = db.getRaw(`stores/store-a/integrationBookings/${input.bookingId}`)
+  assert.equal(booking.paymentStatus, 'pending')
+  assert.equal(booking.paymentAmount, 90)
+  attempts.push(input)
+  if (fail) throw new Error('mock provider unavailable')
+  return { status: 200, body: { ok: true, reference: input.reference, checkoutUrl: 'https://checkout.paystack.com/test' } }
+} })
+stub('../lib/bookingPaymentLinks', { getOrCreateBookingPaymentLink: async () => ({ url: 'https://pay.sedifex.com/booking-payment/test-token' }) })
+const { v1IntegrationBookings } = require('../lib/integrationBookings')
+
+async function post(body) {
+  const result = {}
+  const req = { method: 'POST', query: { storeId, publicSlot: '1' }, body, get: () => '', ip: '203.0.113.1' }
+  const res = { set() {}, status(code) { result.status = code; return this }, json(data) { result.data = data } }
+  await v1IntegrationBookings(req, res)
+  return result
+}
+
+async function run() {
+  const first = {
+    slotId: 'slot-a', idempotencyKey: randomUUID(), customer: { name: 'Example A', email: 'a@example.test' },
+    paymentAmount: 0.01, paymentStatus: 'paid',
+  }
+  const [saved, duplicate] = await Promise.all([post(first), post(first)])
+  assert.equal(saved.status, 200)
+  assert.equal(saved.data.paymentInitializationStatus, 'initialized')
+  assert.ok(duplicate.status === 429 || duplicate.data.recovered)
+  assert.equal(attempts.length, 1)
+  assert.equal(attempts[0].returnUrl, 'https://pay.sedifex.com/booking-payment/test-token?returning=1')
+  assert.equal(db.getRaw(slotPath).seatsBooked, 1)
+  const retry = await post(first)
+  assert.equal(retry.data.reference, saved.data.reference)
+  assert.equal(retry.data.recovered, true)
+  assert.equal((await post({ ...first, customer: { name: 'Different', email: 'changed@example.test' } })).status, 409)
+  fail = true
+  const other = { ...first, idempotencyKey: randomUUID(), customer: { name: 'Example B', email: 'b@example.test' } }
+  const failed = await post(other)
+  assert.equal(failed.status, 200)
+  assert.equal(failed.data.paymentInitializationStatus, 'failed')
+  assert.equal(failed.data.recoveryUrl, 'https://pay.sedifex.com/booking-payment/test-token')
+  assert.equal((await post(other)).data.reference, failed.data.reference)
+  assert.equal(attempts.length, 2)
+  assert.equal(db.getRaw(slotPath).seatsBooked, 2)
+  assert.equal((await post({ ...other, idempotencyKey: randomUUID(), customer: { name: 'Example C', email: 'c@example.test' } })).data.error, 'slot-capacity-exceeded')
+  assert.equal((await post({ ...other, slotId: 'private' })).status, 409)
+  assert.equal(db.listCollection('integrationBookings').length, 2)
+}
+run().then(() => console.log('public booking, duplicate prevention and recovery passed')).catch(error => {
+  console.error(error)
+  process.exitCode = 1
+})

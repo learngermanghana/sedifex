@@ -1,7 +1,7 @@
 const assert = require('assert')
 const crypto = require('crypto')
 const Module = require('module')
-const { MockFirestore } = require('./helpers/mockFirestore')
+const { MockFirestore, MockTimestamp } = require('./helpers/mockFirestore')
 
 let currentDefaultDb
 const apps = []
@@ -10,8 +10,10 @@ const originalLoad = Module._load
 Module._load = function patchedLoad(request, parent, isMain) {
   if (request === 'firebase-admin') {
     const firestore = () => currentDefaultDb
+    firestore.Timestamp = MockTimestamp
     firestore.FieldValue = {
       serverTimestamp: () => ({ __mockServerTimestamp: true }),
+      arrayUnion: (...values) => values,
     }
 
     return {
@@ -197,9 +199,53 @@ async function runChargeFailedTest() {
   assert.deepStrictEqual(events[0].data.data, body.data)
 }
 
+async function runVerifiedBookingTest() {
+  const store = 'store-booking'
+  const reference = 'IB-BOOKING-TEST'
+  const bookingId = 'booking-test'
+  const path = `stores/${store}/integrationBookings/${bookingId}`
+  const mirror = `integrationBookings/${bookingId}`
+  const booking = { storeId: store, paymentStatus: 'pending', paymentAmount: 100, amountOutstanding: 100 }
+  currentDefaultDb = new MockFirestore({
+    [path]: booking, [mirror]: booking,
+    [`checkoutIntents/${reference}`]: { storeId: store, bookingId, amountMinor: 10200, currency: 'GHS' },
+  })
+  const originalTransaction = currentDefaultDb.runTransaction.bind(currentDefaultDb)
+  currentDefaultDb.runTransaction = handler => originalTransaction(tx => {
+    tx.getAll = (...refs) => Promise.all(refs.map(ref => tx.get(ref)))
+    const set = tx.set.bind(tx)
+    tx.set = (ref, data, options) => set(ref, options?.merge ? { ...currentDefaultDb.getRaw(ref.path), ...data } : data)
+    return handler(tx)
+  })
+  currentDefaultDb.batch = () => {
+    const writes = []
+    return { set: (ref, data, options) => writes.push(() => ref.set(data, options)),
+      commit: async () => { for (const write of writes) await write() } }
+  }
+  process.env.PAYSTACK_SECRET_KEY = 'test_secret'
+  const { paystackWebhook } = loadPaystackModule()
+  async function deliver(amount) {
+    const body = { event: 'charge.success', data: {
+      reference, amount, currency: 'GHS', status: 'success',
+      metadata: { storeId: store, bookingId, sedifexOrderId: reference },
+    } }
+    const { req, res, resState } = makeSignedRequest(body, process.env.PAYSTACK_SECRET_KEY)
+    await paystackWebhook(req, res)
+    assert.equal(resState.statusCode, 200)
+  }
+  await deliver(100)
+  assert.equal(currentDefaultDb.getDoc(path).paymentStatus, 'pending')
+  await deliver(10200)
+  assert.equal(currentDefaultDb.getDoc(path).paymentStatus, 'paid')
+  assert.equal(currentDefaultDb.getDoc(mirror).amountOutstanding, 0)
+  await deliver(10200)
+  assert.equal(currentDefaultDb.listCollection(`stores/${store}/integrationPaymentEvents`).length, 1)
+}
+
 async function run() {
   await runChargeSuccessTest()
   await runChargeFailedTest()
+  await runVerifiedBookingTest()
 }
 
 run()

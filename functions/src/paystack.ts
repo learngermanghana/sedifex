@@ -304,16 +304,22 @@ async function updateIntegrationOrderFromPaystackEvent(evtType: string, data: Pa
 
   const isBookingPaymentLink = /^BP-[a-f0-9]{48}$/.test(reference)
   const linkedBookingId = toTrimmedString(metadata.bookingId)
-  if (isBookingPaymentLink) {
-    const stateId = crypto.createHash('sha256').update(JSON.stringify([storeId, linkedBookingId])).digest('hex')
-    const state = (await defaultDb.collection('bookingPaymentLinkState').doc(stateId).get()).data()
-    if (state?.checkoutReference !== reference || data.amount !== state.checkoutAmountMinor
-      || data.currency !== state.checkoutCurrency) {
-      functions.logger.error('Booking payment link event did not match its checkout', { storeId, reference })
-      return true
+  if (linkedBookingId) {
+    const bookingRef = defaultDb.collection('stores').doc(storeId).collection('integrationBookings').doc(linkedBookingId)
+    const [booking, intent] = await Promise.all([bookingRef.get(), loadCheckoutIntent(reference, storeId)])
+    const current = booking.data()
+    if (current?.paymentConfirmedAt && current.paymentReference === reference) return true
+    const claimId = crypto.createHash('sha256').update(JSON.stringify([storeId, linkedBookingId])).digest('hex')
+    const claim = (await defaultDb.collection('bookingCheckoutClaims').doc(claimId).get()).data()
+    if (current && (isBookingPaymentLink || intent || claim)) {
+      const expected = intent ?? (claim?.reference === reference ? claim : null)
+      if (!expected || toTrimmedString(expected.bookingId ?? expected.booking_id) !== linkedBookingId
+        || data.amount !== Number(expected.amountMinor) || data.currency !== expected.currency) {
+        functions.logger.error('Booking payment did not match its checkout', { storeId, reference })
+        return true
+      }
+      if (!isSuccess) return true
     }
-    // A failed attempt can be retried at Paystack. Only success changes the booking.
-    if (!isSuccess) return true
   }
 
   const amount = typeof data.amount === 'number' ? data.amount / 100 : null
@@ -530,24 +536,24 @@ async function updateIntegrationOrderFromPaystackEvent(evtType: string, data: Pa
     }
 
     const bookingRef = defaultDb.collection('stores').doc(storeId).collection('integrationBookings').doc(bookingId)
-    if (isBookingPaymentLink) {
-      const mirrorRef = defaultDb.collection('integrationBookings').doc(bookingId)
-      await defaultDb.runTransaction(async tx => {
-        const [booking, mirror] = await tx.getAll(bookingRef, mirrorRef)
-        const matchingMirror = mirror.data()?.storeId === storeId
-        if (booking.exists) tx.set(bookingRef, bookingUpdate, { merge: true })
-        if (matchingMirror) tx.set(mirrorRef, bookingUpdate, { merge: true })
-      })
-    } else {
-      await bookingRef.set(bookingUpdate, { merge: true })
-    }
+    const mirrorRef = defaultDb.collection('integrationBookings').doc(bookingId)
+    await defaultDb.runTransaction(async tx => {
+      const [booking, mirror] = await tx.getAll(bookingRef, mirrorRef)
+      if (!booking.exists || booking.get('paymentConfirmedAt')) return
+      if (isSuccess) {
+        bookingUpdate.amountOutstanding = 0
+        bookingUpdate.amountReceived = Number(booking.get('paymentAmount') ?? amount)
+      }
+      tx.set(bookingRef, bookingUpdate, { merge: true })
+      if (mirror.data()?.storeId === storeId) tx.set(mirrorRef, bookingUpdate, { merge: true })
+    })
   }
 
   await defaultDb
     .collection('stores')
     .doc(storeId)
     .collection('integrationPaymentEvents')
-    .doc(`${reference}_${Date.now()}`)
+    .doc(`${reference}_${evtType}`)
     .set({
       event: evtType,
       reference,
@@ -564,6 +570,44 @@ async function updateIntegrationOrderFromPaystackEvent(evtType: string, data: Pa
   })
 
   return true
+}
+
+export async function verifyBookingPaymentOnDemand(storeId: string, bookingId: string, booking: FirebaseFirestore.DocumentData) {
+  if (booking.paymentConfirmedAt) return { verified: true }
+  const reference = toTrimmedString(booking.paymentReference ?? booking.paystackReference)
+  const stateId = crypto.createHash('sha256').update(JSON.stringify([storeId, bookingId])).digest('hex')
+  const [state, claim] = await Promise.all([
+    defaultDb.collection('bookingPaymentLinkState').doc(stateId).get(),
+    defaultDb.collection('bookingCheckoutClaims').doc(stateId).get(),
+  ])
+  const references = [...new Set([reference, toTrimmedString(claim.get('reference')), toTrimmedString(state.get('checkoutReference')), toTrimmedString(booking.reference), `BOOKING-${bookingId}`])]
+    .filter(value => /^[A-Za-z0-9._=-]{1,220}$/.test(value))
+  const candidates = await Promise.all(references.map(async value => (await loadCheckoutIntent(value, storeId))
+    ?? (claim.get('reference') === value ? claim.data() ?? null : null)))
+  const index = candidates.findIndex(value => value && toTrimmedString(value.bookingId ?? value.booking_id) === bookingId)
+  if (index < 0) throw new functions.https.HttpsError('failed-precondition', 'There is no matching Paystack checkout to verify.')
+  const intent = candidates[index]!
+  const candidate = references[index]
+  const { secret } = getPaystackConfig()
+  let response: Response
+  try {
+    response = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(candidate)}`, {
+      headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(10000),
+    })
+  } catch {
+    throw new functions.https.HttpsError('unavailable', 'Paystack verification is temporarily unavailable.')
+  }
+  const result = await response.json().catch(() => null) as { status?: boolean; data?: PaystackEventData } | null
+  if (!response.ok || !result?.status || !result.data) {
+    throw new functions.https.HttpsError('unavailable', 'Paystack could not verify this payment.')
+  }
+  const payment = result.data
+  if (payment.status !== 'success') return { verified: false }
+  if (payment.reference !== candidate || payment.amount !== Number(intent.amountMinor) || payment.currency !== intent.currency) {
+    throw new functions.https.HttpsError('failed-precondition', 'Paystack returned a payment that does not match the booking checkout.')
+  }
+  const handled = await updateIntegrationOrderFromPaystackEvent('charge.success', payment)
+  return { verified: handled && Boolean((await defaultDb.collection('stores').doc(storeId).collection('integrationBookings').doc(bookingId).get()).get('paymentConfirmedAt')) }
 }
 
 async function recordPaystackEvent(

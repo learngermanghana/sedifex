@@ -52,7 +52,7 @@ type NavGroupId = 'daily' | 'money' | 'website' | 'manage'
 const CREATE_ACTIONS = [
   { id: 'products', label: 'Item', target: '/products/new' },
   { id: 'customers', label: 'Customer', target: '/customers/manage?mode=add' },
-  { id: 'bookings', label: 'Booking', target: '/bookings/new' },
+  { id: 'bookings', label: 'Bookings', target: '/bookings' },
   { id: 'invoices', label: 'Invoice', target: '/invoices' },
   { id: 'expenses', label: 'Expense', target: '/expenses?mode=add' },
   { id: 'sell', label: 'Sale', target: '/sell' },

@@ -11,6 +11,9 @@ type BookingPayment = {
   time: string
   reference: string
   amount: number
+  outstanding: number
+  contactEmail: string
+  contactPhone: string
   currency: string
   paid: boolean
   payable: boolean
@@ -27,24 +30,20 @@ export default function PublicBookingPayment() {
   const [error, setError] = useState('')
   const [opening, setOpening] = useState(false)
   const [checking, setChecking] = useState(returning)
+  const [revision, setRevision] = useState(0)
 
   useEffect(() => {
     let active = true
-    let timer: ReturnType<typeof setTimeout>
     setPayment(null)
     setError('')
     setChecking(returning)
 
-    async function load(attempt = 0) {
+    async function load() {
       try {
         const { data } = await openPayment({ token })
         if (!active) return
         setPayment(data)
-        if (returning && !data.paid && attempt < 8) {
-          timer = setTimeout(() => void load(attempt + 1), 2500)
-        } else {
-          setChecking(false)
-        }
+        setChecking(false)
       } catch (error) {
         if (!active) return
         setChecking(false)
@@ -54,9 +53,8 @@ export default function PublicBookingPayment() {
     void load()
     return () => {
       active = false
-      clearTimeout(timer)
     }
-  }, [returning, token])
+  }, [returning, token, revision])
 
   async function pay() {
     setOpening(true)
@@ -72,10 +70,10 @@ export default function PublicBookingPayment() {
     }
   }
 
-  const total = payment && new Intl.NumberFormat('en-GH', {
+  const money = (amount: number) => payment && new Intl.NumberFormat('en-GH', {
     style: 'currency',
     currency: payment.currency,
-  }).format(payment.amount)
+  }).format(amount)
 
   return (
     <main className="qp-checkout-root qp-success-shell">
@@ -87,15 +85,25 @@ export default function PublicBookingPayment() {
             <h2>{payment.service}</h2>
             {(payment.date || payment.time) && <p>{[payment.date, payment.time].filter(Boolean).join(' · ')}</p>}
             <p>Booking {payment.reference}</p>
-            <p><strong>{total}</strong></p>
+            <p>Total {money(payment.amount)}</p>
+            <p>Outstanding <strong>{money(payment.outstanding)}</strong></p>
             {payment.paid && <p>Your payment has been confirmed.</p>}
             {!payment.paid && returning && (
-              <p role="status">{checking ? 'Checking payment confirmation…' : 'Payment confirmation is still pending. If you were charged, contact the business before trying again.'}</p>
+              <>
+                <p role="status">{checking ? 'Checking payment confirmation…' : 'Payment confirmation is still pending. If you were charged, contact the business before trying again.'}</p>
+                <button className="qp-pay-button" type="button" disabled={checking} onClick={() => setRevision(value => value + 1)}>Check payment status</button>
+              </>
+            )}
+            {payment.contactEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(payment.contactEmail) && (
+              <p><a href={`mailto:${payment.contactEmail}`}>Email the business</a></p>
+            )}
+            {payment.contactPhone && /^\+?[\d ()-]{7,25}$/.test(payment.contactPhone) && (
+              <p><a href={`tel:${payment.contactPhone.replace(/[^\d+]/g, '')}`}>Call the business</a></p>
             )}
             {!payment.paid && !returning && (
               payment.payable ? (
                 <button type="button" className="qp-pay-button" disabled={opening} onClick={() => void pay()}>
-                  {opening ? 'Opening Paystack…' : `Pay ${total}`}
+                  {opening ? 'Opening Paystack…' : `Pay ${money(payment.outstanding)}`}
                 </button>
               ) : <p>This booking is unavailable for payment. Contact the business for help.</p>
             )}

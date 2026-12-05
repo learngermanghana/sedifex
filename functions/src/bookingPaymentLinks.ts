@@ -37,14 +37,14 @@ function bookingDetails(booking: RecordData) {
   const currency = /^[A-Z]{3}$/.test(requestedCurrency) ? requestedCurrency : 'GHS'
   const paid = ['paid', 'success', 'successful', 'succeeded', 'settled', 'verified'].includes(status) || payment.confirmed === true
   const cancelled = [appointment, str(booking.status).toLowerCase()].some(value =>
-    ['cancelled', 'canceled', 'deleted', 'declined', 'rejected'].includes(value))
+    ['cancelled', 'canceled', 'completed', 'deleted', 'declined', 'rejected'].includes(value))
   const received = Number(booking.amountReceived ?? booking.amountPaid ?? payment.amountPaid ?? 0)
-  const outstanding = Number(booking.amountOutstanding ?? payment.amountOutstanding ?? amount)
+  const outstanding = Number(booking.amountOutstanding ?? payment.amountOutstanding ?? amount - received)
   const payable = !paid && !cancelled
-    && ['', 'pending', 'unpaid', 'pending_payment', 'checkout_created', 'failed'].includes(status)
+    && ['', 'pending', 'unpaid', 'payment_pending', 'pending_payment', 'checkout_created', 'failed', 'partial', 'partially_paid'].includes(status)
     && Number.isFinite(amount) && Math.round(amount * 100) > 0 && currency === requestedCurrency
-    && received === 0 && Math.round(outstanding * 100) === Math.round(amount * 100)
-  return { amount, currency, paid, payable }
+    && received >= 0 && Math.round(outstanding * 100) > 0 && Math.round((outstanding + received) * 100) === Math.round(amount * 100)
+  return { amount, outstanding: paid ? 0 : outstanding, currency, paid, payable }
 }
 
 function checkoutUrl(value: unknown) {
@@ -85,7 +85,7 @@ export const createBookingPaymentLink = functions.https.onCall(async (data, cont
   if (!uid) throw new functions.https.HttpsError('unauthenticated', 'Sign in to manage booking payments.')
   const storeId = docId(data?.storeId)
   const bookingId = docId(data?.bookingId)
-  const { store, booking, mirror, state } = refs(storeId, bookingId)
+  const { store } = refs(storeId, bookingId)
   const [storeSnap, memberSnap] = await Promise.all([
     store.get(),
     defaultDb.collection('teamMembers').doc(uid).get(),
@@ -98,28 +98,34 @@ export const createBookingPaymentLink = functions.https.onCall(async (data, cont
     throw new functions.https.HttpsError('permission-denied', 'You do not have access to this booking.')
   }
 
+  const link = await getOrCreateBookingPaymentLink(storeId, bookingId, data?.lookupOnly === true)
+  if (!link) throw new functions.https.HttpsError('failed-precondition', 'This booking has no eligible balance to collect.')
+  return link
+})
+
+export async function getOrCreateBookingPaymentLink(storeId: string, bookingId: string, lookupOnly = false) {
+  const { booking, mirror, state } = refs(storeId, bookingId)
   return defaultDb.runTransaction(async tx => {
     const [bookingSnap, mirrorSnap, stateSnap] = await tx.getAll(booking, mirror, state)
+    if (!bookingSnap.exists && mirrorSnap.data()?.storeId !== storeId) return null
     const current = readBooking(bookingSnap, mirrorSnap, storeId)
     const details = bookingDetails(current)
-    if (!details.payable) {
-      throw new functions.https.HttpsError('failed-precondition', 'Only unpaid bookings with a full balance can use a payment link.')
-    }
+    if (!details.payable) return null
 
     const recent = stateSnap.data()
-    if (recent && recent.expiresAtMs > Date.now() && recent.amount === details.amount && recent.currency === details.currency) {
+    if (recent && recent.expiresAtMs > Date.now() && recent.amount === details.outstanding && recent.currency === details.currency) {
       return { url: publicUrl(recent.token), expiresAtMs: recent.expiresAtMs }
     }
 
-    if (data?.lookupOnly === true) return { url: null, expiresAtMs: null }
+    if (lookupOnly) return { url: null, expiresAtMs: null }
 
     const token = randomBytes(32).toString('hex')
     const expiresAtMs = Date.now() + linkLifetimeMs
     tx.set(defaultDb.collection('bookingPaymentLinks').doc(hash(token)), { storeId, bookingId, expiresAtMs })
-    tx.set(state, { token, expiresAtMs, amount: details.amount, currency: details.currency }, { merge: true })
+    tx.set(state, { token, expiresAtMs, amount: details.outstanding, currency: details.currency }, { merge: true })
     return { url: publicUrl(token), expiresAtMs }
   })
-})
+}
 
 export const openBookingPaymentLink = functions.https.onCall(async (data, context) => {
   const token = str(data?.token)
@@ -143,18 +149,23 @@ export const openBookingPaymentLink = functions.https.onCall(async (data, contex
       ...details,
       business: str(storeSnap.get('storeName') ?? storeSnap.get('name')) || 'Sedifex',
       service: str(current.serviceName ?? current.itemName) || 'Service booking',
+      contactEmail: str(storeSnap.get('email') ?? storeSnap.get('ownerEmail')),
+      contactPhone: str(storeSnap.get('phone')),
       date: str(current.bookingDate),
       time: str(current.bookingTime),
       reference: str(current.reference) || bookingId,
     }
 
     const previous = stateSnap.data()
-    if (previous?.token !== token || (details.payable && (previous.amount !== details.amount || previous.currency !== details.currency))) {
+    if (previous?.token !== token || (details.payable && (previous.amount !== details.outstanding || previous.currency !== details.currency))) {
       throw new functions.https.HttpsError('failed-precondition', 'The booking details changed. Ask the business for the latest payment link.')
     }
     if (data?.start !== true || !details.payable) return { summary }
 
-    const reference = str(previous.checkoutReference) || `BP-${randomBytes(24).toString('hex')}`
+    const originalBookingReference = str(current.reference)
+    const reference = str(previous.checkoutReference)
+      || (current.paymentInitializationRequested === true && /^[A-Za-z0-9._=-]{1,220}$/.test(originalBookingReference)
+        ? originalBookingReference : `BP-${randomBytes(24).toString('hex')}`)
     const originalReference = str(current.paymentReference ?? current.paystackReference ?? record(current.payment).reference)
     const references = [...new Set([reference, originalReference, str(current.reference), `BOOKING-${bookingId}`])]
       .filter(value => /^[A-Za-z0-9._=-]{1,220}$/.test(value))
@@ -165,14 +176,18 @@ export const openBookingPaymentLink = functions.https.onCall(async (data, contex
     const linkedCheckouts = checkoutRecords.map(snapshot => snapshot.data()).filter(candidate =>
       candidate && candidate.storeId === storeId && (candidate.bookingId ?? candidate.booking_id) === bookingId)
     if (linkedCheckouts.some(candidate => candidate?.paymentStatus === 'paid' || candidate?.payment_status === 'paid')) {
-      return { summary: { ...summary, paid: true, payable: false } }
+      return { summary: { ...summary, paid: true, payable: false, outstanding: 0 } }
     }
     for (const candidate of linkedCheckouts) {
       if (!candidate) continue
       const url = checkoutUrl(candidate.checkoutUrl ?? candidate.authorizationUrl)
       if (!url) continue
-      const minor = Number(candidate.amountMinor ?? Math.round(Number(candidate.amount) * 100))
-      if (minor !== Math.round(details.amount * 100) || candidate.currency !== details.currency) {
+      const listed = Number(candidate.listedAmount ?? candidate.clientSubmittedAmount)
+      const minor = Number(candidate.baseAmountMinor ?? candidate.amountMinor ?? Math.round(Number(candidate.amount) * 100))
+      const matchingBalance = candidate.listedCurrency
+        ? candidate.listedCurrency === details.currency && Number.isFinite(listed) && Math.round(listed * 100) === Math.round(details.outstanding * 100)
+        : minor === Math.round(details.outstanding * 100) && candidate.currency === details.currency
+      if (!matchingBalance) {
         throw new functions.https.HttpsError('failed-precondition', 'Ask the business to review the existing checkout amount.')
       }
       return { summary, url }
@@ -192,7 +207,7 @@ export const openBookingPaymentLink = functions.https.onCall(async (data, contex
     tx.set(state, {
       checkoutReference: reference,
       checkoutStartedAtMs: Date.now(),
-      checkoutAmountMinor: Math.round(details.amount * 100),
+      checkoutAmountMinor: Math.round(details.outstanding * 100),
       checkoutCurrency: details.currency,
     }, { merge: true })
     return {
@@ -202,10 +217,11 @@ export const openBookingPaymentLink = functions.https.onCall(async (data, contex
         storeId,
         bookingId,
         bookingReference: summary.reference,
-        serviceId: str(current.serviceId),
+        serviceId: details.outstanding === details.amount && record(current.attributes).publicBooking !== true ? str(current.serviceId) : '',
+        quantity: Number(current.quantity) || 1,
         serviceName: summary.service,
         customer: { name: str(customer.name), email, phone: str(customer.phone) },
-        amount: details.amount,
+        amount: details.outstanding,
         currency: details.currency,
         returnUrl: `${publicUrl(token)}?returning=1`,
         sourceChannel: 'booking_payment_link',

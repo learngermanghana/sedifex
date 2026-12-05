@@ -2,7 +2,8 @@ import * as functions from 'firebase-functions/v1'
 import { defineString } from 'firebase-functions/params'
 import { createHash } from 'crypto'
 import { admin, defaultDb } from './firestore'
-import { createIntegrationCheckout } from './integrationCheckout'
+import { createMerchantCheckout } from './integrationQuickPayCheckoutCreate'
+import { getOrCreateBookingPaymentLink } from './bookingPaymentLinks'
 
 const INTEGRATION_CONTRACT_VERSION = defineString('INTEGRATION_CONTRACT_VERSION', {
   default: '2026-04-13',
@@ -36,6 +37,7 @@ type BookingRequestBody = {
   sourceChannel?: unknown
   source_channel?: unknown
   initializePayment?: unknown
+  idempotencyKey?: unknown
   returnUrl?: unknown
   return_url?: unknown
 }
@@ -225,6 +227,7 @@ export async function initializeBookingCheckout(input: {
   returnUrl: string
   sourceChannel: string
   paymentReference?: string
+  quantity?: number
 }) {
   // Use the same checkout implementation in-process: no cross-function HTTP dependency.
   const checkoutBody = {
@@ -238,6 +241,7 @@ export async function initializeBookingCheckout(input: {
       itemName: input.serviceName || null,
       accountingType: 'booking',
       itemType: 'service',
+      items: input.serviceId ? [{ itemId: input.serviceId, itemType: 'service', quantity: input.quantity || 1 }] : [],
       sourceChannel: 'integration_checkout',
       sourceLabel: 'Website booking checkout',
       returnUrl: input.returnUrl || undefined,
@@ -250,23 +254,12 @@ export async function initializeBookingCheckout(input: {
         sourceChannel: input.sourceChannel || 'integration',
       },
   }
-  const configuredEndpoint = validHttpsUrl(process.env.SEDIFEX_CHECKOUT_CREATE_URL)
-  let payload: Record<string, unknown>
-  if (configuredEndpoint) {
-    const response = await fetch(configuredEndpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Sedifex-Contract-Version': INTEGRATION_CONTRACT_VERSION.value() || '2026-04-13' },
-      body: JSON.stringify(checkoutBody),
-    })
-    const result = await response.json().catch(() => null) as Record<string, unknown> | null
-    if (!response.ok || result?.ok !== true) throw new Error(clean(result?.error ?? result?.message, 500) || `checkout-create-failed-${response.status}`)
-    payload = result
-  } else {
-    payload = await createIntegrationCheckout(checkoutBody)
-  }
+  const result = await createMerchantCheckout(checkoutBody)
+  const payload = result.body
+  if (result.status !== 200 || payload.ok !== true) throw new Error(clean(payload.error, 200) || 'checkout-create-failed')
 
   const paymentUrl = validHttpsUrl(
-    payload.checkoutUrl ?? payload.authorizationUrl ?? payload.checkout_url ?? payload.authorization_url,
+    payload.checkoutUrl ?? payload.authorizationUrl,
   )
   if (!paymentUrl) throw new Error('checkout-url-missing')
 
@@ -386,22 +379,56 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
     return
   }
 
+  if (req.method === 'GET' && req.query.publicCatalog === '1') {
+    const slug = clean(req.query.slug, 100)
+    if (!/^[a-z0-9-]+$/.test(slug)) {
+      res.status(400).json({ error: 'invalid-business-slug' })
+      return
+    }
+    const websites = await defaultDb.collection('storeSettings').where('websiteBuilder.slug', '==', slug).limit(5).get()
+    const website = websites.docs.find(doc => doc.get('websiteBuilder.status') === 'published')
+    if (!website) {
+      res.status(404).json({ error: 'booking-page-unavailable' })
+      return
+    }
+    const settings = asObject(website.get('websiteBuilder'))
+    const slots = await defaultDb.collection('stores').doc(website.id).collection('integrationAvailabilitySlots')
+      .where('isPublic', '==', true).where('status', '==', 'open').limit(40).get()
+    const offers = slots.docs.flatMap(doc => {
+      const slot = doc.data()
+      const price = toNumber(slot.price, 0)
+      const currency = (clean(slot.currency, 20) || 'GHS').toUpperCase()
+      const startAt = slot.startAt?.toMillis?.()
+      if (slot.visibleOnWebsite === false || price <= 0 || !['GHS', 'USD'].includes(currency)
+        || (Number.isFinite(startAt) && startAt <= Date.now())
+        || (Number(slot.capacity) > 0 && Number(slot.seatsBooked || 0) >= Number(slot.capacity))) return []
+      return [{
+        id: doc.id, name: clean(slot.serviceName ?? slot.name, 220) || 'Appointment',
+        description: clean(slot.description, 1200), price, currency, startAt: startAt ?? null,
+        date: clean(slot.eventDate ?? slot.displayDateText, 80), time: clean(slot.displayTimeText, 80),
+        location: clean(slot.location, 180),
+      }]
+    }).sort((a, b) => (a.startAt ?? Number.MAX_SAFE_INTEGER) - (b.startAt ?? Number.MAX_SAFE_INTEGER))
+    res.status(200).json({
+      storeId: website.id, name: clean(settings.businessName, 180) || slug,
+      logoUrl: validHttpsUrl(settings.businessLogoUrl), contactEmail: clean(settings.email, 240),
+      contactPhone: clean(settings.phone, 80), bookingPolicy: clean(settings.bookingPolicy, 1200), offers,
+    })
+    return
+  }
+
   const storeId = clean(req.query.storeId, 180)
-  if (!storeId) {
+  if (!/^[A-Za-z0-9_-]{1,180}$/.test(storeId)) {
     res.status(400).json({ error: 'missing-store-id' })
     return
   }
 
-  if (!(await isAuthorized(req, storeId))) {
-    const requestKey = resolveRequestApiKey(req)
+  const publicSlotRequest = req.method === 'POST' && req.query.publicSlot === '1'
+  if (!publicSlotRequest && !(await isAuthorized(req, storeId))) {
     res.status(401).json({
       error: 'unauthorized',
       message: 'Invalid API key for storeId or missing credentials.',
-      debug: {
-        storeId,
-        hasApiKey: Boolean(requestKey),
-        apiKeyHint: requestKey ? `${requestKey.slice(0, 4)}...${requestKey.slice(-4)}` : null,
-      },
+
     })
     return
   }
@@ -426,7 +453,44 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       return
     }
 
-    const body = asObject(req.body) as BookingRequestBody
+    const submitted = asObject(req.body) as BookingRequestBody
+    let body = submitted
+    if (publicSlotRequest) {
+      const slotId = clean(submitted.slotId, 180)
+      if (!/^[A-Za-z0-9_-]{1,180}$/.test(slotId) || !clean(submitted.idempotencyKey, 120)) {
+        res.status(400).json({ error: 'invalid-public-booking-request' })
+        return
+      }
+      const [settings, slotSnap] = await defaultDb.getAll(
+        defaultDb.collection('storeSettings').doc(storeId),
+        defaultDb.collection('stores').doc(storeId).collection('integrationAvailabilitySlots').doc(slotId),
+      )
+      const website = asObject(settings.get('websiteBuilder'))
+      const slot = slotSnap.data()
+      const price = toNumber(slot?.price, -1)
+      const currency = (clean(slot?.currency, 20) || 'GHS').toUpperCase()
+      if (website.status !== 'published' || !slot || slot.status !== 'open' || slot.isPublic !== true
+        || slot.visibleOnWebsite === false
+        || price <= 0 || !['GHS', 'USD'].includes(currency) || !validEmail(clean(asObject(submitted.customer).email, 240))) {
+        res.status(409).json({ error: 'public-booking-slot-unavailable', message: 'This appointment cannot be booked online. Contact the business for help.' })
+        return
+      }
+      const quantity = Math.min(20, Math.max(1, Math.floor(toNumber(submitted.quantity, 1))))
+      const start = slot.startAt?.toDate?.()
+      if (start instanceof Date && start.getTime() <= Date.now()) {
+        res.status(409).json({ error: 'public-booking-slot-expired' })
+        return
+      }
+      body = {
+        slotId, serviceId: slot.serviceId, serviceName: slot.serviceName, quantity, customer: submitted.customer,
+        idempotencyKey: submitted.idempotencyKey, sourceChannel: 'client_website',
+        paymentAmount: Math.round(price * quantity * 100) / 100, attributes: { currency, publicBooking: true },
+        bookingDate: clean(slot.eventDate, 40) || (start instanceof Date ? start.toISOString().slice(0, 10) : ''),
+        bookingTime: clean(slot.displayTimeText, 80) || (start instanceof Date
+          ? start.toLocaleTimeString('en-GB', { timeZone: 'Africa/Accra', hour: '2-digit', minute: '2-digit' }) : ''),
+        branchLocationName: slot.location, initializePayment: true,
+      }
+    }
     const serviceId = normalizeServiceId(body.serviceId)
     const slotId = clean(body.slotId, 220)
     const quantity = Math.max(1, Math.floor(toNumber(body.quantity, 1)))
@@ -438,7 +502,9 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
     const attributes = asObject(body.attributes)
     const preferredBranch = clean(body.preferredBranch, 240) || branchLocationName || clean(attributes.preferred_branch, 240)
     const paymentMethod = clean(body.paymentMethod, 120)
-    const paymentStatus = clean(body.paymentStatus ?? body.payment_status, 80) || 'pending'
+    const submittedPaymentStatus = clean(body.paymentStatus ?? body.payment_status, 80).toLowerCase()
+    const paymentStatus = ['paid', 'success', 'succeeded', 'confirmed', 'settled', 'captured', 'completed'].includes(submittedPaymentStatus)
+      ? 'awaiting_verification' : submittedPaymentStatus || 'pending'
     const paymentCollectionMode = clean(body.paymentCollectionMode ?? body.paymentOption, 120)
     const paymentOption = clean(body.paymentOption, 80)
     const depositAmount = toNumber(body.depositAmount, 0)
@@ -456,6 +522,48 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
     if (!serviceId && !slotId) {
       res.status(400).json({ error: 'missing-service-or-slot' })
       return
+    }
+
+    const storeRef = defaultDb.collection('stores').doc(storeId)
+    const requestKey = clean(body.idempotencyKey, 120)
+    if (requestKey && !/^[A-Za-z0-9_-]{20,120}$/.test(requestKey)) {
+      res.status(400).json({ error: 'invalid-idempotency-key' })
+      return
+    }
+    const bookingRef = requestKey
+      ? storeRef.collection('integrationBookings').doc(abuseHash(JSON.stringify([storeId, requestKey])))
+      : storeRef.collection('integrationBookings').doc()
+    const mirrorRef = defaultDb.collection('integrationBookings').doc(bookingRef.id)
+    const requestFingerprint = requestKey
+      ? abuseHash(JSON.stringify([serviceId, slotId, quantity, customerName, customerEmail, customerPhone, bookingDate, bookingTime, branchLocationId, paymentAmount, attributes.currency ?? null]))
+      : null
+    const recover = async (booking: Record<string, unknown>) => {
+      if (booking.requestFingerprint !== requestFingerprint) {
+        res.status(409).json({ error: 'idempotency-key-conflict' })
+        return
+      }
+      const payable = !['paid', 'cancelled', 'completed'].includes(clean(booking.paymentStatus, 40))
+        && !['cancelled', 'completed'].includes(clean(booking.bookingStatus, 40))
+      const recovery = payable && booking.paymentInitializationStatus === 'failed'
+        ? await getOrCreateBookingPaymentLink(storeId, bookingRef.id).catch(() => null) : null
+      res.status(200).json({
+        ok: true, recovered: true, bookingId: bookingRef.id, reference: booking.reference,
+        paymentUrl: payable ? booking.paymentUrl ?? null : null,
+        checkoutUrl: payable ? booking.checkoutUrl ?? null : null,
+        paymentReference: booking.paymentReference ?? null,
+        paymentInitializationStatus: booking.paymentInitializationStatus,
+        paymentStatus: booking.paymentStatus,
+        bookingStatus: booking.bookingStatus,
+        paymentRecoveryRequired: payable && booking.paymentInitializationStatus === 'failed',
+        recoveryUrl: recovery?.url ?? null,
+      })
+    }
+    if (requestKey) {
+      const existing = (await bookingRef.get()).data()
+      if (existing) {
+        await recover(existing)
+        return
+      }
     }
 
     const abuseCheck = await assertBookingNotAbusive({
@@ -486,29 +594,9 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
     }
 
     const now = admin.firestore.FieldValue.serverTimestamp()
-    const storeRef = defaultDb.collection('stores').doc(storeId)
-
+    const slotRef = slotId ? storeRef.collection('integrationAvailabilitySlots').doc(slotId) : null
     let resolvedServiceId = serviceId
     let resolvedServiceName = serviceName
-    if (slotId) {
-      const slotRef = storeRef.collection('integrationAvailabilitySlots').doc(slotId)
-      await defaultDb.runTransaction(async tx => {
-        const slotSnap = await tx.get(slotRef)
-        if (!slotSnap.exists) throw new Error('slot-not-found')
-        const slot = slotSnap.data() as Record<string, unknown>
-        const slotStatus = clean(slot.status, 40).toLowerCase() || 'open'
-        if (slotStatus !== 'open') throw new Error('slot-not-open')
-
-        const capacity = Math.max(0, Math.floor(toNumber(slot.capacity, 0)))
-        const seatsBooked = Math.max(0, Math.floor(toNumber(slot.seatsBooked, 0)))
-        const seatsRemaining = Math.max(0, capacity - seatsBooked)
-        if (capacity > 0 && seatsRemaining < quantity) throw new Error('slot-capacity-exceeded')
-
-        resolvedServiceId = resolvedServiceId || clean(slot.serviceId, 220)
-        resolvedServiceName = resolvedServiceName || clean(slot.serviceName, 240)
-        tx.update(slotRef, { seatsBooked: seatsBooked + quantity, updatedAt: now })
-      })
-    }
 
     const customerDoc = await findCustomerDoc(storeId, customerPhone, customerEmail)
     const customerRef = customerDoc ? customerDoc.ref : storeRef.collection('customers').doc()
@@ -524,8 +612,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       { merge: true },
     )
 
-    const bookingRef = storeRef.collection('integrationBookings').doc()
-    const reference = `IB-${bookingRef.id.slice(0, 8).toUpperCase()}`
+    const reference = `IB-${bookingRef.id.slice(0, 16).toUpperCase()}`
     const initializePayment = shouldInitializeBookingPayment({
       initializePayment: body.initializePayment,
       paymentAmount,
@@ -536,32 +623,6 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
     let initializedPayment: { paymentUrl: string; paymentReference: string } | null = null
     let paymentInitializationError: string | null = null
 
-    if (initializePayment) {
-      try {
-        initializedPayment = await initializeBookingCheckout({
-          req,
-          storeId,
-          bookingId: bookingRef.id,
-          bookingReference: reference,
-          serviceId: resolvedServiceId,
-          serviceName: resolvedServiceName || serviceName,
-          customer: { name: customerName, email: customerEmail, phone: customerPhone },
-          amount: paymentAmount,
-          currency: checkoutCurrency,
-          returnUrl,
-          sourceChannel,
-        })
-      } catch (error) {
-        paymentInitializationError = error instanceof Error ? error.message : 'checkout-create-failed'
-        functions.logger.error('Automatic booking checkout initialization failed', {
-          storeId,
-          bookingId: bookingRef.id,
-          reference,
-          error: paymentInitializationError,
-        })
-      }
-    }
-
     const effectivePaymentStatus = initializePayment ? 'pending' : paymentStatus
     const effectivePaymentMethod = initializePayment ? (paymentMethod || 'paystack') : paymentMethod
     const effectivePaymentCollectionMode = initializePayment ? 'online_checkout' : paymentCollectionMode
@@ -571,6 +632,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       bookingId: bookingRef.id,
       reference,
       storeId,
+      ...(requestFingerprint ? { requestFingerprint } : {}),
       customerId: customerRef.id,
       serviceId: resolvedServiceId,
       serviceName: resolvedServiceName || null,
@@ -586,6 +648,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       branch: preferredBranch || null,
       paymentMethod: effectivePaymentMethod || null,
       paymentAmount,
+      currency: checkoutCurrency,
       paymentStatus: effectivePaymentStatus,
       payment_status: effectivePaymentStatus,
       paymentCollectionMode: effectivePaymentCollectionMode || null,
@@ -594,18 +657,18 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       amountOutstanding: effectiveAmountOutstanding,
       paymentProvider: initializePayment ? 'paystack' : null,
       payment_provider: initializePayment ? 'paystack' : null,
-      paymentReference: initializedPayment?.paymentReference || null,
-      payment_reference: initializedPayment?.paymentReference || null,
-      paystackReference: initializedPayment?.paymentReference || null,
-      paymentUrl: initializedPayment?.paymentUrl || null,
-      payment_url: initializedPayment?.paymentUrl || null,
-      checkoutUrl: initializedPayment?.paymentUrl || null,
-      checkout_url: initializedPayment?.paymentUrl || null,
-      authorizationUrl: initializedPayment?.paymentUrl || null,
-      authorization_url: initializedPayment?.paymentUrl || null,
+      paymentReference: null,
+      payment_reference: null,
+      paystackReference: null,
+      paymentUrl: null,
+      payment_url: null,
+      checkoutUrl: null,
+      checkout_url: null,
+      authorizationUrl: null,
+      authorization_url: null,
       paymentInitializationRequested: initializePayment,
-      paymentInitializationFailureCode: paymentInitializationError ? 'checkout-create-failed' : null,
-      paymentInitializationStatus: initializePayment ? (initializedPayment ? 'initialized' : 'failed') : 'not_requested',
+      paymentInitializationFailureCode: null,
+      paymentInitializationStatus: initializePayment ? 'initializing' : 'not_requested',
       payment: {
         method: effectivePaymentMethod || null,
         status: effectivePaymentStatus,
@@ -613,8 +676,8 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         depositAmount,
         amountOutstanding: effectiveAmountOutstanding,
         confirmed: false,
-        reference: initializedPayment?.paymentReference || null,
-        paymentUrl: initializedPayment?.paymentUrl || null,
+        reference: null,
+        paymentUrl: null,
       },
       attributes,
       bookingStatus: 'pending_approval',
@@ -636,24 +699,109 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       updatedAt: now,
     }
 
-    const batch = defaultDb.batch()
-    batch.set(bookingRef, bookingRecord, { merge: true })
-    batch.set(defaultDb.collection('integrationBookings').doc(bookingRef.id), bookingRecord, { merge: true })
-    await batch.commit()
+    const prior = await defaultDb.runTransaction(async tx => {
+      if (requestKey) {
+        const snapshot = await tx.get(bookingRef)
+        if (snapshot.exists) return snapshot.data()!
+      }
+      if (slotRef) {
+        const slot = (await tx.get(slotRef)).data()
+        if (!slot) throw new Error('slot-not-found')
+        if ((clean(slot.status, 40).toLowerCase() || 'open') !== 'open') throw new Error('slot-not-open')
+        if (publicSlotRequest && (slot.isPublic !== true || slot.visibleOnWebsite === false
+          || Math.round(toNumber(slot.price, -1) * quantity * 100) !== Math.round(paymentAmount * 100)
+          || (clean(slot.currency, 20) || 'GHS').toUpperCase() !== checkoutCurrency)) throw new Error('slot-changed')
+        const slotService = clean(slot.serviceId, 220)
+        if (serviceId && slotService && serviceId !== slotService) throw new Error('slot-service-mismatch')
+        const capacity = Math.max(0, Math.floor(toNumber(slot.capacity, 0)))
+        const seatsBooked = Math.max(0, Math.floor(toNumber(slot.seatsBooked, 0)))
+        if (capacity > 0 && capacity - seatsBooked < quantity) throw new Error('slot-capacity-exceeded')
+        resolvedServiceId = serviceId || slotService
+        resolvedServiceName = serviceName || clean(slot.serviceName, 240)
+        tx.update(slotRef, { seatsBooked: seatsBooked + quantity, updatedAt: now })
+      }
+      const booking = { ...bookingRecord, serviceId: resolvedServiceId, serviceName: resolvedServiceName || null }
+      tx.create(bookingRef, booking)
+      tx.create(mirrorRef, booking)
+      return null
+    })
+    if (prior) {
+      await recover(prior)
+      return
+    }
+    Object.assign(bookingRecord, { serviceId: resolvedServiceId, serviceName: resolvedServiceName || null })
+
+    const publicPaymentLink = publicSlotRequest
+      ? await getOrCreateBookingPaymentLink(storeId, bookingRef.id).catch(() => null)
+      : null
+    if (initializePayment) {
+      try {
+        initializedPayment = await initializeBookingCheckout({
+          req,
+          storeId,
+          bookingId: bookingRef.id,
+          bookingReference: reference,
+          serviceId: publicSlotRequest ? '' : resolvedServiceId,
+          quantity,
+          serviceName: resolvedServiceName || serviceName,
+          customer: { name: customerName, email: customerEmail, phone: customerPhone },
+          amount: paymentAmount,
+          currency: checkoutCurrency,
+          returnUrl: publicPaymentLink?.url ? `${publicPaymentLink.url}?returning=1` : returnUrl,
+          sourceChannel,
+        })
+      } catch (error) {
+        paymentInitializationError = error instanceof Error ? error.message : 'checkout-create-failed'
+        functions.logger.error('Automatic booking checkout initialization failed', {
+          storeId,
+          bookingId: bookingRef.id,
+          reference,
+          error: paymentInitializationError,
+        })
+      }
+    }
+
+    if (initializePayment) {
+      const paymentUrl = initializedPayment?.paymentUrl ?? null
+      const paymentReference = initializedPayment?.paymentReference ?? null
+      const patch = {
+        paymentInitializationStatus: initializedPayment ? 'initialized' : 'failed',
+        paymentInitializationFailureCode: paymentInitializationError ? 'checkout-create-failed' : null,
+        paymentUrl, payment_url: paymentUrl, checkoutUrl: paymentUrl, checkout_url: paymentUrl,
+        authorizationUrl: paymentUrl, authorization_url: paymentUrl,
+        ...(paymentReference ? { paymentReference, payment_reference: paymentReference, paystackReference: paymentReference } : {}),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }
+      const batch = defaultDb.batch()
+      batch.update(bookingRef, patch)
+      batch.update(mirrorRef, patch)
+      await batch.commit()
+      Object.assign(bookingRecord, patch)
+    }
+    const recovery = bookingRecord.paymentInitializationStatus === 'failed'
+      ? publicPaymentLink ?? await getOrCreateBookingPaymentLink(storeId, bookingRef.id).catch(() => null) : null
+    delete bookingRecord.requestFingerprint
 
     res.status(200).json({
       ok: true,
       bookingId: bookingRef.id,
       reference,
-      booking: bookingRecord,
+      ...(!publicSlotRequest ? { booking: bookingRecord } : {}),
       paymentUrl: initializedPayment?.paymentUrl || null,
       checkoutUrl: initializedPayment?.paymentUrl || null,
       paymentReference: initializedPayment?.paymentReference || null,
       paymentInitializationStatus: bookingRecord.paymentInitializationStatus,
+      paymentRecoveryRequired: bookingRecord.paymentInitializationStatus === 'failed',
+      recoveryUrl: recovery?.url ?? null,
+      ...(bookingRecord.paymentInitializationStatus === 'failed' ? {
+        message: recovery?.url ? 'Your booking was saved. Use the secure recovery link to continue payment.'
+          : 'Your booking was saved. Ask the business for a payment link using this booking reference.',
+      } : {}),
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : 'integration-booking-failed'
-    const known = new Set(['slot-not-found', 'slot-not-open', 'slot-capacity-exceeded'])
-    res.status(known.has(message) ? 400 : 500).json({ error: message })
+    const known = new Set(['slot-not-found', 'slot-not-open', 'slot-capacity-exceeded', 'slot-service-mismatch', 'slot-changed'])
+    if (!known.has(message)) functions.logger.error('Booking request failed', { storeId, error })
+    res.status(known.has(message) ? 400 : 500).json({ error: known.has(message) ? message : 'integration-booking-failed' })
   }
 })

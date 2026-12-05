@@ -1,9 +1,10 @@
+import BookingCollaboration from '../components/BookingCollaboration'
 import { mergeCommittedFields } from '../lib/mergeCommittedFields'
 import { flushSync } from 'react-dom'
 import { UnsavedChangesGuard } from '../hooks/useUnsavedChanges'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
-import { Timestamp, collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, where, type DocumentData, type DocumentReference } from 'firebase/firestore'
+import { Timestamp, collection, deleteDoc, doc, getDoc, getDocs, query, runTransaction, serverTimestamp, setDoc, where, type DocumentData, type DocumentReference } from 'firebase/firestore'
 import { httpsCallable } from 'firebase/functions'
 import { db, functions } from '../firebase'
 import { useActiveStore } from '../hooks/useActiveStore'
@@ -137,7 +138,7 @@ function normalizeBookingStatusValue(value: unknown, fallback = 'pending'): stri
   const raw = stringValue(value).trim().toLowerCase().replace(/[\s-]+/g, '_')
   if (!raw) return fallback
   if (['pending_approval', 'pending'].includes(raw)) return 'pending'
-  if (['confirmed', 'completed', 'cancelled'].includes(raw)) return raw
+  if (['confirmed', 'rescheduled', 'completed', 'cancelled'].includes(raw)) return raw
   return raw
 }
 
@@ -199,41 +200,6 @@ function normalizeTimeInput(value: unknown): string {
     }
   }
   return ''
-}
-
-const bookingAppsScriptUrl = 'https://script.google.com/macros/s/AKfycbxl0IdT746Z_yL2LJbAOKi0wsn3iNct4H1omFYWaxq8nzzI7rc_cebfxXcMxMydtvO4Eg/exec'
-
-type BookingSheetPayload = Record<string, string>
-
-type BookingSheetSource = {
-  id?: string
-  bookingId?: string
-  name?: string
-  customerName?: string
-  email?: string
-  customerEmail?: string
-  phone?: string
-  customerPhone?: string
-  service?: string
-  serviceName?: string
-  date?: string
-  bookingDate?: string
-  time?: string
-  bookingTime?: string
-}
-
-async function syncBookingToSheet(payload: BookingSheetPayload) {
-  const url = bookingAppsScriptUrl
-
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'text/plain;charset=utf-8',
-    },
-    body: JSON.stringify(payload),
-  })
-
-  return res.text()
 }
 
 function syncReasonForStatus(status: string, paymentStatus: string) {
@@ -303,6 +269,8 @@ export default function BookingEditor() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
   const [existingPaymentConfirmedAt, setExistingPaymentConfirmedAt] = useState<unknown>(null)
+  const [reference, setReference] = useState('')
+  const [provider, setProvider] = useState('')
   const [paymentStatusReviewed, setPaymentStatusReviewed] = useState(false)
   const [paymentLink, setPaymentLink] = useState<{ url: string; expiresAtMs: number } | null>(null)
   const [generatingPaymentLink, setGeneratingPaymentLink] = useState(false)
@@ -366,6 +334,8 @@ export default function BookingEditor() {
         setForm(loadedForm)
         setFormBaseline(JSON.stringify(loadedForm))
         setExistingPaymentConfirmedAt(data.paymentConfirmedAt ?? data.payment_confirmed_at ?? null)
+        setReference(firstStringValue(data.reference, data.bookingReference))
+        setProvider(firstStringValue(data.paymentProvider, data.payment_provider, data.paymentMethod, recordValue(data.payment).method))
         setPaymentStatusReviewed(false)
         setPortalRequest(normalizeCustomerPortalRequest(data.customerPortalRequest, bookingId))
         setPortalDecisionNote('')
@@ -488,6 +458,11 @@ export default function BookingEditor() {
     const normalizedPaymentStatus = normalizePaymentStatusValue(form.paymentStatus, 'pending')
     const requiresPaymentReview = ['confirmed', 'completed'].includes(normalizedStatus)
 
+    if (normalizedPaymentStatus === 'paid' && !existingPaymentConfirmedAt
+      && /paystack|online_checkout/i.test([provider, form.paymentMethod].join(' '))) {
+      setErrorMessage('Verify the Paystack payment in Team handover before marking this booking paid.')
+      return
+    }
     if (requiresPaymentReview && !paymentStatusReviewed) {
       setErrorMessage('Review and select Payment status before saving a confirmed or completed appointment.')
       return
@@ -512,8 +487,6 @@ export default function BookingEditor() {
       const rawDepositAmount = numberValue(form.depositAmount, 0)
       const isPaid = normalizedPaymentStatus === 'paid'
       const isPartial = normalizedPaymentStatus === 'partial'
-      const isConfirmedPaid = normalizedStatus === 'confirmed' && isPaid
-      const isConfirmedPartial = normalizedStatus === 'confirmed' && isPartial
       const depositAmount = isPaid ? paymentAmount : rawDepositAmount
       const amountReceived = isPaid ? paymentAmount : isPartial ? rawDepositAmount : rawDepositAmount
       const amountOutstanding = Math.max(paymentAmount - amountReceived, 0)
@@ -556,9 +529,10 @@ export default function BookingEditor() {
         amount_outstanding: amountOutstanding,
         paymentMethod: form.paymentMethod.trim(),
         paymentReference: form.paymentReference.trim(),
-        reference: form.paymentReference.trim(),
+        reference: isCreateMode ? form.paymentReference.trim() || `IB-${targetId.slice(0, 16).toUpperCase()}` : reference || targetId,
       }
       const payload = {
+        storeId,
         ...normalizedFormPayload,
         bookingStatus: normalizedStatus,
         booking_status: normalizedStatus,
@@ -613,16 +587,21 @@ export default function BookingEditor() {
           source_channel: 'manual_admin',
         } : {}),
       }
-      const booking = payload as BookingSheetSource & Record<string, unknown>
-
-      await withTimeout(
-        Promise.all([
-          setDoc(doc(db, 'stores', storeId, 'integrationBookings', targetId), payload, { merge: true }),
-          setDoc(doc(db, 'integrationBookings', targetId), payload, { merge: true }),
-        ]),
-        15000,
-        'Saving booking timed out. Please try again.',
-      )
+      const storeBooking = doc(db, 'stores', storeId, 'integrationBookings', targetId)
+      const rootBooking = doc(db, 'integrationBookings', targetId)
+      await withTimeout(runTransaction(db, async transaction => {
+        if (!isCreateMode) {
+          const current = (await transaction.get(storeBooking)).data()
+          if (!current) throw new Error('The booking was removed. Reopen Bookings.')
+          const currentConfirmedAt = current.paymentConfirmedAt ?? current.payment_confirmed_at ?? null
+          if (JSON.stringify(currentConfirmedAt) !== JSON.stringify(existingPaymentConfirmedAt)
+            || normalizePaymentStatus(current, recordValue(current.payment)) !== (JSON.parse(formBaseline) as BookingFormState).paymentStatus) {
+            throw new Error('Payment changed while you were editing. Reopen the booking to see the latest balance.')
+          }
+        }
+        transaction.set(storeBooking, payload, { merge: true })
+        transaction.set(rootBooking, payload, { merge: true })
+      }), 15000, 'Saving booking timed out. Please try again.')
 
       const reportFields = deriveReportPaymentFields(payload)
       const orderPatch = {
@@ -646,13 +625,13 @@ export default function BookingEditor() {
       }
       const paymentReference = form.paymentReference.trim()
       const orderQueries = [
-        query(collection(db, 'integrationOrders'), where('booking_id', '==', targetId)),
-        query(collection(db, 'integrationOrders'), where('bookingId', '==', targetId)),
+        query(collection(db, 'integrationOrders'), where('storeId', '==', storeId), where('booking_id', '==', targetId)),
+        query(collection(db, 'integrationOrders'), where('storeId', '==', storeId), where('bookingId', '==', targetId)),
         query(collection(db, 'stores', storeId, 'integrationOrders'), where('booking_id', '==', targetId)),
         query(collection(db, 'stores', storeId, 'integrationOrders'), where('bookingId', '==', targetId)),
         ...(paymentReference ? [
-          query(collection(db, 'integrationOrders'), where('payment_reference', '==', paymentReference)),
-          query(collection(db, 'integrationOrders'), where('paymentReference', '==', paymentReference)),
+          query(collection(db, 'integrationOrders'), where('storeId', '==', storeId), where('payment_reference', '==', paymentReference)),
+          query(collection(db, 'integrationOrders'), where('storeId', '==', storeId), where('paymentReference', '==', paymentReference)),
           query(collection(db, 'stores', storeId, 'integrationOrders'), where('payment_reference', '==', paymentReference)),
           query(collection(db, 'stores', storeId, 'integrationOrders'), where('paymentReference', '==', paymentReference)),
         ] : []),
@@ -666,34 +645,13 @@ export default function BookingEditor() {
       orderSnapshots.forEach(snapshot => {
         snapshot.docs.forEach(orderDoc => orderRefs.set(orderDoc.ref.path, orderDoc.ref))
       })
-      if (rootIdSnap.exists()) orderRefs.set(rootIdSnap.ref.path, rootIdSnap.ref)
+      if (rootIdSnap.exists() && rootIdSnap.get('storeId') === storeId) orderRefs.set(rootIdSnap.ref.path, rootIdSnap.ref)
       if (storeIdSnap.exists()) orderRefs.set(storeIdSnap.ref.path, storeIdSnap.ref)
       await Promise.all(Array.from(orderRefs.values()).map(orderRef => setDoc(orderRef, orderPatch, { merge: true })))
 
-      await syncBookingToSheet({
-        type: 'booking',
-        bookingId: String(booking.id || booking.bookingId || targetId || `BOOK-${Date.now()}`),
-        booking_id: String(booking.booking_id || booking.bookingId || targetId),
-        customerName: String(booking.customerName || booking.name || ''),
-        customerEmail: String(booking.customerEmail || booking.email || ''),
-        customerPhone: String(booking.customerPhone || booking.phone || ''),
-        serviceName: String(booking.serviceName || booking.service || ''),
-        bookingDate: String(booking.bookingDate || booking.date || ''),
-        bookingTime: String(booking.bookingTime || booking.time || ''),
-        status: normalizedStatus,
-        booking_status: normalizedStatus,
-        bookingStatus: normalizedStatus,
-        payment_status: normalizedPaymentStatus,
-        paymentStatus: normalizedPaymentStatus,
-        payment_confirmed_at: isPaid ? stringValue(paymentConfirmedAt) : '',
-        last_event_type: lastEventType,
-        lastEventType,
-        source: isConfirmedPaid ? 'sedifex-booking-confirmed-paid' : isConfirmedPartial ? 'sedifex-booking-partial-payment' : 'sedifex-booking-update',
-      })
-
       const saveMessage = isCreateMode
-        ? 'Booking created successfully. Email will be sent to the customer.'
-        : 'Booking changes saved successfully. Email will be sent to the customer.'
+        ? 'Booking created successfully.'
+        : 'Booking changes saved successfully.'
       setSuccessMessage(saveMessage)
       publish({ tone: 'success', message: saveMessage })
       void playSound('success')
@@ -701,7 +659,7 @@ export default function BookingEditor() {
       navigate(returnTo, { state: { returnScroll } })
     } catch (error) {
       console.error('[booking-editor] Failed to save booking', error)
-      const failureMessage = 'Unable to save booking right now.'
+      const failureMessage = error instanceof Error ? error.message : 'Unable to save booking right now.'
       setErrorMessage(failureMessage)
       publish({ tone: 'error', message: failureMessage })
       void playSound('error')
@@ -878,6 +836,7 @@ export default function BookingEditor() {
                     <option value="pending">Pending approval</option>
                     <option value="confirmed">Confirmed</option>
                     <option value="rescheduled">Rescheduled</option>
+                    <option value="rescheduled">Rescheduled</option>
                     <option value="completed">Completed</option>
                     <option value="cancelled">Cancelled</option>
                   </select>
@@ -932,7 +891,7 @@ export default function BookingEditor() {
             <label><span>Quantity</span><input type="number" min={1} value={form.quantity} onChange={event => setForm(prev => ({ ...prev, quantity: event.target.value }))} /></label>
             <label><span>Payment amount</span><input inputMode="decimal" value={form.paymentAmount} onChange={event => updatePaymentAmount(event.target.value)} /></label>
             <label><span>Deposit amount</span><input inputMode="decimal" value={form.depositAmount} onChange={event => updateDepositAmount(event.target.value)} /></label>
-            {!isCreateMode && normalizedFormPaymentStatus === 'pending' && normalizedFormStatus !== 'cancelled' && summaryBalance > 0 && (
+            {!isCreateMode && ['pending', 'partial'].includes(normalizedFormPaymentStatus) && !['cancelled', 'completed'].includes(normalizedFormStatus) && summaryBalance > 0 && (
               <section className="booking-editor-page__save-summary" aria-label="Booking payment link">
                 <strong>Payment link</strong>
                 {paymentLink && paymentLink.expiresAtMs > Date.now() ? (
@@ -944,6 +903,9 @@ export default function BookingEditor() {
                     <button type="button" className="button button--outline" onClick={() => void copyPaymentLink()}>
                       Copy payment link
                     </button>
+                    {form.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email) && (
+                      <a className="button button--outline" href={`mailto:${form.email}?subject=${encodeURIComponent('Your Sedifex booking payment link')}&body=${encodeURIComponent(paymentLink.url)}`}>Send payment link</a>
+                    )}
                   </>
                 ) : (
                   <button
@@ -1004,6 +966,9 @@ export default function BookingEditor() {
           </form>
         )}
       </section>
+      {!isCreateMode && !loading && storeId && (
+        <BookingCollaboration key={`${storeId}/${bookingId}`} storeId={storeId} bookingId={bookingId} />
+      )}
     </main>
   )
 }

@@ -68,3 +68,33 @@
   gap: 6px;
   margin: 8px 0;
 }
+
+.booking-control-summary,
+.booking-control-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 0.75rem;
+}
+
+.booking-control-summary > div {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: 0.75rem;
+}
+
+.booking-control-summary strong {
+  font-size: 1.25rem;
+}
+
+.booking-control-filters label {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.booking-control-filters input,
+.booking-control-filters select {
+  min-width: 0;
+  width: 100%;
+}

@@ -87,11 +87,6 @@ service cloud.firestore {
       allow write: if isSignedIn();
     }
 
-    match /storeSettings/{docId} {
-      allow read: if true;
-      allow write: if isSignedIn();
-    }
-
     match /publicStores/{docId} {
       allow read: if true;
       allow write: if isSignedIn();
@@ -290,6 +285,20 @@ service cloud.firestore {
     // re-parent an existing store or rewrite ownership identifiers to gain
     // access to another store's event workspace. Server Admin SDK callables can
     // still create/manage linked stores because Admin writes bypass rules.
+    function merchantRoutingFields() {
+      return ['paymentRouting', 'paystackSubaccountCode', 'paystack_subaccount_code'];
+    }
+
+    match /storeSettings/{storeId} {
+      allow read: if true;
+      allow create: if isSignedIn() && !request.resource.data.keys().hasAny(merchantRoutingFields())
+        && (!request.resource.data.keys().hasAny(['websiteBuilder']) || hasStoreAccess(storeId));
+      allow update: if isSignedIn()
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(merchantRoutingFields())
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['websiteBuilder']) || hasStoreAccess(storeId));
+      allow delete: if hasStoreAccess(storeId) && !resource.data.keys().hasAny(merchantRoutingFields());
+    }
+
     match /stores/{storeId} {
       allow read: if isSignedIn();
 
@@ -297,7 +306,8 @@ service cloud.firestore {
         && storeId == request.auth.uid
         && request.resource.data.storeId == storeId
         && request.resource.data.ownerUid == request.auth.uid
-        && !('parentStoreId' in request.resource.data);
+        && !('parentStoreId' in request.resource.data)
+        && !request.resource.data.keys().hasAny(merchantRoutingFields());
 
       allow update: if isSignedIn()
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
@@ -305,7 +315,8 @@ service cloud.firestore {
           'ownerUid',
           'ownerId',
           'parentStoreId'
-        ]);
+        ])
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(merchantRoutingFields());
 
       allow delete: if hasDirectStoreAccess(storeId)
         && memberData().role == 'owner';
@@ -321,29 +332,53 @@ service cloud.firestore {
         && hasStoreAccess(resource.data.storeId);
     }
 
+    function canEditBooking(storeId) {
+      return isStoreOwner(storeId) || (hasDirectStoreAccess(storeId)
+        && resource.data.get('assignedStaffUid', null) in [null, '', request.auth.uid]);
+    }
+
+    function preservesOnlinePayment() {
+      return !(resource.data.get('paymentProvider', '') == 'paystack'
+        || resource.data.get('paymentCollectionMode', '') == 'online_checkout'
+        || resource.data.get('paymentMethod', '') in ['paystack', 'paystack_checkout'])
+        || (request.resource.data.get('paymentConfirmedAt', null) == resource.data.get('paymentConfirmedAt', null)
+          && (!(request.resource.data.get('paymentStatus', '') in ['paid', 'success', 'confirmed'])
+            || (resource.data.get('paymentConfirmedAt', null) != null
+              && resource.data.get('paymentStatus', '') in ['paid', 'success', 'confirmed'])));
+    }
+
     match /integrationBookings/{bookingId} {
-      allow read, delete: if resource.data.storeId is string && hasStoreAccess(resource.data.storeId);
+      allow read: if resource.data.storeId is string && hasStoreAccess(resource.data.storeId);
+      allow delete: if resource.data.storeId is string && isStoreOwner(resource.data.storeId);
       allow create: if request.resource.data.storeId is string
         && hasStoreAccess(request.resource.data.storeId)
-        && !request.resource.data.keys().hasAny(['customerUid']);
+        && !request.resource.data.keys().hasAny(['customerUid', 'assignedStaffUid', 'assignedStaffName', 'assignmentUpdatedAt']);
       allow update: if resource.data.storeId is string
         && request.resource.data.storeId == resource.data.storeId
-        && hasStoreAccess(resource.data.storeId)
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['customerUid']);
+        && canEditBooking(resource.data.storeId)
+        && preservesOnlinePayment()
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['customerUid', 'assignedStaffUid', 'assignedStaffName', 'assignmentUpdatedAt']);
     }
 
     match /stores/{storeId}/integrationBookings/{bookingId} {
-      allow read, delete: if hasStoreAccess(storeId);
+      allow read: if hasStoreAccess(storeId);
+      allow delete: if isStoreOwner(storeId);
       allow create: if hasStoreAccess(storeId)
         && request.resource.data.storeId == storeId
-        && !request.resource.data.keys().hasAny(['customerUid']);
-      allow update: if hasStoreAccess(storeId)
+        && !request.resource.data.keys().hasAny(['customerUid', 'assignedStaffUid', 'assignedStaffName', 'assignmentUpdatedAt']);
+      allow update: if canEditBooking(storeId)
+        && preservesOnlinePayment()
         && request.resource.data.storeId == storeId
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['customerUid']);
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['customerUid', 'assignedStaffUid', 'assignedStaffName', 'assignmentUpdatedAt']);
     }
 
     // Private metadata for the per-store Media Library. The public image URLs
     // are deliberately separate from private store inventory records.
+    match /stores/{storeId}/integrationAvailabilitySlots/{slotId} {
+      allow read: if hasStoreAccess(storeId) || (resource.data.isPublic == true && resource.data.status == 'open');
+      allow write: if hasStoreAccess(storeId);
+    }
+
     match /stores/{storeId}/mediaAssets/{assetId} {
       allow read, create, update: if hasStoreAccess(storeId);
       allow delete: if isStoreOwner(storeId);
@@ -355,6 +390,7 @@ service cloud.firestore {
     match /stores/{storeId}/{subCollection}/{document=**} {
       allow read, write: if isSignedIn()
         && subCollection != 'integrationBookings'
+        && subCollection != 'integrationAvailabilitySlots'
         && subCollection != 'events'
         && subCollection != 'eventActivity'
         && subCollection != 'eventContractTemplates'
@@ -368,12 +404,17 @@ service cloud.firestore {
     match /{topCollection}/{document=**} {
       allow read, write: if isSignedIn()
         && topCollection != 'stores'
+        && topCollection != 'storeSettings'
+        && topCollection != 'checkoutIntents'
+        && topCollection != 'bookingCheckoutClaims'
         && topCollection != 'teamMembers'
         && topCollection != 'customers'
         && topCollection != 'products'
         && topCollection != 'blogPosts'
         && topCollection != 'integrationBookings'
         && topCollection != 'bookingPaymentLinks'
+        && topCollection != 'bookingAbuseGuards'
+        && topCollection != 'bookingAbuseDuplicates'
         && topCollection != 'bookingPaymentLinkState'
         && topCollection != 'staffQuickPay'
         && topCollection != 'staffQuickPaySessions'
