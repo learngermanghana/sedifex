@@ -158,6 +158,21 @@ type BookingView = "needs_attention" | "confirmed" | "all";
 
 const BOOKING_VIEW_KEY_PREFIX = "sedifex-bookings-view-";
 
+function BookingIcon({ name }: { name: string }) {
+  const paths: Record<string, React.ReactNode> = {
+    warning: <><path d="M12 3 2.5 20h19L12 3Z"/><path d="M12 9v5m0 3h.01"/></>,
+    payments: <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></>,
+    balances: <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></>,
+    reschedules: <><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></>,
+    unassigned: <><circle cx="12" cy="7" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></>,
+    email: <><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 6 9 7 9-7"/></>,
+    verification: <path d="m5 12 4 4L19 6"/>,
+    refresh: <><path d="M20 7v5h-5M4 17v-5h5"/><path d="M4.8 8a8 8 0 0 1 13.7-3L20 12M4 12l1.5 7A8 8 0 0 0 19.2 16"/></>,
+    calendar: <><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></>,
+  };
+  return <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{paths[name] || paths.calendar}</svg>;
+}
+
 export default function Bookings() {
   const { storeId } = useActiveStore();
   const location = useLocation();
@@ -561,7 +576,7 @@ export default function Bookings() {
     ["failed", "awaiting_verification"].includes(paymentPresentation(booking.sourceRecord).state)
     || booking.sourceRecord.paymentInitializationStatus === "failed"
   const summary = {
-    needsAttention: active.filter(needsAttention).length,
+    needsAttention: active.filter(booking => needsAttention(booking) || paymentIssues(booking)).length,
     confirmed: active.filter(booking => booking.bookingStatus === "confirmed").length,
     all: active.length,
     unpaid: active.filter(booking => !["cancelled", "completed"].includes(booking.bookingStatus)
@@ -606,6 +621,12 @@ export default function Bookings() {
       && (!filters.status || bookingPresentation(booking.sourceRecord).label === filters.status)
       && (!filters.source || booking.sourceLabel === filters.source)
   })
+
+  const hasFilters = Object.values(filters).some(Boolean) || Boolean(issue);
+  const clearFilters = () => {
+    setFilters({ from: "", to: "", branch: "", staff: "", service: "", payment: "", status: "", source: "" });
+    setIssue('');
+  };
 
   const deleteBookingRecords = useCallback(
     async (booking: BookingRecord) => {
@@ -694,7 +715,7 @@ export default function Bookings() {
 
   return (
     <main className="page bookings-page">
-      <section className="card stack gap-4 bookings-board">
+      <section className="bookings-board">
         <header className="bookings-page__header">
           <div className="stack gap-2">
             <h1>Booking Control Centre</h1>
@@ -703,28 +724,33 @@ export default function Bookings() {
             </p>
           </div>
           <div className="bookings-page__header-actions">
-            <Link to="/bookings/new" className="button button--primary">+ Add booking</Link>
-            <button type="button" className="btn btn-secondary" disabled={loading} onClick={() => void loadBookings()}>Refresh</button>
+            <button type="button" className="btn btn-secondary booking-refresh" disabled={loading} onClick={() => void loadBookings()}><BookingIcon name="refresh" /> {loading ? "Refreshing…" : "Refresh"}</button>
+            <Link to="/bookings/new" className="button button--primary booking-add">+ Add booking</Link>
           </div>
         </header>
 
-        <section className="stack gap-2" aria-label="Action required">
-          <h2>Action Required</h2>
-          <p>Counts cover the loaded bookings. Email failures use the latest 75 delivery records for this store.</p>
-          <div className="booking-control-summary">
+        <section className="booking-action-panel" aria-label="Action required">
+          <div className="booking-action-heading">
+            <span className="booking-warning-icon"><BookingIcon name="warning" /></span>
+            <div><h2>Action Required</h2><p>Counts cover the loaded bookings. Email failures use the latest 75 delivery records for this store.</p></div>
+          </div>
+          <div className="booking-issue-grid">
             {issues.map(item => (
-              <button key={item.key} type="button" className="btn btn-secondary" aria-pressed={issue === item.key}
+              <button key={item.key} type="button" className="booking-issue-card" aria-pressed={issue === item.key}
                 onClick={() => {
                   setActiveTab('all')
                   setIssue(previous => previous === item.key ? '' : item.key)
                   if (item.key === 'email' && emailFailures === null) void checkEmailFailures()
                 }}>
-                {item.label} <strong>{item.key === 'email' && emailFailures === null ? 'Check' : active.filter(item.match).length}</strong>
+                <span className="booking-issue-top"><BookingIcon name={item.key} /><strong>{loading ? '—' : item.key === 'email' && emailFailures === null ? '—' : active.filter(item.match).length}</strong></span>
+                <span>{item.label}</span>
               </button>
             ))}
           </div>
-          {issue && <button type="button" className="btn btn-secondary" onClick={() => setIssue('')}>Clear issue filter</button>}
-          {issue === 'email' && <button type="button" className="btn btn-secondary" disabled={checkingEmail} onClick={() => void checkEmailFailures()}>Refresh email failures</button>}
+          <div className="booking-action-tools">
+            <button type="button" disabled={!issue} onClick={() => setIssue('')}>Clear issue filter</button>
+            <button type="button" disabled={checkingEmail} onClick={() => void checkEmailFailures()}><BookingIcon name="refresh" /> {emailFailures === null ? 'Check email failures' : 'Refresh email failures'} {emailFailures !== null && <span className="booking-email-count">{emailFailures.length}</span>}</button>
+          </div>
           {checkingEmail && <p role="status">Checking email deliveries…</p>}
           {emailIssueError && <p role="alert">{emailIssueError}</p>}
         </section>
@@ -733,8 +759,9 @@ export default function Bookings() {
             ["Loaded bookings", summary.all], ["Awaiting payment", summary.unpaid], ["Payment issues", summary.issues],
             ["Confirmed", summary.confirmed], ["Upcoming", summary.upcoming], ["Completed", summary.completed],
             ["Cancelled", summary.cancelled],
-          ].map(([label, count]) => <div key={label}><strong>{count}</strong><span>{label}</span></div>)}
+          ].map(([label, count]) => <div key={label}><span>{label}</span><strong>{loading ? "—" : count}</strong></div>)}
         </div>
+        <section className="booking-list-panel" aria-label="Booking list">
         <div className="booking-control-filters" aria-label="Filter loaded bookings">
           <label>From <input type="date" value={filters.from} onChange={event => setFilters(previous => ({ ...previous, from: event.target.value }))} /></label>
           <label>To <input type="date" value={filters.to} onChange={event => setFilters(previous => ({ ...previous, to: event.target.value }))} /></label>
@@ -748,6 +775,7 @@ export default function Bookings() {
           ))}
         </div>
 
+        {hasFilters && <div className="booking-filter-tools"><button type="button" onClick={clearFilters}>Clear filters</button><span>{visible.length} matching loaded bookings</span></div>}
         <div className="bookings-page__tabs" role="tablist" aria-label="Booking views">
           <button
             type="button"
@@ -778,6 +806,7 @@ export default function Bookings() {
           </button>
         </div>
 
+        <div className="booking-payment-note"><strong>Paid through Sedifex</strong> shows Paystack-confirmed bookings. Use <strong>Direct payment — needs approval</strong> for store MoMo or bank payments that staff still need to verify.</div>
         {!loading && !errorMessage ? (
           <div className="bookings-page__bulk-actions">
             <span>{selectedIds.length} selected</span>
@@ -815,16 +844,17 @@ export default function Bookings() {
         ) : null}
 
         {loading ? (
-          <p>Loading bookings…</p>
+          <p className="booking-list-message" role="status">Loading bookings…</p>
         ) : errorMessage ? (
-          <p className="form__error">{errorMessage}</p>
+          <div className="booking-list-message" role="alert"><p className="form__error">{errorMessage}</p><button type="button" className="btn btn-secondary" onClick={() => void loadBookings()}>Try again</button></div>
         ) : visible.length === 0 ? (
           <div className="empty-state bookings-page__empty">
+            <span className="booking-empty-icon"><BookingIcon name="calendar" /></span>
             <h3 className="empty-state__title">
-              {activeTab === "needs_attention" ? "Nothing needs attention" : activeTab === "confirmed" ? "No confirmed bookings yet" : "No bookings yet"}
+              {hasFilters ? "No matching bookings" : !active.length ? "No bookings yet" : activeTab === "needs_attention" ? "Nothing needs attention" : activeTab === "confirmed" ? "No confirmed bookings yet" : "No bookings yet"}
             </h3>
-            <p>{activeTab === "needs_attention" ? "Bookings needing review or confirmation will appear here." : "New bookings will appear here when they are created."}</p>
-            {activeTab === "all" ? <Link to="/bookings/new" className="button button--primary">+ Add booking</Link> : null}
+            <p>{hasFilters ? "Try clearing the filters to see more bookings." : !active.length ? "New bookings will appear here when they are created." : activeTab === "needs_attention" ? "Bookings needing review or confirmation will appear here." : "New bookings will appear here when they are created."}</p>
+            {hasFilters ? <button type="button" className="btn btn-secondary" onClick={clearFilters}>Clear filters</button> : !active.length || activeTab === "all" ? <Link to="/bookings/new" className="btn btn-secondary">+ Add booking</Link> : <button type="button" className="btn btn-secondary" onClick={() => setActiveTab('all')}>View all bookings</button>}
           </div>
         ) : (
           <div className="bookings-table-wrap">
@@ -1035,8 +1065,9 @@ export default function Bookings() {
           </div>
         )}
         {hasMore && !errorMessage && (
-          <button type="button" className="btn btn-secondary" disabled={loading} onClick={() => void loadBookings(true)}>Load older bookings</button>
+          <div className="booking-load-more"><button type="button" className="btn btn-secondary" disabled={loading} onClick={() => void loadBookings(true)}>Load older bookings</button></div>
         )}
+        </section>
       </section>
     </main>
   );

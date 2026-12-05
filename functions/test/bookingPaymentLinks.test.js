@@ -31,10 +31,12 @@ const stub = (file, exports) => {
 }
 stub('../lib/firestore', { defaultDb: db })
 let initialized
+let checkoutError
 stub('../lib/integrationBookings', {
   validHttpsUrl: value => typeof value === 'string' && value.startsWith('https://') ? value : null,
   initializeBookingCheckout: async input => {
     initialized = input
+    if (checkoutError) throw new Error(checkoutError)
     return { paymentUrl: 'https://checkout.paystack.com/new-test', paymentReference: input.paymentReference }
   },
 })
@@ -68,8 +70,15 @@ async function run() {
   assert.equal(initialized, undefined)
 
   db.setRaw(originalPath, {})
+  checkoutError = 'merchant-payment-routing-unavailable'
+  await assert.rejects(openBookingPaymentLink.run({ token, start: true }, {}), { code: 'failed-precondition' })
+  const stateId = db.listCollection('bookingPaymentLinkState')[0].id
+  assert.equal(db.getRaw('bookingPaymentLinkState/' + stateId).checkoutStartedAtMs, 0)
+  const originalAttemptReference = initialized.paymentReference
+  checkoutError = undefined
   const fresh = await openBookingPaymentLink.run({ token, start: true }, {})
   assert.equal(fresh.checkoutUrl, 'https://checkout.paystack.com/new-test')
+  assert.equal(initialized.paymentReference, originalAttemptReference, 'safe retry retains the same reference')
   assert.equal(initialized.amount, 800)
   assert.equal(initialized.currency, 'GHS')
   assert.equal(initialized.serviceId, '', 'emailed recovery link must use the saved balance, not the current catalog price')

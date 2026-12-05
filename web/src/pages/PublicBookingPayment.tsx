@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
-import { httpsCallable } from 'firebase/functions'
-import { functions } from '../firebase'
+import { firebaseConfig, FUNCTIONS_REGION } from '../firebase'
 import './PublicQuickPayCheckout.css'
 
 type BookingPayment = {
@@ -20,7 +19,27 @@ type BookingPayment = {
   checkoutUrl: string | null
 }
 
-const openPayment = httpsCallable<{ token: string; start?: boolean }, BookingPayment>(functions, 'openBookingPaymentLink')
+// The public link token is the authorization. Use the callable wire protocol
+// explicitly without attaching unrelated dashboard authentication or App Check headers.
+async function openPayment(input: { token: string; start?: boolean }): Promise<{ data: BookingPayment }> {
+  const endpoint = `https://${FUNCTIONS_REGION}-${firebaseConfig.projectId}.cloudfunctions.net/openBookingPaymentLink`
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'omit',
+    cache: 'no-store',
+    body: JSON.stringify({ data: { token: input.token, start: input.start === true } }),
+  })
+  const payload = await response.json().catch(() => null)
+  if (!response.ok || payload?.error || !payload?.result) {
+    const error = payload?.error
+    if (error?.status === 'INVALID_ARGUMENT' && error?.message === 'Bad Request') {
+      throw new Error('The payment request was rejected. Refresh this page and try once more. If the problem persists, contact the business with your booking reference.')
+    }
+    throw new Error(typeof error?.message === 'string' ? error.message : 'Unable to connect to the payment service.')
+  }
+  return { data: payload.result as BookingPayment }
+}
 
 export default function PublicBookingPayment() {
   const { token = '' } = useParams()
@@ -29,6 +48,7 @@ export default function PublicBookingPayment() {
   const [payment, setPayment] = useState<BookingPayment | null>(null)
   const [error, setError] = useState('')
   const [opening, setOpening] = useState(false)
+  const openingRef = useRef(false)
   const [checking, setChecking] = useState(returning)
   const [revision, setRevision] = useState(0)
 
@@ -57,6 +77,8 @@ export default function PublicBookingPayment() {
   }, [returning, token, revision])
 
   async function pay() {
+    if (openingRef.current) return
+    openingRef.current = true
     setOpening(true)
     setError('')
     try {
@@ -66,6 +88,7 @@ export default function PublicBookingPayment() {
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Unable to open checkout.')
     } finally {
+      openingRef.current = false
       setOpening(false)
     }
   }
