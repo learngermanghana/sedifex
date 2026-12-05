@@ -1,3 +1,4 @@
+import { addStaffQuickPayAssignment, resolveQuickPayStaff } from './staffQuickPay'
 import * as functions from 'firebase-functions/v1'
 import { defineString } from 'firebase-functions/params'
 import { admin, defaultDb } from './firestore'
@@ -691,6 +692,16 @@ export const integrationCheckoutCreate = functions.https.onRequest(async (req, r
       return
     }
 
+    if (body.staffQuickPayToken && !/^[A-Za-z0-9_-]{1,220}$/.test(reference)) {
+      res.status(400).json({ error: 'invalid-payment-reference' })
+      return
+    }
+    const staffUid = await resolveQuickPayStaff(body.staffQuickPayToken, storeId)
+    if (staffUid && (!quickPayCheckout || sandboxCheckout || sourceChannel !== 'quick_pay_qr' || bookingId)) {
+      res.status(400).json({ error: 'invalid-staff-quick-pay-checkout' })
+      return
+    }
+
     const authoritativePricing = await resolveAuthoritativePricing(body, storeId)
     const amountMajor = authoritativePricing?.listedAmount ?? clientAmountMajor
     const listedCurrency = authoritativePricing?.listedCurrency ?? clientListedCurrency
@@ -1010,7 +1021,14 @@ export const integrationCheckoutCreate = functions.https.onRequest(async (req, r
     }
 
     const matchingOrderRefs = await findExistingIntegrationOrderRefs(storeId, [bookingId, reference, clean(body.client_order_id ?? body.clientOrderId, 220)])
-    if (matchingOrderRefs.length) {
+    if (staffUid) {
+      const batch = defaultDb.batch()
+      batch.create(defaultDb.collection('checkoutIntents').doc(reference), {
+        ...record, checkoutIntent: true, persistedAsOrder: false,
+      })
+      addStaffQuickPayAssignment(batch, storeId, reference, staffUid, 'online')
+      await batch.commit()
+    } else if (matchingOrderRefs.length) {
       await Promise.all(matchingOrderRefs.map(orderRef => orderRef.set({ ...record, updatedAt: now, updatedAtIso: nowIso, duplicateSuppressedAt: now }, { merge: true })))
     } else {
       await defaultDb.collection('checkoutIntents').doc(reference).set({
@@ -1042,6 +1060,10 @@ export const integrationCheckoutCreate = functions.https.onRequest(async (req, r
       paystackSplit: paystackSplitSnapshot,
     })
   } catch (error) {
+    if (error instanceof functions.https.HttpsError && error.code === 'permission-denied') {
+      res.status(403).json({ error: error.message })
+      return
+    }
     functions.logger.error('integrationCheckoutCreate failed', { error })
     res.status(500).json({ error: error instanceof Error ? error.message : 'checkout-create-failed' })
   }

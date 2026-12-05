@@ -1,3 +1,4 @@
+import { addStaffQuickPayAssignment, resolveQuickPayStaff } from './staffQuickPay'
 import * as functions from 'firebase-functions/v1'
 import { defineString } from 'firebase-functions/params'
 import { admin, defaultDb } from './firestore'
@@ -8,6 +9,7 @@ const INTEGRATION_CONTRACT_VERSION = defineString('INTEGRATION_CONTRACT_VERSION'
 })
 
 type CashCheckoutBody = {
+  staffQuickPayToken?: unknown
   store_id?: unknown
   merchant_id?: unknown
   storeId?: unknown
@@ -191,6 +193,12 @@ export const integrationCashCheckoutCreate = functions.https.onRequest(async (re
       return
     }
 
+    if (body.staffQuickPayToken && !/^[A-Za-z0-9_-]{1,220}$/.test(reference)) {
+      res.status(400).json({ error: 'invalid-payment-reference' })
+      return
+    }
+    const staffUid = await resolveQuickPayStaff(body.staffQuickPayToken, storeId)
+
     const { enrichedItems, itemName, productName, serviceName } = enrichCheckoutItems(body)
     const now = admin.firestore.FieldValue.serverTimestamp()
     const clientOrderId = clean(body.client_order_id ?? body.clientOrderId, 220) || reference
@@ -288,7 +296,15 @@ export const integrationCashCheckoutCreate = functions.https.onRequest(async (re
       updatedAt: now,
     }
 
-    await defaultDb.collection('stores').doc(storeId).collection('cashOrders').doc(reference).set(record, { merge: true })
+    const orderRef = defaultDb.collection('stores').doc(storeId).collection('cashOrders').doc(reference)
+    if (staffUid) {
+      const batch = defaultDb.batch()
+      batch.create(orderRef, record)
+      addStaffQuickPayAssignment(batch, storeId, reference, staffUid, 'cash')
+      await batch.commit()
+    } else {
+      await orderRef.set(record, { merge: true })
+    }
 
     res.status(200).json({
       ok: true,
@@ -309,6 +325,10 @@ export const integrationCashCheckoutCreate = functions.https.onRequest(async (re
       message: 'Store-only cash order created. Store must confirm cash received in Sedifex.',
     })
   } catch (error) {
+    if (error instanceof functions.https.HttpsError && error.code === 'permission-denied') {
+      res.status(403).json({ error: error.message })
+      return
+    }
     functions.logger.error('integrationCashCheckoutCreate failed', { error })
     res.status(500).json({ error: error instanceof Error ? error.message : 'cash-checkout-create-failed' })
   }

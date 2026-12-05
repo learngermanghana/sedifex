@@ -9,6 +9,7 @@ import DashboardHub from './pages/DashboardHub'
 import Products from './pages/ProductsWorkspace'
 import StaffInventory from './pages/StaffInventory'
 import Sell from './pages/Sell'
+import MySales from './pages/MySales'
 import QuickPay from './pages/QuickPay'
 import QuickPayPrint from './pages/QuickPayPrint'
 import PublicQuickPayCheckout from './pages/PublicQuickPayCheckout'
@@ -142,6 +143,7 @@ const router = createBrowserRouter([
       { path: 'inventory', element: <StaffInventory /> },
       { path: 'products/new', element: <Products /> },
       { path: 'sell', element: <Sell /> },
+      { path: 'sell/history', element: <MySales /> },
       { path: 'quick-pay', element: <QuickPay /> },
       { path: 'quick-pay/print', element: <QuickPayPrint /> },
       { path: 'customers', element: <CustomerCRM /> },

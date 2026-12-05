@@ -127,6 +127,10 @@ function makeFallbackEmail(reference: string) {
 
 export default function PublicQuickPayCheckout() {
   const { storeId = "" } = useParams();
+  const [staffToken] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("staff") || "");
+  useEffect(() => {
+    if (staffToken) window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+  }, [staffToken]);
   const [searchParams] = useSearchParams();
   const initialMode = searchParams.get("mode") || "store";
   const requestedItemId =
@@ -333,19 +337,20 @@ export default function PublicQuickPayCheckout() {
     );
 
     try {
-      const reference = `qp_${storeId}_${Date.now()}`;
+      const reference = `qp_${storeId}_${Date.now()}${staffToken ? `_${crypto.randomUUID()}` : ""}`;
       const checkoutEmail =
         cleanCustomer.email ||
         (paymentMethod === "ONLINE" ? makeFallbackEmail(reference) : "");
       const checkoutCustomer = { ...cleanCustomer, email: checkoutEmail };
       const returnStatus =
         paymentMethod === "CASH" ? "cash_pending" : "success";
-      const returnUrl = `${window.location.origin}/s/${encodeURIComponent(storeId)}?mode=${encodeURIComponent(initialMode)}&status=${encodeURIComponent(returnStatus)}&reference=${encodeURIComponent(reference)}&paymentMethod=${encodeURIComponent(paymentMethod.toLowerCase())}`;
+      const returnUrl = `${window.location.origin}/s/${encodeURIComponent(storeId)}?mode=${encodeURIComponent(initialMode)}&status=${encodeURIComponent(returnStatus)}&reference=${encodeURIComponent(reference)}&paymentMethod=${encodeURIComponent(paymentMethod.toLowerCase())}${staffToken ? "&staffReturn=1" : ""}`;
       const accountingType = effectiveAccountingType;
       const manualPaymentCategory =
         selectedItem.type === "MANUAL" ? getTypeLabel(manualPaymentType) : null;
 
       const body = {
+        ...(staffToken ? { staffQuickPayToken: staffToken } : {}),
         storeId,
         merchantId: storeId,
         reference,
@@ -511,6 +516,9 @@ export default function PublicQuickPayCheckout() {
                 ? "Your cash payment request has been recorded. Please pay the store directly. The store will confirm cash received in Sedifex."
                 : "Your payment has been received or is being confirmed. The business will receive your payment record in Sedifex."}
             </p>
+            {searchParams.get("staffReturn") === "1" && (
+              <p><a href="https://sedifex.com/sell/history">Back to My Sales</a></p>
+            )}
             {paymentReference ? (
               <div className="qp-success-reference">
                 <span>
@@ -540,7 +548,7 @@ export default function PublicQuickPayCheckout() {
     <main className="qp-checkout-root">
       <div className="qp-checkout-shell">
         <section className="qp-checkout-hero">
-          <p className="qp-eyebrow">Sedifex Quick Pay</p>
+          <p className="qp-eyebrow">{staffToken ? "Staff Quick Pay" : "Sedifex Quick Pay"}</p>
           <h1 className="qp-title">Quick payment</h1>
           <p className="qp-copy">
             Start by searching the store for the product or service. If it is not
