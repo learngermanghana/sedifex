@@ -547,12 +547,12 @@ export default function PublicQuickPayCheckout() {
   return (
     <main className="qp-checkout-root">
       <div className="qp-checkout-shell">
+        <header className="qp-brandbar"><span className="qp-brandmark" aria-hidden="true">ϟ</span><strong>Sedifex</strong><small>Quick Pay</small></header>
         <section className="qp-checkout-hero">
           <p className="qp-eyebrow">{staffToken ? "Staff Quick Pay" : "Sedifex Quick Pay"}</p>
           <h1 className="qp-title">Quick payment</h1>
           <p className="qp-copy">
-            Start by searching the store for the product or service. If it is not
-            listed, you can enter the payment manually.
+            Search for an item or enter a payment manually.
           </p>
 
           <div className="qp-hero-search">
@@ -566,7 +566,7 @@ export default function PublicQuickPayCheckout() {
               <input
                 id="quick-pay-search"
                 type="search"
-                placeholder="Search product, service, booking, course..."
+                placeholder="Search by item name..."
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 className="qp-hero-input"
@@ -583,8 +583,7 @@ export default function PublicQuickPayCheckout() {
               ) : null}
             </div>
             <p className="qp-hero-help">
-              Search by name. Matching store items will appear below for you to
-              select.
+              Matching items appear below.
             </p>
           </div>
 
@@ -665,9 +664,7 @@ export default function PublicQuickPayCheckout() {
                   <div className="qp-empty">
                     <strong>No item matched “{query.trim()}”.</strong>
                     <span>You can still record this payment manually.</span>
-                    <button type="button" onClick={useManualInput}>
-                      Enter payment manually
-                    </button>
+                    <span>Use manual entry above.</span>
                   </div>
                 ) : null}
               </div>
@@ -684,18 +681,6 @@ export default function PublicQuickPayCheckout() {
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  className="qp-choice-card qp-choice-card-button"
-                  onClick={useManualInput}
-                >
-                  <span className="qp-choice-number">2</span>
-                  <div>
-                    <h3>Item is not listed?</h3>
-                    <p>Enter the item name and amount manually.</p>
-                    <strong>Enter payment manually →</strong>
-                  </div>
-                </button>
               </div>
             )}
           </section>
@@ -717,8 +702,7 @@ export default function PublicQuickPayCheckout() {
                 <span aria-hidden="true">⌕</span>
                 <strong>Choose what the customer is paying for</strong>
                 <p>
-                  Search and select a store item, or choose manual entry from the
-                  left.
+                  Search for an item or use manual entry above.
                 </p>
               </div>
             ) : (
@@ -883,6 +867,7 @@ export default function PublicQuickPayCheckout() {
                 <div className="qp-form-fields">
                   <input
                     type="text"
+                    aria-label="Customer name"
                     placeholder="Customer name"
                     value={customer.name}
                     onChange={(event) =>
@@ -895,6 +880,7 @@ export default function PublicQuickPayCheckout() {
                   />
                   <input
                     type="email"
+                    aria-label="Email (optional)"
                     placeholder="Email (optional)"
                     value={customer.email}
                     onChange={(event) =>
@@ -907,6 +893,7 @@ export default function PublicQuickPayCheckout() {
                   />
                   <input
                     type="tel"
+                    aria-label="Phone / WhatsApp"
                     placeholder="Phone / WhatsApp"
                     value={customer.phone}
                     onChange={(event) =>
@@ -939,11 +926,9 @@ export default function PublicQuickPayCheckout() {
                   : "Choose an item first"}
             </button>
 
-            <p className="qp-powered">
-              Powered by Sedifex. Cash payments are recorded for business confirmation.
-            </p>
           </form>
         </div>
+        <footer className="qp-page-footer"><strong>Powered by Sedifex.</strong> Cash payments are recorded for business confirmation.</footer>
       </div>
 
       {selectedItem ? (
