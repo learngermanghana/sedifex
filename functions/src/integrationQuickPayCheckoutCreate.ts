@@ -7,6 +7,7 @@ import { getUsdGhsRates } from './currencyRates'
 import { PaymentDiagnosticError, paymentErrorFields, providerDiagnostic, transportDiagnostic } from './paymentDiagnostics'
 
 const PAYSTACK_SECRET_KEY = defineString('PAYSTACK_SECRET_KEY')
+const PLATFORM_COLLECTION_STORES = defineString('SEDIFEX_PLATFORM_COLLECTION_STORES', { default: '' })
 const APP_BASE_URL = defineString('APP_BASE_URL', { default: '' })
 const INTEGRATION_CONTRACT_VERSION = defineString('INTEGRATION_CONTRACT_VERSION', {
   default: '2026-04-13',
@@ -256,7 +257,8 @@ function normalizeRoutingSnapshot(input: {
   source: string
   raw?: Record<string, unknown>
 }): ResolvedPaymentRouting {
-  const subaccount = clean(input.subaccount, 140)
+  const code = clean(input.subaccount, 140)
+  const subaccount = /^ACCT_[A-Za-z0-9_]+$/.test(code) ? code : ''
   const settlementMode = clean(input.settlementMode, 80) || (subaccount ? 'subaccount' : '')
   const status = clean(input.status, 80) || (subaccount ? 'active' : '')
   const inactive = ['inactive', 'disabled', 'blocked', 'suspended'].includes(status.toLowerCase())
@@ -309,11 +311,16 @@ async function resolveDedicatedSubaccount(storeId: string): Promise<ResolvedPaym
       signal: AbortSignal.timeout(10000),
     })
     const payload = getRecord(await response.json().catch(() => null))
+    if (response.status === 404 && payload.status === false) return null
     if (!response.ok || payload.status !== true) {
-      functions.logger.warn('Merchant subaccount provider rejected verification', { storeId, paymentStage: 'paystack-subaccount', ...providerDiagnostic(response.status, payload.message, payload.code), keyConfigured: true })
-      return null
+      throw new PaymentDiagnosticError('paystack-subaccount', {
+        ...providerDiagnostic(response.status, payload.message, payload.code), keyConfigured: true,
+      })
     }
     const account = getRecord(payload.data)
+    if (account.subaccount_code === code && account.active === false) {
+      throw new PaymentDiagnosticError('paystack-subaccount', { errorCode: 'provider-subaccount-rejection' })
+    }
     let metadata = getRecord(account.metadata)
     if (typeof account.metadata === 'string') {
       try { metadata = getRecord(JSON.parse(account.metadata)) } catch {
@@ -321,8 +328,7 @@ async function resolveDedicatedSubaccount(storeId: string): Promise<ResolvedPaym
         return null
       }
     }
-    if (!response.ok || payload.status !== true || account.subaccount_code !== code
-      || account.active !== true || account.currency !== 'GHS'
+    if (account.subaccount_code !== code || account.active !== true || account.currency !== 'GHS'
       || metadata.storeId !== storeId || metadata.platform !== 'sedifex') {
       functions.logger.warn('Merchant subaccount fallback verification unavailable', { storeId, paymentStage: 'paystack-subaccount', errorCode: 'provider-subaccount-identity-or-status-mismatch' })
       return null
@@ -335,16 +341,20 @@ async function resolveDedicatedSubaccount(storeId: string): Promise<ResolvedPaym
       source: 'paystackSubaccounts.verified',
     })
   } catch (error) {
-    functions.logger.warn('Merchant subaccount fallback verification unavailable', { storeId, ...paymentErrorFields(transportDiagnostic('paystack-subaccount', error)) })
-    return null
+    if (error instanceof PaymentDiagnosticError) throw error
+    throw transportDiagnostic('paystack-subaccount', error)
   }
 }
 
-function routingExplicitlyUnavailable(routing: Record<string, unknown>) {
+function routingExplicitlyBlocked(routing: Record<string, unknown>) {
+  const status = clean(routing.status, 80).toLowerCase()
+  return routing.active === false || ['inactive', 'disabled', 'blocked', 'suspended', 'restricted'].includes(status)
+}
+
+function routingCanSplit(routing: Record<string, unknown>) {
   const status = clean(routing.status, 80).toLowerCase()
   const mode = clean(routing.settlementMode ?? routing.settlement_mode, 80).toLowerCase()
-  return routing.active === false || ['inactive', 'disabled', 'blocked', 'suspended', 'sync_failed'].includes(status)
-    || (Boolean(mode) && mode !== 'subaccount')
+  return status !== 'sync_failed' && (!mode || mode === 'subaccount')
 }
 
 async function loadPaymentRoutingFromFirestore(storeId: string): Promise<ResolvedPaymentRouting> {
@@ -353,66 +363,57 @@ async function loadPaymentRoutingFromFirestore(storeId: string): Promise<Resolve
     source: 'firestore',
     raw: {},
   })
-  if (!storeId) return empty
-
   const storeSnap = await defaultDb.collection('stores').doc(storeId).get()
-  const storeData = storeSnap.exists ? getRecord(storeSnap.data()) : {}
+  const storeData = getRecord(storeSnap.data())
+  if (!storeSnap.exists || storeData.suspended === true
+    || ['suspended', 'disabled', 'blocked', 'restricted'].includes(clean(storeData.status, 80).toLowerCase())) return empty
+
+  const settingsData = getRecord((await defaultDb.collection('storeSettings').doc(storeId).get()).data())
   const storeRouting = getRecord(storeData.paymentRouting)
-  if (routingExplicitlyUnavailable(storeRouting)) return empty
-  const storeNestedCode = clean(storeRouting.paystackSubaccountCode ?? storeRouting.subaccountCode, 140)
-  if (storeNestedCode) {
-    return normalizeRoutingSnapshot({
-      subaccount: storeNestedCode,
-      percentageCharge: storeRouting.percentageCharge ?? storeRouting.percentage_charge,
-      settlementMode: storeRouting.settlementMode ?? storeRouting.settlement_mode,
-      status: storeRouting.status,
-      source: 'stores.paymentRouting',
-      raw: storeRouting,
-    })
-  }
-
-  const storeRootCode = clean(storeData.paystackSubaccountCode ?? storeData.paystack_subaccount_code, 140)
-  if (storeRootCode) {
-    return normalizeRoutingSnapshot({
-      subaccount: storeRootCode,
-      percentageCharge: storeRouting.percentageCharge ?? storeRouting.percentage_charge,
-      settlementMode: storeRouting.settlementMode ?? storeRouting.settlement_mode,
-      status: storeRouting.status,
-      source: 'stores.paystackSubaccountCode',
-      raw: storeRouting,
-    })
-  }
-
-  const settingsSnap = await defaultDb.collection('storeSettings').doc(storeId).get()
-  const settingsData = settingsSnap.exists ? getRecord(settingsSnap.data()) : {}
   const settingsRouting = getRecord(settingsData.paymentRouting)
-  if (routingExplicitlyUnavailable(settingsRouting)) return empty
-  const settingsNestedCode = clean(settingsRouting.paystackSubaccountCode ?? settingsRouting.subaccountCode, 140)
-  if (settingsNestedCode) {
-    return normalizeRoutingSnapshot({
-      subaccount: settingsNestedCode,
-      percentageCharge: settingsRouting.percentageCharge ?? settingsRouting.percentage_charge,
-      settlementMode: settingsRouting.settlementMode ?? settingsRouting.settlement_mode,
-      status: settingsRouting.status,
-      source: 'storeSettings.paymentRouting',
-      raw: settingsRouting,
-    })
+  if (routingExplicitlyBlocked(storeRouting) || routingExplicitlyBlocked(settingsRouting)) return empty
+
+  const sources = [
+    { data: storeData, routing: storeRouting, name: 'stores' },
+    { data: settingsData, routing: settingsRouting, name: 'storeSettings' },
+  ]
+  for (const { data, routing, name } of sources) {
+    if (!routingCanSplit(routing)) continue
+    const candidates = [
+      { code: routing.paystackSubaccountCode ?? routing.subaccountCode, source: name + '.paymentRouting' },
+      { code: data.paystackSubaccountCode ?? data.paystack_subaccount_code, source: name + '.paystackSubaccountCode' },
+    ]
+    for (const candidate of candidates) {
+      const route = normalizeRoutingSnapshot({
+        subaccount: clean(candidate.code, 140),
+        percentageCharge: routing.percentageCharge ?? routing.percentage_charge,
+        settlementMode: routing.settlementMode ?? routing.settlement_mode,
+        status: routing.status,
+        source: candidate.source,
+        raw: routing,
+      })
+      if (route.splitEnabled) return route
+    }
   }
 
-  const settingsRootCode = clean(settingsData.paystackSubaccountCode ?? settingsData.paystack_subaccount_code, 140)
-  if (settingsRootCode) {
-    return normalizeRoutingSnapshot({
-      subaccount: settingsRootCode,
-      percentageCharge: settingsRouting.percentageCharge ?? settingsRouting.percentage_charge,
-      settlementMode: settingsRouting.settlementMode ?? settingsRouting.settlement_mode,
-      status: settingsRouting.status,
-      source: 'storeSettings.paystackSubaccountCode',
-      raw: settingsRouting,
-    })
+  if (sources.every(({ routing }) => routingCanSplit(routing))) {
+    const dedicated = await resolveDedicatedSubaccount(storeId)
+    if (dedicated) return dedicated
   }
 
-  // Existing trusted store routing keeps its precedence. Only recover a missing route.
-  return storeSnap.exists ? await resolveDedicatedSubaccount(storeId) ?? empty : empty
+  // Only server configuration can authorize collecting for this merchant.
+  const authorizedStores = (PLATFORM_COLLECTION_STORES.value() || process.env.SEDIFEX_PLATFORM_COLLECTION_STORES || '')
+    .split(',').map(value => value.trim())
+  if (authorizedStores.includes(storeId)) {
+    return {
+      ...empty,
+      settlementMode: 'platform_collection',
+      status: 'active',
+      source: 'platform_collection_allowlist',
+      splitDisabledReason: 'platform_collection_authorized',
+    }
+  }
+  return empty
 }
 
 function normalizeItemType(value: unknown): NormalizedItemType | '' {
@@ -835,8 +836,13 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
   const paymentRouting = merchantCheckout ? await loadPaymentRoutingFromFirestore(storeId)
     : routingFromBody(body) ?? normalizeRoutingSnapshot({ subaccount: '', source: 'none' })
   const subaccount = paymentRouting.splitEnabled ? paymentRouting.paystackSubaccountCode : ''
-  if (merchantCheckout && !subaccount && !sandboxCheckout) {
+  const platformCollection = paymentRouting.settlementMode === 'platform_collection'
+    && paymentRouting.source === 'platform_collection_allowlist'
+  if (merchantCheckout && !subaccount && !platformCollection && !sandboxCheckout) {
     return { status: 409, body: { ok: false, error: 'merchant-payment-routing-unavailable' } }
+  }
+  if (platformCollection && websiteCommerceCheckout && !bookingId && !authoritativePricing && !sandboxCheckout) {
+    return { status: 409, body: { ok: false, error: 'checkout-catalog-price-required' } }
   }
   const commissionPercent = websiteCommerceCheckout
     ? DEFAULT_SEDIFEX_COMMISSION_PERCENT
@@ -873,6 +879,7 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
   const { exchangeRateUsdToGhs: _internalExchangeRate, ...publicPricingSnapshot } = pricingSnapshot
   void _internalExchangeRate
 
+  const merchantSettlementStatus = platformCollection ? 'awaiting_merchant_settlement' : null
   const paymentRoutingSnapshot = {
     paystackSubaccountCode: paymentRouting.paystackSubaccountCode || null,
     percentageCharge: commissionPercent,
@@ -898,7 +905,7 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
   } : {
     enabled: false,
     provider: 'paystack',
-    mode: 'subaccount',
+    mode: paymentRouting.settlementMode,
     subaccount: null,
     transactionChargeMinor: 0,
     transaction_charge: 0,
@@ -966,6 +973,7 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
     automaticSedifexCommission,
     merchantPaysCommission: sedifexCommissionMinor > 0,
     settlementMode: paymentRouting.settlementMode,
+    merchantSettlementStatus,
     splitEnabled: Boolean(subaccount),
     splitDisabledReason: subaccount ? null : paymentRouting.splitDisabledReason,
   }
@@ -1035,13 +1043,16 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
         const existingReference = clean(existing.paymentReference ?? existing.reference, 220)
         const status = clean(existing.paymentStatus ?? existing.payment_status, 80)
         const previousRouting = getRecord(existing.paystackSplit)
+        const sameRoute = subaccount
+          ? previousRouting.enabled === true && previousRouting.subaccount === subaccount
+          : platformCollection && previousRouting.enabled === false && previousRouting.mode === 'platform_collection'
         if (existingReference && Number(existing.amountMinor) === customerTotalMinor && existing.currency === currency
-          && previousRouting.enabled === true && previousRouting.subaccount === subaccount
+          && sameRoute
           && status === 'pending' && /^https:\/\/checkout\.paystack\.com\//.test(url)) {
           return { url, reference: existingReference }
         }
         if (existingReference && ['failed', 'payment_failed'].includes(status)
-          && previousRouting.enabled === true && previousRouting.subaccount === subaccount
+          && sameRoute
           && (!previousReference || previousReference === existingReference)
           && Number(prior.get('leaseUntilMs') ?? 0) <= Date.now()) {
           tx.set(claimRef, {
@@ -1064,6 +1075,7 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
       }
       tx.create(claimRef, {
         storeId, bookingId, reference, amountMinor: customerTotalMinor, currency, subaccount,
+        paymentRouting: paymentRoutingSnapshot, merchantSettlementStatus,
         leaseUntilMs: now + 60000, createdAt: admin.firestore.FieldValue.serverTimestamp(),
       })
       return {}
@@ -1201,6 +1213,7 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
     payment_collection_mode: 'online_checkout',
     paymentRouting: paymentRoutingSnapshot,
     payment_routing: paymentRoutingSnapshot,
+    merchantSettlementStatus,
     paystackSplit: paystackSplitSnapshot,
     authorizationUrl,
     checkoutUrl: authorizationUrl,
