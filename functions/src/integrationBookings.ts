@@ -379,6 +379,30 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
     return
   }
 
+  if (req.method === 'GET' && req.query.publicDirectory === '1') {
+    try {
+      // Small public directory. Never expose raw website settings or credentials.
+      // Published sites are listed; availability is checked on the existing catalog route.
+      const websites = await defaultDb.collection('storeSettings')
+        .where('websiteBuilder.status', '==', 'published').limit(50).get()
+      const businesses = websites.docs.flatMap(doc => {
+        const settings = asObject(doc.get('websiteBuilder'))
+        const slug = clean(settings.slug, 100)
+        if (!/^[a-z0-9-]+$/.test(slug)) return []
+        return [{ slug, name: clean(settings.businessName, 180) || slug, logoUrl: validHttpsUrl(settings.businessLogoUrl) }]
+      })
+      const unique = businesses.filter((business, index, all) =>
+        all.findIndex(other => other.slug === business.slug) === index)
+      unique.sort((a, b) => a.name.localeCompare(b.name))
+      res.set('Cache-Control', 'public, max-age=60')
+      res.status(200).json({ businesses: unique })
+    } catch (error) {
+      functions.logger.error('Public booking directory unavailable', { error })
+      res.status(503).json({ error: 'booking-directory-unavailable' })
+    }
+    return
+  }
+
   if (req.method === 'GET' && req.query.publicCatalog === '1') {
     const slug = clean(req.query.slug, 100)
     if (!/^[a-z0-9-]+$/.test(slug)) {
