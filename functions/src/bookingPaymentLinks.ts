@@ -171,8 +171,10 @@ export const openBookingPaymentLink = functions.https.onCall(async (data, contex
       if (!candidate) continue
       const url = checkoutUrl(candidate.checkoutUrl ?? candidate.authorizationUrl)
       if (!url) continue
-      const minor = Number(candidate.amountMinor ?? Math.round(Number(candidate.amount) * 100))
-      if (minor !== Math.round(details.amount * 100) || candidate.currency !== details.currency) {
+      const listedAmount = candidate.listedAmount ?? candidate.clientSubmittedAmount
+      const minor = listedAmount != null ? Math.round(Number(listedAmount) * 100) : Number(candidate.baseAmountMinor ?? candidate.amountMinor ?? Math.round(Number(candidate.amount) * 100))
+      const listedCurrency = candidate.listedCurrency ?? candidate.clientSubmittedCurrency ?? candidate.currency
+      if (minor !== Math.round(details.amount * 100) || listedCurrency !== details.currency) {
         throw new functions.https.HttpsError('failed-precondition', 'Ask the business to review the existing checkout amount.')
       }
       return { summary, url }
