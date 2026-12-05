@@ -34,6 +34,7 @@
     <script>
       (function () {
         const tagId = '%VITE_GOOGLE_TAG_ID%'
+        if (location.pathname.startsWith('/booking-payment/')) return
         if (!tagId || tagId.includes('%VITE_GOOGLE_TAG_ID%')) return
 
         const script = document.createElement('script')
