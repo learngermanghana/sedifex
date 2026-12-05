@@ -405,6 +405,7 @@ service cloud.firestore {
       allow read, write: if isSignedIn()
         && topCollection != 'stores'
         && topCollection != 'storeSettings'
+        && topCollection != 'paystackSubaccounts'
         && topCollection != 'checkoutIntents'
         && topCollection != 'bookingCheckoutClaims'
         && topCollection != 'teamMembers'
