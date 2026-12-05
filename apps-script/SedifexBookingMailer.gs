@@ -13,7 +13,7 @@ function doPost(e) {
     if (!secret || secret.length < 32 || !equalSecret_(job.secret, secret)) {
       return reply_({ ok: false, error: 'unauthorized' });
     }
-    if (!/^booking\.[a-z_]+$/.test(job.eventType) || !job.storeId || !job.reference
+    if (!/^booking\.(?:[a-z_]+|reminder_[123]d)$/.test(job.eventType) || !job.storeId || !job.reference
       || !['customer', 'store'].includes(job.recipientType)
       || !isEmail_(job.to) || typeof job.subject !== 'string' || !job.subject.trim()
       || typeof job.text !== 'string' || !job.text.trim()) {
