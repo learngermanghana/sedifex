@@ -50,6 +50,7 @@ function runAutomaticCheckoutChecks() {
     "return explicit === true && input.paymentAmount > 0 && Boolean(input.customerEmail)",
     'initializeBookingCheckout',
     'createIntegrationCheckout(checkoutBody)',
+    "from './integrationQuickPayCheckoutCreate'",
     'SEDIFEX_CHECKOUT_CREATE_URL',
     'paymentInitializationFailureCode',
     'await batch.commit()',
@@ -59,9 +60,13 @@ function runAutomaticCheckoutChecks() {
     "functions.logger.error('Automatic booking checkout initialization failed'",
   ], 'integrationBookings')
 
-  const checkout = source('integrationCheckout.ts')
+  const checkout = source('integrationQuickPayCheckoutCreate.ts')
   includesAll(checkout, [
     'export async function createIntegrationCheckout',
+    'loadPaymentRoutingFromFirestore(storeId)',
+    'calculateCustomerProcessingFeeMinor(baseTotalMinor)',
+    'calculateSedifexCommissionMinor(baseTotalMinor, commissionPercent)',
+    "listedCurrency === 'USD'",
     'checkout-reference-conflict',
     'booking-already-paid',
     'checkout-reference-requires-review',
