@@ -209,14 +209,17 @@ export const openBookingPaymentLink = functions.https.onCall(async (data, contex
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       throw new functions.https.HttpsError('failed-precondition', 'Ask the business to add your email address to the booking.')
     }
+    const checkoutAttemptId = randomBytes(16).toString('hex')
     tx.set(state, {
       checkoutReference: reference,
+      checkoutAttemptId,
       checkoutStartedAtMs: Date.now(),
       checkoutAmountMinor: Math.round(details.outstanding * 100),
       checkoutCurrency: details.currency,
     }, { merge: true })
     return {
       summary,
+      checkoutAttemptId,
       checkout: {
         req: context.rawRequest,
         storeId,
@@ -247,6 +250,20 @@ export const openBookingPaymentLink = functions.https.onCall(async (data, contex
   } catch (error) {
     functions.logger.error('Booking payment link checkout failed', { storeId, bookingId, error })
     const reason = error instanceof Error ? error.message : ''
+    // These outcomes are returned before a new provider transaction is initialized.
+    // Keep the core booking claim and any uncertain provider attempt untouched.
+    if (['merchant-payment-routing-unavailable', 'booking-balance-unavailable', 'booking-price-changed'].includes(reason)) {
+      try {
+        await defaultDb.runTransaction(async tx => {
+          const current = await tx.get(state)
+          if (current.get('token') === token && current.get('checkoutAttemptId') === result.checkoutAttemptId) {
+            tx.set(state, { checkoutStartedAtMs: 0 }, { merge: true })
+          }
+        })
+      } catch {
+        functions.logger.warn('Unable to release failed booking link attempt', { storeId, bookingId })
+      }
+    }
     if (reason === 'merchant-payment-routing-unavailable') {
       throw new functions.https.HttpsError('failed-precondition', 'Online payment is not available for this business. Contact the business with your booking reference.', { code: reason })
     }
