@@ -5,10 +5,10 @@ import './PublicBookingPage.css'
 
 type Slot = {
   id: string; name: string; description: string; price: number; currency: string
-  startAt: number | null; date: string; time: string; location: string
+  startAt: number | null; date: string; time: string; location: string; direct?: boolean
 }
 type Catalog = {
-  storeId: string; name: string; logoUrl: string | null; offers: Slot[]
+  storeId: string; name: string; logoUrl: string | null; offers: Slot[]; directServices?: Slot[]
   contactEmail: string; contactPhone: string; bookingPolicy: string
 }
 type BookingResult = {
@@ -56,16 +56,18 @@ export default function PublicBookingPage() {
       email: String(form.get('email')).trim().toLowerCase(),
       phone: String(form.get('phone')).trim(),
     }
-    const signature = JSON.stringify({ storeId: catalog.storeId, slotId, customer })
+    if (!chosen) return
+    const direct = chosen.direct === true
+    const signature = JSON.stringify({ storeId: catalog.storeId, slotId, service, direct, customer })
     if (pendingRequest.current?.signature !== signature) pendingRequest.current = { signature, key: crypto.randomUUID() }
     submittingRef.current = true
     setSubmitting(true)
     setError('')
     try {
-      const response = await fetch(`${endpoint}?publicSlot=1&storeId=${encodeURIComponent(catalog.storeId)}`, {
+      const response = await fetch(`${endpoint}?${direct ? 'publicService' : 'publicSlot'}=1&storeId=${encodeURIComponent(catalog.storeId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ slotId, customer, idempotencyKey: pendingRequest.current.key }),
+        body: JSON.stringify({ ...(direct ? { serviceId: chosen.id } : { slotId }), customer, idempotencyKey: pendingRequest.current.key }),
       })
       const result = await response.json() as BookingResult
       if (!response.ok || !result.ok) throw new Error(result.message || 'The booking could not be saved. Check availability or contact the business.')
@@ -80,8 +82,11 @@ export default function PublicBookingPage() {
   }
 
   const services = Array.from(new Set(catalog?.offers.map(slot => slot.name) || []))
-  const visibleSlots = catalog?.offers.filter(slot => slot.name === service) || []
-  const chosen = visibleSlots.find(slot => slot.id === slotId)
+  const directServices = catalog?.directServices || []
+  const hasOffers = Boolean(catalog?.offers.length || directServices.length)
+  const selectedDirect = directServices.find(item => service === `direct:${item.id}`)
+  const visibleSlots = catalog?.offers.filter(slot => `scheduled:${slot.name}` === service) || []
+  const chosen = selectedDirect || visibleSlots.find(slot => slot.id === slotId)
   const isBookingHost = window.location.hostname === 'book.sedifex.com'
   const amount = (slot: Slot) => new Intl.NumberFormat('en-GH', { style: 'currency', currency: slot.currency }).format(slot.price)
   const schedule = (slot: Slot) => slot.startAt
@@ -105,37 +110,38 @@ export default function PublicBookingPage() {
           {catalog?.logoUrl ? <SafeFirebaseImage src={catalog.logoUrl} width={72} height={72} alt="" /> : <span>{catalog?.name?.trim().charAt(0).toUpperCase() || 'S'}</span>}
         </div>
         <div>
-          <p className="sbp-eyebrow">APPOINTMENT BOOKING</p>
-          <h1>{catalog ? catalog.name : 'Book an appointment'}</h1>
-          <p>{catalog ? 'Choose an available appointment or contact the business directly.' : 'Find your service and reserve a time.'}</p>
+          <p className="sbp-eyebrow">SERVICE BOOKING</p>
+          <h1>{catalog ? catalog.name : 'Book a service'}</h1>
+          <p>{catalog ? 'Choose a service and select a time only when needed.' : 'Find and book your service.'}</p>
         </div>
       </div>
       <section className="sbp-panel" aria-label="Booking details">
         {error && <div className="sbp-error" role="alert">{error}{!catalog && <button type="button" className="sbp-secondary" onClick={() => setRevision(value => value + 1)}>Try again</button>}</div>}
-        {!catalog && !error && <p className="sbp-loading" role="status">Loading appointments…</p>}
-        {catalog && !catalog.offers.length && (
+        {!catalog && !error && <p className="sbp-loading" role="status">Loading services…</p>}
+        {catalog && !hasOffers && (
           <div className="sbp-empty">
             <span className="sbp-calendar" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/></svg></span>
-            <h2>No appointments available online</h2>
+            <h2>No services available online</h2>
             <p>{email || phone ? 'Contact the business to ask about services and appointment times.' : 'Please check back later or browse another business.'}</p>
             {contact}
-            <button type="button" className="sbp-text-button" onClick={() => setRevision(value => value + 1)}>Check availability again</button>
+            <button type="button" className="sbp-text-button" onClick={() => setRevision(value => value + 1)}>Check services again</button>
           </div>
         )}
-        {catalog && !saved && catalog.offers.length > 0 && (
+        {catalog && !saved && hasOffers && (
           <form className="sbp-form" onSubmit={event => void submit(event)}>
-            <div className="sbp-section-heading"><span>1</span><h2>Choose an appointment</h2></div>
+            <div className="sbp-section-heading"><span>1</span><h2>Choose a service</h2></div>
             <label>Service <select value={service} onChange={event => { setService(event.target.value); setSlotId('') }} required>
               <option value="">Choose a service</option>
-              {services.map(name => <option key={name} value={name}>{name}</option>)}
+              {directServices.map(item => <option key={`direct:${item.id}`} value={`direct:${item.id}`}>{item.name} · {amount(item)}</option>)}
+              {services.map(name => <option key={`scheduled:${name}`} value={`scheduled:${name}`}>{name} — choose a time</option>)}
             </select></label>
-            <label>Appointment <select disabled={!service} value={slotId} onChange={event => setSlotId(event.target.value)} required>
+            {!selectedDirect && service.startsWith('scheduled:') && <label>Appointment <select disabled={!service} value={slotId} onChange={event => setSlotId(event.target.value)} required>
               <option value="">Select a time</option>
               {visibleSlots.map(slot => <option key={slot.id} value={slot.id}>
                 {[schedule(slot), slot.location, amount(slot)].filter(Boolean).join(' · ')}
               </option>)}
-            </select></label>
-            {chosen && <div className="sbp-summary"><strong>{chosen.name}</strong><span>{schedule(chosen)}{chosen.location && ` · ${chosen.location}`}</span>{chosen.description && <p>{chosen.description}</p>}<strong>{amount(chosen)}</strong></div>}
+            </select></label>}
+            {chosen && <div className="sbp-summary"><strong>{chosen.name}</strong><span>{chosen.direct ? 'No appointment time required' : schedule(chosen)}{chosen.location && ` · ${chosen.location}`}</span>{chosen.description && <p>{chosen.description}</p>}<strong>{amount(chosen)}</strong></div>}
             <div className="sbp-section-heading"><span>2</span><h2>Your details</h2></div>
             <label>Full name <input name="name" autoComplete="name" required maxLength={120} /></label>
             <div className="sbp-fields">
@@ -146,7 +152,7 @@ export default function PublicBookingPage() {
             <button className="sbp-primary" type="submit" disabled={submitting || !chosen}>
               {submitting ? 'Saving booking…' : 'Book and continue to payment'}
             </button>
-            <p className="sbp-help">Your appointment and payment are subject to confirmation.</p>
+            <p className="sbp-help">Your booking and payment are subject to confirmation.</p>
           </form>
         )}
         {saved && (
@@ -159,7 +165,7 @@ export default function PublicBookingPage() {
           </div>
         )}
       </section>
-      {catalog && catalog.offers.length > 0 && (email || phone) && <aside className="sbp-support"><h2>Need help with your booking?</h2>{contact}</aside>}
+      {catalog && hasOffers && (email || phone) && <aside className="sbp-support"><h2>Need help with your booking?</h2>{contact}</aside>}
       <footer className="sbp-footer">Powered by <strong>Sedifex</strong> · Online booking</footer>
     </main>
   )
