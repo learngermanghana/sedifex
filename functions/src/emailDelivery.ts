@@ -3,6 +3,8 @@ import { defaultDb } from './firestore'
 import { isEmailAutomationEnabled, loadAutomationSettings } from './automationSettings'
 
 const SEDIFEX_NOTIFICATION_WEBHOOK_URL = defineString('SEDIFEX_NOTIFICATION_WEBHOOK_URL', { default: '' })
+const SEDIFEX_BOOKING_EMAIL_WEBHOOK_URL = defineString('SEDIFEX_BOOKING_EMAIL_WEBHOOK_URL', { default: '' })
+const SEDIFEX_BOOKING_EMAIL_SHARED_SECRET = defineString('SEDIFEX_BOOKING_EMAIL_SHARED_SECRET', { default: '' })
 const SEDIFEX_NOTIFICATION_SHARED_SECRET = defineString('SEDIFEX_NOTIFICATION_SHARED_SECRET', { default: '' })
 
 type RecordMap = Record<string, unknown>
@@ -147,6 +149,7 @@ async function resolveSettings(storeId: string) {
 async function sendWebhook(
   input: TransactionalEmailDeliveryInput,
   settings: Awaited<ReturnType<typeof resolveSettings>>,
+  requireBookingReceipt = false,
 ): Promise<TransactionalEmailDeliveryResult> {
   const payload: RecordMap = {
     ...(input.webhookPayload ? record(input.webhookPayload) : buildCompatibleWebhookPayload(input)),
@@ -157,6 +160,7 @@ async function sendWebhook(
   try {
     const response = await fetch(settings.centralUrl, {
       method: 'POST',
+      signal: AbortSignal.timeout(25000),
       headers: {
         'Content-Type': 'application/json',
         ...(settings.secret ? { 'x-sedifex-notification-secret': settings.secret } : {}),
@@ -170,6 +174,7 @@ async function sendWebhook(
       || ['failed', 'error', 'rejected', 'queued_no_live_sender'].includes(text(body.status, 80).toLowerCase())
       || (Object.prototype.hasOwnProperty.call(body, 'sent') && numberValue(body.sent) === 0 && body.duplicate !== true)
     const accepted = response.ok && !explicitlyRejected
+      && (!requireBookingReceipt || (body.ok === true && (body.sent === 1 || body.duplicate === true)))
     return {
       attempted: true,
       ok: accepted,
@@ -216,6 +221,17 @@ export async function deliverTransactionalEmail(
   const settings = await resolveSettings(input.storeId)
   if (!isEmailAutomationEnabled(settings.automation, input.eventType, input.automaticBookingEmail)) {
     return noSenderResult(settings, 'automation-disabled')
+  }
+  if (input.eventType.startsWith('booking.')) {
+    const bookingUrl = SEDIFEX_BOOKING_EMAIL_WEBHOOK_URL.value().trim()
+    if (bookingUrl) {
+      const secret = SEDIFEX_BOOKING_EMAIL_SHARED_SECRET.value().trim()
+      const url = safeUrl(bookingUrl)
+      if (!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(url) || secret.length < 32) {
+        return noSenderResult(settings, 'booking-email-apps-script-not-configured')
+      }
+      return sendWebhook(input, { ...settings, centralUrl: url, secret }, true)
+    }
   }
   if (!settings.centralUrl) {
     return noSenderResult(settings, 'sedifex-live-sender-not-configured')
