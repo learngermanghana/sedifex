@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
+import SafeFirebaseImage from '../components/SafeFirebaseImage'
 import './PublicQuickPayCheckout.css'
 
 type Slot = {
@@ -15,12 +16,13 @@ type BookingResult = {
   error?: string; message?: string; paymentInitializationStatus?: string
 }
 
-const endpoint = 'https://us-central1-sedifex-web.cloudfunctions.net/v1IntegrationBookings'
+const endpoint = (import.meta.env.VITE_FIREBASE_FUNCTIONS_BASE_URL || import.meta.env.VITE_SEDIFEX_FUNCTIONS_BASE_URL || 'https://us-central1-sedifex-web.cloudfunctions.net').replace(/\/$/, '') + '/v1IntegrationBookings'
 
 export default function PublicBookingPage() {
   const { slug = '' } = useParams()
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [slotId, setSlotId] = useState('')
+  const [service, setService] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState<BookingResult | null>(null)
@@ -31,6 +33,7 @@ export default function PublicBookingPage() {
     const controller = new AbortController()
     setCatalog(null)
     setSlotId('')
+    setService('')
     setSaved(null)
     setError('')
     fetch(`${endpoint}?publicCatalog=1&slug=${encodeURIComponent(slug)}`, { signal: controller.signal })
@@ -74,7 +77,10 @@ export default function PublicBookingPage() {
     }
   }
 
-  const chosen = catalog?.offers.find(slot => slot.id === slotId)
+  const services = Array.from(new Set(catalog?.offers.map(slot => slot.name) || []))
+  const visibleSlots = catalog?.offers.filter(slot => slot.name === service) || []
+  const chosen = visibleSlots.find(slot => slot.id === slotId)
+  const isBookingHost = window.location.hostname === 'book.sedifex.com'
   const amount = (slot: Slot) => new Intl.NumberFormat('en-GH', { style: 'currency', currency: slot.currency }).format(slot.price)
   const schedule = (slot: Slot) => slot.startAt
     ? new Date(slot.startAt).toLocaleString('en-GH', { timeZone: 'Africa/Accra', dateStyle: 'medium', timeStyle: 'short' })
@@ -82,16 +88,21 @@ export default function PublicBookingPage() {
   return (
     <main className="qp-checkout-root qp-success-shell">
       <section className="qp-success-card stack gap-3">
-        {catalog?.logoUrl && <img src={catalog.logoUrl} width={72} height={72} alt="" />}
+        {isBookingHost && <Link to="/">← Find another business</Link>}
+        {catalog?.logoUrl && <SafeFirebaseImage src={catalog.logoUrl} width={72} height={72} alt="" />}
         <h1>{catalog ? `Book with ${catalog.name}` : 'Book an appointment'}</h1>
         {error && <p role="alert">{error}</p>}
         {!catalog && !error && <p role="status">Loading appointments…</p>}
         {catalog && !catalog.offers.length && <p>There are no published appointments available for online payment.</p>}
         {catalog && !saved && catalog.offers.length > 0 && (
           <form className="stack gap-3" onSubmit={event => void submit(event)}>
-            <label>Appointment <select value={slotId} onChange={event => setSlotId(event.target.value)} required>
+            <label>Service <select value={service} onChange={event => { setService(event.target.value); setSlotId('') }} required>
+              <option value="">Choose a service</option>
+              {services.map(name => <option key={name} value={name}>{name}</option>)}
+            </select></label>
+            <label>Appointment <select disabled={!service} value={slotId} onChange={event => setSlotId(event.target.value)} required>
               <option value="">Select a time</option>
-              {catalog.offers.map(slot => <option key={slot.id} value={slot.id}>
+              {visibleSlots.map(slot => <option key={slot.id} value={slot.id}>
                 {[slot.name, schedule(slot), slot.location, amount(slot)].filter(Boolean).join(' · ')}
               </option>)}
             </select></label>
