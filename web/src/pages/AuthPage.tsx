@@ -1,4 +1,4 @@
-import SafeFirebaseImage from '../components/SafeFirebaseImage'
+import BusinessHome from './BusinessHome'
 import React, { useEffect, useMemo, useState } from 'react'
 import type { User } from 'firebase/auth'
 import {
@@ -9,7 +9,7 @@ import {
   sendEmailVerification,
 } from 'firebase/auth'
 import { FirebaseError } from 'firebase/app'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import '../App.css'
 import './Signup.css'
 import { useToast } from '../components/ToastProvider'
@@ -24,10 +24,7 @@ import {
 } from '../controllers/accessController'
 import { auth } from '../firebase'
 import { setOnboardingStatus } from '../utils/onboarding'
-import { SEDIFEX_PRICING_PLANS, SEDIFEX_PRICING_RULES } from '../config/pricingPlans'
-import UsedByBusinesses from '../components/UsedByBusinesses'
 
-const AUTH_VISUAL_IMAGE_URL = 'https://images.unsplash.com/photo-1556761175-b413da4baf72?auto=format&fit=crop&w=1200&q=80'
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const PASSWORD_MIN_LENGTH = 8
 
@@ -64,7 +61,10 @@ function getErrorMessage(error: unknown): string {
 function getAuthErrorMessage(error: unknown, mode: AuthMode): string { const message = getErrorMessage(error); if (mode === 'signup' && message === 'An account already exists with this email.') return 'An account already exists with this email. Try logging in instead or use another email to sign up.'; return message }
 
 export default function AuthPage() {
-  const [mode, setMode] = useState<AuthMode>('login')
+  const location = useLocation()
+  const [showAuth, setShowAuth] = useState(false)
+  const [mode, setMode] = useState<AuthMode>(() => new URLSearchParams(location.search).get('auth') === 'signup' ? 'signup' : 'login')
+  const showHome = location.pathname === '/' && !new URLSearchParams(location.search).has('auth') && new URLSearchParams(location.search).get('source') !== 'pwa' && !showAuth
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [isPasswordVisible, setIsPasswordVisible] = useState(false)
@@ -91,7 +91,7 @@ export default function AuthPage() {
   const isLoginFormValid = EMAIL_PATTERN.test(normalizedEmail) && normalizedPassword.length > 0
   const isSubmitDisabled = isLoading || (mode === 'login' ? !isLoginFormValid : !isSignupFormValid)
 
-  useEffect(() => { document.title = mode === 'login' ? 'Sedifex — Log in' : 'Sedifex — Sign up free' }, [mode])
+  useEffect(() => { document.title = showHome ? 'Sedifex — Inventory, Bookings, Website Integration & Payments' : mode === 'login' ? 'Sedifex — Log in' : 'Sedifex — Sign up free' }, [mode, showHome])
   useEffect(() => { if (status.message && (status.tone === 'success' || status.tone === 'error')) publish({ tone: status.tone, message: status.message }) }, [publish, status.message, status.tone])
 
   function handleModeChange(nextMode: AuthMode) {
@@ -101,10 +101,6 @@ export default function AuthPage() {
     setFullName('')
   }
 
-  function startSignup() {
-    handleModeChange('signup')
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
 
   const completeLogin = async (nextUser: User) => {
     await persistSession(nextUser)
@@ -171,10 +167,13 @@ export default function AuthPage() {
     ? 'Access your Sedifex dashboard, sales, customers, bookings, reports, website tools, and growth features.'
     : 'Create your account first. We’ll guide you through your business setup next.'
 
+  if (showHome) return <BusinessHome onLogin={() => {handleModeChange("login");setShowAuth(true);window.scrollTo(0,0)}} onSignup={() => {handleModeChange("signup");setShowAuth(true);window.scrollTo(0,0)}} />
+
   return (
     <main className="app" style={{ minHeight: '100dvh' }}>
       <div className="app__layout">
         <div className="app__card">
+          <Link to="/" onClick={() => setShowAuth(false)} className="form__link">← Sedifex home</Link>
           <div className="app__brand"><span className="app__logo">Sx</span><div><h1 className="app__title">Sedifex</h1><p className="app__tagline">A business operating system for <span className="app__highlight">growing businesses in Africa and beyond.</span></p><p className="app__trial-note">Manage operations, publish connected websites, accept payments, and grow with automation tools — all from one workspace.</p></div></div>
           <a href="/help.html" className="form__link">Help with signup and setup</a>
           <div className="app__auth-heading"><h2>{formTitle}</h2><p>{formSubtitle}</p></div>
@@ -191,24 +190,7 @@ export default function AuthPage() {
           </form>
           {status.tone !== 'idle' && status.message && <p className={`status status--${status.tone}`} role={status.tone === 'error' ? 'alert' : 'status'}>{status.message}</p>}
         </div>
-        <aside className="app__visual" aria-label="Sedifex business operating system"><div className="app__visual-media" role="presentation"><SafeFirebaseImage src={AUTH_VISUAL_IMAGE_URL} alt="Business team using a laptop" loading="lazy" /></div><div className="app__visual-overlay" /><div className="app__visual-dashboard" aria-hidden="true"><div><span>Today sales</span><strong>GHS 2,450</strong></div><div><span>Bookings</span><strong>18</strong></div><div><span>Website</span><strong>Published</strong></div></div><div className="app__visual-caption"><span className="app__visual-pill">Africa-first. Global-ready.</span><h2>Run your business. Sell online. Grow from one workspace.</h2><p>Manage operations, publish connected websites, accept payments, and grow with automation tools.</p></div></aside>
       </div>
-      <section className="app__promo-strategy" aria-label="Why businesses choose Sedifex"><header className="app__promo-strategy-header"><span className="app__pill">What Sedifex does</span><h2>One connected workspace for growing businesses in Africa and beyond.</h2><p>Sedifex helps shops, schools, NGOs, service businesses, travel businesses, event businesses, and booking businesses manage operations, websites, payments, customers, and growth tools without switching between many systems.</p></header><div className="app__promo-pillars"><h3>What you can run</h3><ul><li><strong>Operate:</strong> sales, inventory, receipts, invoices, bookings, customers, events, students, donors, and funds.</li><li><strong>Publish:</strong> connected websites with products, services, bookings, gallery, social links, SEO, and custom domains.</li><li><strong>Sell:</strong> accept payments, use Quick Pay, and track website sales.</li><li><strong>Grow:</strong> branded text messaging, email, automation tools, reports, and integrations from one business workspace.</li></ul></div></section>
-      <UsedByBusinesses onCtaClick={startSignup} />
-      <section className="app__pricing" aria-label="Sedifex pricing plans">
-        <header className="app__pricing-header"><span className="app__pill">Simple pricing</span><h2>Start free. Upgrade when you need websites, bookings, payments, and growth tools.</h2><p>Paid plans include unlimited products/services under fair use. Branded text messaging is available when message credits are purchased.</p></header>
-        <div className="grid gap-5 lg:grid-cols-3">
-          {SEDIFEX_PRICING_PLANS.map(plan => (
-            <article key={plan.name} className={`relative overflow-hidden rounded-[2rem] border p-6 shadow-2xl ${plan.highlight ? 'border-cyan-300 bg-white text-slate-950 shadow-cyan-950/30' : 'border-white/15 bg-white/10 text-white shadow-slate-950/30 backdrop-blur'}`}>
-              <div className="flex items-start justify-between gap-3"><div><p className={`mb-3 inline-flex rounded-full px-3 py-1 text-xs font-black uppercase tracking-[0.18em] ${plan.highlight ? 'bg-cyan-100 text-cyan-900' : 'bg-white/10 text-cyan-100'}`}>{plan.badge}</p><h3 className="text-2xl font-black tracking-tight">{plan.name}</h3></div></div>
-              <div className="mt-5"><p className="text-4xl font-black tracking-tight">{plan.price}</p><p className={`mt-1 text-sm font-semibold ${plan.highlight ? 'text-slate-500' : 'text-slate-300'}`}>{plan.billing}</p><p className={`mt-4 text-sm leading-6 ${plan.highlight ? 'text-slate-600' : 'text-slate-300'}`}>{plan.bestFor}</p></div>
-              <div className="mt-6 grid gap-4"><div><h4 className="text-sm font-black uppercase tracking-[0.14em]">Includes</h4><ul className="mt-3 grid gap-2 text-sm leading-6">{plan.includes.map(item => <li key={item} className="flex gap-2"><span className={plan.highlight ? 'text-cyan-600' : 'text-cyan-300'}>✓</span><span>{item}</span></li>)}</ul></div><div><h4 className="text-sm font-black uppercase tracking-[0.14em]">Limits</h4><ul className={`mt-3 grid gap-2 text-sm leading-6 ${plan.highlight ? 'text-slate-600' : 'text-slate-300'}`}>{plan.limits.map(item => <li key={item} className="flex gap-2"><span>•</span><span>{item}</span></li>)}</ul></div></div>
-              <button type="button" onClick={startSignup} className={`mt-7 w-full rounded-2xl px-5 py-4 text-sm font-black transition hover:-translate-y-0.5 ${plan.highlight ? 'bg-slate-950 text-white' : 'bg-white text-slate-950'}`}>{plan.name === 'Starter' ? 'Start free' : 'Create account'}</button>
-            </article>
-          ))}
-        </div>
-        <div className="rounded-[2rem] border border-white/15 bg-white/10 p-6 text-slate-200 shadow-2xl shadow-slate-950/30 backdrop-blur"><h3 className="text-2xl font-black text-white">Plan rules</h3><div className="mt-5 grid gap-3 md:grid-cols-3">{SEDIFEX_PRICING_RULES.map(rule => <p key={rule} className="rounded-2xl bg-slate-950/50 p-4">{rule}</p>)}</div></div>
-      </section>
     </main>
   )
 }
