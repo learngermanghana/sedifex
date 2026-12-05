@@ -1,4 +1,5 @@
 import * as functions from 'firebase-functions/v1'
+import { paymentErrorFields } from './paymentDiagnostics'
 import { defineString } from 'firebase-functions/params'
 import { createHash } from 'crypto'
 import { admin, defaultDb } from './firestore'
@@ -891,7 +892,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
           storeId,
           bookingId: bookingRef.id,
           reference,
-          error: paymentInitializationError,
+          ...paymentErrorFields(error),
         })
       }
     }

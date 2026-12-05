@@ -4,6 +4,7 @@ import { createHash } from 'crypto'
 import { defineString } from 'firebase-functions/params'
 import { admin, defaultDb } from './firestore'
 import { getUsdGhsRates } from './currencyRates'
+import { PaymentDiagnosticError, paymentErrorFields, providerDiagnostic, transportDiagnostic } from './paymentDiagnostics'
 
 const PAYSTACK_SECRET_KEY = defineString('PAYSTACK_SECRET_KEY')
 const APP_BASE_URL = defineString('APP_BASE_URL', { default: '' })
@@ -298,21 +299,34 @@ async function resolveDedicatedSubaccount(storeId: string): Promise<ResolvedPaym
     || record.active !== true || clean(record.status, 80).toLowerCase() !== 'active'
     || !/^ACCT_[A-Za-z0-9_]+$/.test(code)) return null
   const key = PAYSTACK_SECRET_KEY.value()?.trim() || process.env.PAYSTACK_SECRET_KEY?.trim() || ''
-  if (!key) return null
+  if (!key) {
+    functions.logger.warn('Merchant subaccount fallback verification unavailable', { storeId, paymentStage: 'paystack-subaccount', errorCode: 'provider-key-not-configured', keyConfigured: false })
+    return null
+  }
   try {
     const response = await fetch(`https://api.paystack.co/subaccount/${encodeURIComponent(code)}`, {
       headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' },
       signal: AbortSignal.timeout(10000),
     })
     const payload = getRecord(await response.json().catch(() => null))
+    if (!response.ok || payload.status !== true) {
+      functions.logger.warn('Merchant subaccount provider rejected verification', { storeId, paymentStage: 'paystack-subaccount', ...providerDiagnostic(response.status, payload.message, payload.code), keyConfigured: true })
+      return null
+    }
     const account = getRecord(payload.data)
     let metadata = getRecord(account.metadata)
     if (typeof account.metadata === 'string') {
-      try { metadata = getRecord(JSON.parse(account.metadata)) } catch { return null }
+      try { metadata = getRecord(JSON.parse(account.metadata)) } catch {
+        functions.logger.warn('Merchant subaccount fallback verification unavailable', { storeId, paymentStage: 'paystack-subaccount', errorCode: 'provider-subaccount-metadata-invalid' })
+        return null
+      }
     }
     if (!response.ok || payload.status !== true || account.subaccount_code !== code
       || account.active !== true || account.currency !== 'GHS'
-      || metadata.storeId !== storeId || metadata.platform !== 'sedifex') return null
+      || metadata.storeId !== storeId || metadata.platform !== 'sedifex') {
+      functions.logger.warn('Merchant subaccount fallback verification unavailable', { storeId, paymentStage: 'paystack-subaccount', errorCode: 'provider-subaccount-identity-or-status-mismatch' })
+      return null
+    }
     return normalizeRoutingSnapshot({
       subaccount: code,
       percentageCharge: account.percentage_charge,
@@ -320,8 +334,8 @@ async function resolveDedicatedSubaccount(storeId: string): Promise<ResolvedPaym
       status: 'active',
       source: 'paystackSubaccounts.verified',
     })
-  } catch {
-    functions.logger.warn('Merchant subaccount fallback verification unavailable', { storeId })
+  } catch (error) {
+    functions.logger.warn('Merchant subaccount fallback verification unavailable', { storeId, ...paymentErrorFields(transportDiagnostic('paystack-subaccount', error)) })
     return null
   }
 }
@@ -683,7 +697,7 @@ async function resolveAuthoritativePricing(body: CheckoutBody, storeId: string) 
 
 async function initializePaystack(payload: Record<string, unknown>) {
   const key = PAYSTACK_SECRET_KEY.value()?.trim() || process.env.PAYSTACK_SECRET_KEY?.trim() || ''
-  if (!key) throw new Error('Paystack secret is not configured')
+  if (!key) throw new PaymentDiagnosticError('paystack-initialize', { errorCode: 'provider-key-not-configured', keyConfigured: false })
 
   const response = await fetch('https://api.paystack.co/transaction/initialize', {
     method: 'POST',
@@ -694,13 +708,14 @@ async function initializePaystack(payload: Record<string, unknown>) {
       Accept: 'application/json',
     },
     body: JSON.stringify(payload),
-  })
+  }).catch(error => { throw transportDiagnostic('paystack-initialize', error) })
   const json = await response.json().catch(() => null) as {
     status?: boolean
     message?: string
+    code?: string
     data?: { authorization_url?: string; access_code?: string; reference?: string }
   } | null
-  if (!response.ok || !json?.status) throw new Error(json?.message || `Paystack initialize failed (${response.status})`)
+  if (!response.ok || !json?.status) throw new PaymentDiagnosticError('paystack-initialize', { ...providerDiagnostic(response.status, json?.message, json?.code), keyConfigured: true })
   return json
 }
 
@@ -725,7 +740,7 @@ export const integrationCheckoutCreate = functions.https.onRequest(async (req, r
       res.status(403).json({ error: error.message })
       return
     }
-    functions.logger.error('integrationCheckoutCreate failed', { error })
+    functions.logger.error('integrationCheckoutCreate failed', paymentErrorFields(error))
     res.status(500).json({ error: 'checkout-create-failed' })
   }
 })
@@ -1060,7 +1075,10 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
     }
     if (claim.verifyFirst) {
       const key = PAYSTACK_SECRET_KEY.value()?.trim() || process.env.PAYSTACK_SECRET_KEY?.trim() || ''
-      if (!key) return { status: 409, body: { ok: false, error: 'booking-checkout-verification-required' } }
+      if (!key) {
+        functions.logger.warn('Booking checkout verification unavailable', { paymentStage: 'paystack-verify', errorCode: 'provider-key-not-configured', keyConfigured: false })
+        return { status: 409, body: { ok: false, error: 'booking-checkout-verification-required' } }
+      }
       const verifiedReference = claim.failedReference ?? claim.retryReference ?? reference
       reference = verifiedReference
       paystackPayload.reference = reference
@@ -1068,7 +1086,7 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
       storedMetadata.clientOrderId = reference
       const verification = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(verifiedReference)}`, {
         headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10000),
-      })
+      }).catch(error => { throw transportDiagnostic('paystack-verify', error) })
       const result = await verification.json().catch(() => null)
       if (claim.failedReference && verification.ok && result?.status === true
         && result?.data?.status === 'failed' && result.data.reference === verifiedReference) {
@@ -1083,6 +1101,7 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
         storedMetadata.sedifexOrderId = reference
         storedMetadata.clientOrderId = reference
       } else if (claim.failedReference || verification.status !== 404 || result?.status !== false) {
+        functions.logger.warn('Booking checkout verification unavailable', { paymentStage: 'paystack-verify', ...(verification.ok ? { httpStatus: verification.status, errorCode: 'booking-checkout-verification-required' } : providerDiagnostic(verification.status, result?.message, result?.code)), keyConfigured: true })
         return { status: 409, body: { ok: false, error: 'booking-checkout-verification-required' } }
       }
     }

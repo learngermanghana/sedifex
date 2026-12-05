@@ -1,6 +1,7 @@
 import * as functions from 'firebase-functions/v1'
 import { createHash, randomBytes } from 'crypto'
 import { defaultDb } from './firestore'
+import { paymentErrorFields } from './paymentDiagnostics'
 import { initializeBookingCheckout, validHttpsUrl } from './integrationBookings'
 
 type RecordData = Record<string, unknown>
@@ -248,7 +249,7 @@ export const openBookingPaymentLink = functions.https.onCall(async (data, contex
     if (!url) throw new Error('invalid-provider-checkout-url')
     return { ...result.summary, checkoutUrl: url }
   } catch (error) {
-    functions.logger.error('Booking payment link checkout failed', { storeId, bookingId, error })
+    functions.logger.error('Booking payment link checkout failed', { storeId, bookingId, ...paymentErrorFields(error) })
     const reason = error instanceof Error ? error.message : ''
     // These outcomes are returned before a new provider transaction is initialized.
     // Keep the core booking claim and any uncertain provider attempt untouched.
