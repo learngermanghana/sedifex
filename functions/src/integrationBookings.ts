@@ -367,6 +367,40 @@ async function findCustomerDoc(storeId: string, phone: string, email: string) {
   return null
 }
 
+// Published websites and explicitly public appointment slots are existing
+// publication signals. A merchant can override both with publicBooking.enabled.
+function directoryEnabled(settings: FirebaseFirestore.DocumentSnapshot) {
+  return settings.get('publicBooking.enabled') !== false
+}
+function publishedSlug(settings: FirebaseFirestore.DocumentSnapshot) {
+  const slug = clean(settings.get('websiteBuilder.slug'), 100)
+  return settings.get('websiteBuilder.status') === 'published' && /^[a-z0-9-]+$/.test(slug) ? slug : ''
+}
+function publicBookingBusiness(storeId: string, settings: FirebaseFirestore.DocumentSnapshot, store?: FirebaseFirestore.DocumentSnapshot) {
+  const website = asObject(settings.get('websiteBuilder'))
+  const profile = asObject(store?.get('publicProfile'))
+  const published = Boolean(publishedSlug(settings))
+  const name = clean((published ? website.businessName : null) || profile.businessName || profile.name
+    || store?.get('displayName') || store?.get('storeName') || store?.get('name'), 180)
+  if (!name) return null
+  return {
+    slug: publishedSlug(settings) || '~' + storeId,
+    name,
+    logoUrl: validHttpsUrl((published ? website.businessLogoUrl : null) || profile.logoUrl || store?.get('logoUrl')),
+    category: clean(profile.category || store?.get('businessCategory') || store?.get('category'), 120),
+  }
+}
+function isPublicPaidSlot(slot: Record<string, unknown>, now: number) {
+  const date = clean(slot.eventDate, 40)
+  const start = slot.startAt as { toMillis?: () => number } | undefined
+  const startMs = start?.toMillis?.()
+  return slot.isPublic === true && slot.status === 'open' && slot.visibleOnWebsite !== false
+    && (!slot.registrationMode || slot.registrationMode === 'paid')
+    && toNumber(slot.price, 0) > 0 && ['GHS', 'USD'].includes((clean(slot.currency, 20) || 'GHS').toUpperCase())
+    && (startMs == null || startMs > now) && (!date || date >= new Date(now).toISOString().slice(0, 10))
+    && !(Number(slot.capacity) > 0 && Number(slot.seatsBooked || 0) >= Number(slot.capacity))
+}
+
 export const v1IntegrationBookings = functions.https.onRequest(async (req, res): Promise<void> => {
   setCors(res)
   if (req.method === 'OPTIONS') {
@@ -381,21 +415,62 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
 
   if (req.method === 'GET' && req.query.publicDirectory === '1') {
     try {
-      // Small public directory. Never expose raw website settings or credentials.
-      // Published sites are listed; availability is checked on the existing catalog route.
-      const websites = await defaultDb.collection('storeSettings')
-        .where('websiteBuilder.status', '==', 'published').limit(50).get()
-      const businesses = websites.docs.flatMap(doc => {
-        const settings = asObject(doc.get('websiteBuilder'))
-        const slug = clean(settings.slug, 100)
-        if (!/^[a-z0-9-]+$/.test(slug)) return []
-        return [{ slug, name: clean(settings.businessName, 180) || slug, logoUrl: validHttpsUrl(settings.businessLogoUrl) }]
+      // Bounded discovery, independently paged for each publication source.
+      // Only public projections leave the server. No new index collection or job.
+      const size = 50
+      const websiteCursor = clean(req.query.websiteCursor, 180)
+      const enabledCursor = clean(req.query.enabledCursor, 180)
+      const slotCursor = clean(req.query.slotCursor, 400)
+      if ([websiteCursor, enabledCursor].some(v => v && v !== 'done' && !/^[A-Za-z0-9_-]+$/.test(v))
+        || (slotCursor && slotCursor !== 'done' && !/^stores\/[A-Za-z0-9_-]+\/integrationAvailabilitySlots\/[A-Za-z0-9_-]+$/.test(slotCursor))) {
+        res.status(400).json({ error: 'invalid-directory-cursor' })
+        return
+      }
+      const pageSettings = async (field: string, value: string | boolean, cursor: string) => {
+        if (cursor === 'done') return []
+        const query = defaultDb.collection('storeSettings').where(field, '==', value).orderBy(admin.firestore.FieldPath.documentId())
+        return (await (cursor ? query.startAfter(cursor) : query).limit(size).get()).docs
+      }
+      const pageSlots = async () => {
+        if (slotCursor === 'done') return []
+        const query = defaultDb.collectionGroup('integrationAvailabilitySlots').where('isPublic', '==', true)
+          .where('status', '==', 'open').orderBy(admin.firestore.FieldPath.documentId())
+        return (await (slotCursor ? query.startAfter(defaultDb.doc(slotCursor)) : query).limit(size).get()).docs
+      }
+      const [websites, enabled, slots] = await Promise.all([
+        pageSettings('websiteBuilder.status', 'published', websiteCursor),
+        pageSettings('publicBooking.enabled', true, enabledCursor),
+        pageSlots(),
+      ])
+      const ids = new Set([...websites, ...enabled].map(doc => doc.id))
+      for (const slot of slots) {
+        const parent = slot.ref.parent.parent
+        if (parent?.parent.path === 'stores' && isPublicPaidSlot(slot.data(), Date.now())) ids.add(parent.id)
+      }
+      const safeIds = [...ids].filter(id => /^[A-Za-z0-9_-]{1,180}$/.test(id))
+      const settingsById = new Map([...websites, ...enabled].map(doc => [doc.id, doc as FirebaseFirestore.DocumentSnapshot]))
+      const missing = safeIds.filter(id => !settingsById.has(id))
+      if (missing.length) {
+        const snapshots = await defaultDb.getAll(...missing.map(id => defaultDb.collection('storeSettings').doc(id)))
+        snapshots.forEach((doc, index) => settingsById.set(missing[index], doc))
+      }
+      const storeSnapshots = safeIds.length ? await defaultDb.getAll(...safeIds.map(id => defaultDb.collection('stores').doc(id))) : []
+      const businesses = safeIds.flatMap((id, index) => {
+        const settings = settingsById.get(id)!
+        const store = storeSnapshots[index]
+        if (!directoryEnabled(settings) || !store.exists) return []
+        const business = publicBookingBusiness(id, settings, store)
+        return business ? [business] : []
       })
       const unique = businesses.filter((business, index, all) =>
         all.findIndex(other => other.slug === business.slug) === index)
       unique.sort((a, b) => a.name.localeCompare(b.name))
       res.set('Cache-Control', 'public, max-age=60')
-      res.status(200).json({ businesses: unique })
+      res.status(200).json({ businesses: unique, cursors: {
+        websiteCursor: websites.length === size ? websites[size - 1].id : 'done',
+        enabledCursor: enabled.length === size ? enabled[size - 1].id : 'done',
+        slotCursor: slots.length === size ? slots[size - 1].ref.path : 'done',
+      } })
     } catch (error) {
       functions.logger.error('Public booking directory unavailable', { error })
       res.status(503).json({ error: 'booking-directory-unavailable' })
@@ -404,19 +479,28 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
   }
 
   if (req.method === 'GET' && req.query.publicCatalog === '1') {
-    const slug = clean(req.query.slug, 100)
-    if (!/^[a-z0-9-]+$/.test(slug)) {
+    const slug = clean(req.query.slug, 181)
+    const directStoreId = /^~[A-Za-z0-9_-]{1,180}$/.test(slug) ? slug.slice(1) : ''
+    if (!directStoreId && !/^[a-z0-9-]+$/.test(slug)) {
       res.status(400).json({ error: 'invalid-business-slug' })
       return
     }
-    const websites = await defaultDb.collection('storeSettings').where('websiteBuilder.slug', '==', slug).limit(5).get()
-    const website = websites.docs.find(doc => doc.get('websiteBuilder.status') === 'published')
-    if (!website) {
+    let website: FirebaseFirestore.DocumentSnapshot | undefined
+    let store: FirebaseFirestore.DocumentSnapshot | undefined
+    if (directStoreId) {
+      [website, store] = await defaultDb.getAll(defaultDb.collection('storeSettings').doc(directStoreId), defaultDb.collection('stores').doc(directStoreId))
+      if (!store.exists) { res.status(404).json({ error: 'booking-page-unavailable' }); return }
+    } else {
+      const websites = await defaultDb.collection('storeSettings').where('websiteBuilder.slug', '==', slug).limit(5).get()
+      website = websites.docs.find(doc => doc.get('websiteBuilder.status') === 'published')
+    }
+    if (!website || !directoryEnabled(website)) {
       res.status(404).json({ error: 'booking-page-unavailable' })
       return
     }
+    const id = directStoreId || website.id
     const settings = asObject(website.get('websiteBuilder'))
-    const slots = defaultDb.collection('stores').doc(website.id).collection('integrationAvailabilitySlots')
+    const slots = defaultDb.collection('stores').doc(id).collection('integrationAvailabilitySlots')
       .where('isPublic', '==', true).where('status', '==', 'open')
     const now = Date.now()
     const queries = [
@@ -433,7 +517,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
           const price = toNumber(slot.price, 0)
           const currency = (clean(slot.currency, 20) || 'GHS').toUpperCase()
           const date = clean(slot.eventDate, 40)
-          if (slot.visibleOnWebsite === false || price <= 0 || !['GHS', 'USD'].includes(currency)
+          if ((!slot.registrationMode || slot.registrationMode === 'paid') === false || slot.visibleOnWebsite === false || price <= 0 || !['GHS', 'USD'].includes(currency)
             || (date && date < new Date(now).toISOString().slice(0, 10))
             || (Number(slot.capacity) > 0 && Number(slot.seatsBooked || 0) >= Number(slot.capacity))) continue
           offers.push({
@@ -448,10 +532,18 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         cursor = page.docs[page.size - 1]
       }
     }
+    if (directStoreId && !publishedSlug(website) && website.get('publicBooking.enabled') !== true && !offers.length) {
+      res.status(404).json({ error: 'booking-page-unavailable' }); return
+    }
+    const business = publicBookingBusiness(id, website, store)
+    const profile = asObject(store?.get('publicProfile'))
+    const published = website.get('websiteBuilder.status') === 'published'
     res.status(200).json({
-      storeId: website.id, name: clean(settings.businessName, 180) || slug,
-      logoUrl: validHttpsUrl(settings.businessLogoUrl), contactEmail: clean(settings.email, 240),
-      contactPhone: clean(settings.phone, 80), bookingPolicy: clean(settings.bookingPolicy, 1200), offers,
+      storeId: id, name: business?.name || (published ? clean(settings.businessName, 180) : '') || slug,
+      logoUrl: business?.logoUrl || null,
+      contactEmail: clean((published ? settings.email : null) || profile.email, 240),
+      contactPhone: clean((published ? settings.phone : null) || profile.phone, 80),
+      bookingPolicy: clean(published ? settings.bookingPolicy : '', 1200), offers,
     })
     return
   }
@@ -500,15 +592,16 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         res.status(400).json({ error: 'invalid-public-booking-request' })
         return
       }
-      const [settings, slotSnap] = await defaultDb.getAll(
+      const [settings, slotSnap, storeSnap] = await defaultDb.getAll(
         defaultDb.collection('storeSettings').doc(storeId),
         defaultDb.collection('stores').doc(storeId).collection('integrationAvailabilitySlots').doc(slotId),
+        defaultDb.collection('stores').doc(storeId),
       )
       const website = asObject(settings.get('websiteBuilder'))
       const slot = slotSnap.data()
       const price = toNumber(slot?.price, -1)
       const currency = (clean(slot?.currency, 20) || 'GHS').toUpperCase()
-      if (website.status !== 'published' || !slot || slot.status !== 'open' || slot.isPublic !== true
+      if (!directoryEnabled(settings) || (website.status !== 'published' && !storeSnap.exists) || !slot || !isPublicPaidSlot(slot, Date.now())
         || slot.visibleOnWebsite === false
         || price <= 0 || !['GHS', 'USD'].includes(currency) || !validEmail(clean(asObject(submitted.customer).email, 240))) {
         res.status(409).json({ error: 'public-booking-slot-unavailable', message: 'This appointment cannot be booked online. Contact the business for help.' })
