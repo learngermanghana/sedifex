@@ -7,7 +7,6 @@ import { getUsdGhsRates } from './currencyRates'
 import { PaymentDiagnosticError, paymentErrorFields, providerDiagnostic, transportDiagnostic } from './paymentDiagnostics'
 
 const PAYSTACK_SECRET_KEY = defineString('PAYSTACK_SECRET_KEY')
-const PLATFORM_COLLECTION_STORES = defineString('SEDIFEX_PLATFORM_COLLECTION_STORES', { default: '' })
 const APP_BASE_URL = defineString('APP_BASE_URL', { default: '' })
 const INTEGRATION_CONTRACT_VERSION = defineString('INTEGRATION_CONTRACT_VERSION', {
   default: '2026-04-13',
@@ -402,7 +401,7 @@ async function loadPaymentRoutingFromFirestore(storeId: string): Promise<Resolve
   }
 
   // Only server configuration can authorize collecting for this merchant.
-  const authorizedStores = (PLATFORM_COLLECTION_STORES.value() || process.env.SEDIFEX_PLATFORM_COLLECTION_STORES || '')
+  const authorizedStores = (process.env.SEDIFEX_PLATFORM_COLLECTION_STORES || '')
     .split(',').map(value => value.trim())
   if (authorizedStores.includes(storeId)) {
     return {
