@@ -4,7 +4,14 @@ const { MockFirestore, MockTimestamp } = require('./helpers/mockFirestore')
 
 const storeId = 'store-a'
 const slotPath = 'stores/store-a/integrationAvailabilitySlots/slot-a'
+const directService = { storeId, name: 'Direct consultation', itemType: 'service', isPublished: true, status: 'published', publicBookingEnabled: true, isWebsiteVisible: false, price: 90, currency: 'GHS' }
 const db = new MockFirestore({
+  'stores/store-a': { name: 'Sample Store' },
+  'products/direct': directService,
+  'products/private-service': { ...directService, publicBookingEnabled: false },
+  'products/scheduled-service': { ...directService, requiresDateTime: true },
+  'products/linked-service': directService,
+  'stores/store-a/integrationAvailabilitySlots/linked': { serviceId: 'linked-service', status: 'closed' },
   'storeSettings/store-a': { websiteBuilder: { status: 'published', slug: 'sample-store', businessName: 'Sample Store' } },
   [slotPath]: { isPublic: true, status: 'open', price: 90, currency: 'GHS', capacity: 2, seatsBooked: 0, serviceName: 'Consultation' },
   'stores/store-a/integrationAvailabilitySlots/private': { isPublic: false, status: 'open', price: 90, currency: 'GHS' },
@@ -26,7 +33,7 @@ db.runTransaction = handler => {
   const result = queue.then(async () => {
     const writes = []
     const value = await handler({
-      get: async ref => snapshot(ref),
+      get: async ref => ref.path ? snapshot(ref) : ref.get(),
       set: (ref, data, options) => writes.push(() => ref.set(data, options)),
       update: (ref, data) => writes.push(() => ref.set(data, { merge: true })),
       create: (ref, data) => writes.push(() => {
@@ -66,9 +73,9 @@ stub('../lib/integrationQuickPayCheckoutCreate', { createMerchantCheckout: async
 stub('../lib/bookingPaymentLinks', { getOrCreateBookingPaymentLink: async () => ({ url: 'https://pay.sedifex.com/booking-payment/test-token' }) })
 const { v1IntegrationBookings } = require('../lib/integrationBookings')
 
-async function post(body) {
+async function post(body, direct = false) {
   const result = {}
-  const req = { method: 'POST', query: { storeId, publicSlot: '1' }, body, get: () => '', ip: '203.0.113.1' }
+  const req = { method: 'POST', query: { storeId, [direct ? 'publicService' : 'publicSlot']: '1' }, body, get: () => '', ip: '203.0.113.1' }
   const res = { set() {}, status(code) { result.status = code; return this }, json(data) { result.data = data } }
   await v1IntegrationBookings(req, res)
   return result
@@ -101,6 +108,7 @@ async function checkAvailability() {
   }
   db.collection = name => {
     if (name === 'stores') return { doc: () => ({ collection: () => slotQuery() }) }
+    if (name === 'products') return { where: () => ({ limit: () => ({ get: async () => ({ docs: [] }) }) }) }
     if (name === 'storeSettings') return { where: () => ({ limit: () => ({
       get: async () => ({ docs: [{ id: storeId, get: field => field === 'websiteBuilder.status' ? 'published' : { businessName: 'Sample Store' } }] }),
     }) }) }
@@ -132,9 +140,10 @@ async function checkDirectory() {
     'hidden-store': { name: 'Hidden Store' },
     'slot-store': { name: 'Slot Store', businessCategory: 'Beauty' },
     'private-store': { name: 'Private Store' },
+    'service-only-store': { name: 'Direct Service Store' },
   }
   function snap(id, row) {
-    return { id, exists: !!row, get: field => field.split('.').reduce((value, key) => value?.[key], row) }
+    return { id, exists: !!row, data: () => row, get: field => field.split('.').reduce((value, key) => value?.[key], row) }
   }
   function queryRows(rows, filters = []) {
     return {
@@ -144,7 +153,7 @@ async function checkDirectory() {
     }
   }
   db.collection = name => ({
-    ...queryRows(name === 'storeSettings' ? Object.entries(records).map(([id, row]) => snap(id, row)) : []),
+    ...queryRows(name === 'storeSettings' ? Object.entries(records).map(([id, row]) => snap(id, row)) : name === 'products' ? [snap('direct-only', { ...directService, storeId: 'service-only-store' }), snap('hidden', { ...directService, storeId: 'private-store', publicBookingEnabled: false })] : []),
     doc: id => ({ id, path: name + '/' + id }),
   })
   db.getAll = async (...refs) => refs.map(ref => snap(ref.id, ref.path.startsWith('stores/') ? stores[ref.id] : records[ref.id]))
@@ -162,11 +171,12 @@ async function checkDirectory() {
     })
     assert.equal(result.status, 200)
     assert.deepEqual(result.data.businesses, [
+      { slug: '~service-only-store', name: 'Direct Service Store', logoUrl: null, category: '' },
       { slug: '~enabled-store', name: 'External Store', logoUrl: null, category: 'Travel' },
       { slug: 'sample-store', name: 'Sample Store', logoUrl: 'https://example.com/logo.png', category: '' },
       { slug: '~slot-store', name: 'Slot Store', logoUrl: null, category: 'Beauty' },
     ])
-    assert.deepEqual(result.data.cursors, { websiteCursor: 'done', enabledCursor: 'done', slotCursor: 'done' })
+    assert.deepEqual(result.data.cursors, { websiteCursor: 'done', enabledCursor: 'done', slotCursor: 'done', serviceCursor: 'done' })
   } finally { db.collection = originalCollection; db.getAll = originalGetAll; delete db.collectionGroup }
 }
 async function run() {
@@ -199,6 +209,18 @@ async function run() {
   assert.equal((await post({ ...other, slotId: 'private' })).status, 409)
   assert.equal(db.listCollection('integrationBookings').length, 2)
   await checkAvailability()
+  fail = false
+  const direct = { serviceId: 'direct', idempotencyKey: randomUUID(), customer: { name: 'Example D', email: 'd@example.test' }, paymentAmount: 0.01, paymentStatus: 'paid' }
+  const serviceBooking = await post(direct, true)
+  assert.equal(serviceBooking.status, 200)
+  assert.equal(serviceBooking.data.paymentInitializationStatus, 'initialized')
+  assert.equal(db.getRaw('stores/store-a/integrationBookings/' + serviceBooking.data.bookingId).slotId, null)
+  assert.equal(db.getRaw('stores/store-a/integrationBookings/' + serviceBooking.data.bookingId).paymentAmount, 90)
+  assert.equal((await post(direct, true)).data.reference, serviceBooking.data.reference)
+  for (const serviceId of ['private-service', 'scheduled-service', 'linked-service', 'missing']) {
+    assert.equal((await post({ ...direct, serviceId, idempotencyKey: randomUUID() }, true)).status, 409)
+  }
+  assert.equal(db.getRaw(slotPath).seatsBooked, 2)
 }
 run().then(() => console.log('public booking, duplicate prevention and recovery passed')).catch(error => {
   console.error(error)

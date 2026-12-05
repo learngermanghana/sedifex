@@ -93,6 +93,7 @@ type Draft = {
   courseMode: CourseMode
   classTimes: string
   isWebsiteVisible: boolean
+  publicBookingEnabled: boolean
 }
 
 type ListingType = 'product' | 'service' | 'course'
@@ -167,6 +168,7 @@ const blankDraft: Draft = {
   courseMode: 'in_person',
   classTimes: '',
   isWebsiteVisible: false,
+  publicBookingEnabled: true,
 }
 
 function titleCase(value: string) {
@@ -513,6 +515,7 @@ function normalizeProduct(id: string, data: Record<string, unknown>): Product {
     isPublished: data.isPublished === true,
     status: data.status === 'published' ? 'published' : 'draft',
     isWebsiteVisible: data.isWebsiteVisible === true,
+    publicBookingEnabled: typeof data.publicBookingEnabled === 'boolean' ? data.publicBookingEnabled : data.isWebsiteVisible === true,
     storeId: cleanText(data.storeId),
     storeName: cleanText(data.storeName),
     currency: cleanText(data.currency),
@@ -661,6 +664,7 @@ function buildSavePayload(draft: Draft, storeId: string, rates: CurrencyRateStat
     isPublished: true,
     publishedAt: serverTimestamp(),
     isWebsiteVisible: draft.isWebsiteVisible,
+    publicBookingEnabled: isService ? draft.publicBookingEnabled : false,
     featuredRank: null,
     rankingScore: null,
     updatedAt: serverTimestamp(),
@@ -952,6 +956,7 @@ export default function ProductsServiceFirst({
       category: normalizeCategory('', current.itemType),
       serviceKind: current.itemType === 'service' ? current.serviceKind : 'consultation',
       isWebsiteVisible: current.isWebsiteVisible,
+      publicBookingEnabled: current.publicBookingEnabled,
     }))
     setError('')
     setImageUploadState('idle')
@@ -1023,6 +1028,7 @@ export default function ProductsServiceFirst({
       courseMode: ((item as any).courseMode as CourseMode) ?? 'in_person',
       classTimes: item.preferredTimes ?? (typeof (item as any).classTimes === 'string' ? (item as any).classTimes : ''),
       isWebsiteVisible: (item as any).isWebsiteVisible !== false,
+      publicBookingEnabled: (item as any).publicBookingEnabled ?? item.isWebsiteVisible === true,
     })
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -1495,6 +1501,7 @@ export default function ProductsServiceFirst({
               </div>
             ) : null}
             <div className="products-page__visibility-grid">
+              {draft.itemType === 'service' && <label className="checkbox"><input type="checkbox" checked={draft.publicBookingEnabled} onChange={event => setDraft(current => ({ ...current, publicBookingEnabled: event.target.checked }))} /><span>Publish on Sedifex Book (calendar not required for direct services)</span></label>}
               <label className="checkbox"><input type="checkbox" checked={draft.isWebsiteVisible} onChange={event => setDraft(current => ({ ...current, isWebsiteVisible: event.target.checked }))} /><span>Show on your website</span></label>
             </div>
             <div className="products-page__list-actions">
