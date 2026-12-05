@@ -1011,7 +1011,7 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
       body: { ok: true, reference: claim.reference, payment_reference: claim.reference, checkoutUrl: claim.url, authorizationUrl: claim.url, orderId: claim.reference, payment_status: 'pending' },
     }
     if (claim.verifyFirst) {
-      const key = PAYSTACK_SECRET_KEY.value()?.trim()
+      const key = PAYSTACK_SECRET_KEY.value()?.trim() || process.env.PAYSTACK_SECRET_KEY?.trim() || ''
       if (!key) return { status: 409, body: { ok: false, error: 'booking-checkout-verification-required' } }
       const verifiedReference = claim.failedReference ?? claim.retryReference ?? reference
       reference = verifiedReference

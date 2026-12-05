@@ -9,6 +9,8 @@ const db = new MockFirestore({
     storeId: 'store-a',
     reference: 'IB-TEST',
     serviceName: 'Consultation',
+    serviceId: 'legacy-usd-catalog-service',
+    currency: 'GHS',
     paymentStatus: 'checkout_created',
     paymentAmount: 800,
     amountOutstanding: 800,
@@ -69,6 +71,10 @@ async function run() {
   const fresh = await openBookingPaymentLink.run({ token, start: true }, {})
   assert.equal(fresh.checkoutUrl, 'https://checkout.paystack.com/new-test')
   assert.equal(initialized.amount, 800)
+  assert.equal(initialized.currency, 'GHS')
+  assert.equal(initialized.serviceId, '', 'emailed recovery link must use the saved balance, not the current catalog price')
+  assert.equal(initialized.bookingId, 'booking-a')
+  assert.equal(initialized.returnUrl, link.url + '?returning=1')
   assert.match(initialized.paymentReference, /^BP-[a-f0-9]{48}$/)
 
   db.setRaw(bookingPath, { ...db.getRaw(bookingPath), paymentStatus: 'partial', depositAmount: 300, amountOutstanding: 500 })
