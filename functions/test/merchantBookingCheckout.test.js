@@ -146,7 +146,8 @@ async function run() {
   providerAccount = { ...account, metadata: { storeId: 'other-store', platform: 'sedifex' } }
   assert.equal((await createMerchantCheckout(legacy)).body.error, 'merchant-payment-routing-unavailable')
   providerAccount = { ...account, active: false }
-  assert.equal((await createMerchantCheckout(legacy)).body.error, 'merchant-payment-routing-unavailable')
+  await assert.rejects(createMerchantCheckout(legacy), error =>
+    paymentErrorFields(error).errorCode === 'provider-subaccount-rejection')
   providerAccount = account
   db.setRaw(dedicatedPath, { ...record, active: false })
   assert.equal((await createMerchantCheckout(legacy)).body.error, 'merchant-payment-routing-unavailable')
@@ -169,6 +170,53 @@ async function run() {
   const again = await createMerchantCheckout({ ...legacy, reference: 'BP-other-legacy' })
   assert.equal(again.body.checkoutUrl, recovered.body.checkoutUrl)
   assert.equal(sends.length, 4, 'Same booking recovers existing checkout')
+
+  process.env.SEDIFEX_PLATFORM_COLLECTION_STORES = ' no-routing, legacy-store '
+  const platformBooking = { ...base, storeId: 'no-routing', reference: 'PLATFORM-BOOKING-A', items: [] }
+  assert.equal((await createMerchantCheckout(platformBooking)).body.error, 'merchant-payment-routing-unavailable')
+  db.setRaw('stores/no-routing', { paymentRouting: { status: 'suspended' } })
+  assert.equal((await createMerchantCheckout(platformBooking)).body.error, 'merchant-payment-routing-unavailable')
+  db.setRaw('stores/no-routing', { name: 'Platform merchant' })
+  db.setRaw('storeSettings/no-routing', { paymentRouting: { status: 'blocked' } })
+  assert.equal((await createMerchantCheckout(platformBooking)).body.error, 'merchant-payment-routing-unavailable')
+  db.setRaw('storeSettings/no-routing', {})
+  assert.equal((await createMerchantCheckout(platformBooking)).status, 200)
+  assert.equal(sends[4].subaccount, undefined)
+  assert.equal(sends[4].transaction_charge, undefined)
+  const platformIntent = db.getRaw('checkoutIntents/PLATFORM-BOOKING-A')
+  assert.equal(platformIntent.paymentStatus, 'pending')
+  assert.equal(platformIntent.merchantSettlementStatus, 'awaiting_merchant_settlement')
+  assert.equal(platformIntent.paymentRouting.settlementMode, 'platform_collection')
+  assert.equal(platformIntent.storeId, 'no-routing')
+  assert.equal(platformIntent.bookingId, 'booking-a')
+  assert.equal(platformIntent.amountMinor, sends[4].amount)
+  assert.equal((await createMerchantCheckout({ ...platformBooking, reference: 'PLATFORM-RETRY' })).body.reference, 'PLATFORM-BOOKING-A')
+  assert.equal(sends.length, 5)
+
+  db.setRaw('stores/legacy-store/integrationBookings/temporary-booking', { paymentAmount: 1000, currency: 'GHS', paymentStatus: 'pending' })
+  const temporary = { ...legacy, bookingId: 'temporary-booking', reference: 'TEMPORARY-ROUTE' }
+  providerAccount = { ...account, active: false }
+  await assert.rejects(createMerchantCheckout(temporary), error =>
+    paymentErrorFields(error).errorCode === 'provider-subaccount-rejection')
+  assert.equal(sends.length, 5)
+  db.setRaw('stores/legacy-store', { paymentRouting: { status: 'sync_failed' } })
+  assert.equal((await createMerchantCheckout(temporary)).status, 200)
+  assert.equal(sends[5].subaccount, undefined)
+  assert.equal(db.getRaw('checkoutIntents/TEMPORARY-ROUTE').merchantSettlementStatus, 'awaiting_merchant_settlement')
+
+  const website = { ...platformBooking, bookingId: undefined, reference: 'PLATFORM-WEBSITE' }
+  assert.equal((await createMerchantCheckout(website)).body.error, 'checkout-catalog-price-required')
+  db.setRaw('stores/no-routing/services/service-a', { name: 'Consultation', price: 20, currency: 'GHS', isPublic: true })
+  assert.equal((await createMerchantCheckout({ ...website, items: base.items })).status, 200)
+  assert.equal(sends[6].amount, Math.ceil(2000 / (1 - 0.0195)))
+  assert.equal(sends[6].subaccount, undefined)
+
+  const quickPay = { ...website, reference: 'PLATFORM-QUICK-PAY', sourceChannel: 'quick_pay', currency: 'GHS' }
+  assert.equal((await createMerchantCheckout(quickPay)).status, 200)
+  assert.equal(sends[7].subaccount, undefined)
+  assert.equal(db.getRaw('checkoutIntents/PLATFORM-QUICK-PAY').merchantSettlementStatus, 'awaiting_merchant_settlement')
+
+
 }
 run().then(() => console.log('merchant booking checkout behavior passed')).catch(error => {
   console.error(error)

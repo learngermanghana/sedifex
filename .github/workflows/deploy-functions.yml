@@ -69,6 +69,7 @@ jobs:
       - name: Write Functions env file
         env:
           FUNCTIONS_ENV_SEDIFEX_WEB: ${{ secrets.FUNCTIONS_ENV_SEDIFEX_WEB }}
+          SEDIFEX_PLATFORM_COLLECTION_STORES: ${{ vars.SEDIFEX_PLATFORM_COLLECTION_STORES }}
           BOOKING_EMAIL_WEBHOOK_URL: ${{ secrets.SEDIFEX_BOOKING_EMAIL_WEBHOOK_URL }}
           BOOKING_EMAIL_SHARED_SECRET: ${{ secrets.SEDIFEX_BOOKING_EMAIL_SHARED_SECRET }}
         run: |
@@ -77,6 +78,15 @@ jobs:
           printf '%s\n' "$FUNCTIONS_ENV_SEDIFEX_WEB" > functions/.env.sedifex-web
           if ! grep -q '^SEDIFEX_PUBLIC_BASE_URL=' functions/.env.sedifex-web; then
             echo 'SEDIFEX_PUBLIC_BASE_URL=https://sedifex.com' >> functions/.env.sedifex-web
+          fi
+          if [[ -n "$SEDIFEX_PLATFORM_COLLECTION_STORES" ]]; then
+            if [[ ! "$SEDIFEX_PLATFORM_COLLECTION_STORES" =~ ^[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*$ ]]; then
+              echo 'SEDIFEX_PLATFORM_COLLECTION_STORES must be a comma-separated list of store IDs.'
+              exit 1
+            fi
+            if ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?SEDIFEX_PLATFORM_COLLECTION_STORES[[:space:]]*=' functions/.env.sedifex-web; then
+              printf '\nSEDIFEX_PLATFORM_COLLECTION_STORES=%s\n' "$SEDIFEX_PLATFORM_COLLECTION_STORES" >> functions/.env.sedifex-web
+            fi
           fi
           # Preserve existing aggregate configuration. Individually configured
           # booking mailer secrets are used only if the corresponding key is absent.
