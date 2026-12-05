@@ -67,13 +67,44 @@ jobs:
         run: firebase projects:list --json
 
       - name: Write Functions env file
+        env:
+          FUNCTIONS_ENV_SEDIFEX_WEB: ${{ secrets.FUNCTIONS_ENV_SEDIFEX_WEB }}
+          BOOKING_EMAIL_WEBHOOK_URL: ${{ secrets.SEDIFEX_BOOKING_EMAIL_WEBHOOK_URL }}
+          BOOKING_EMAIL_SHARED_SECRET: ${{ secrets.SEDIFEX_BOOKING_EMAIL_SHARED_SECRET }}
         run: |
-          cat <<'EOF' > functions/.env.sedifex-web
-          ${{ secrets.FUNCTIONS_ENV_SEDIFEX_WEB }}
-          EOF
+          set -euo pipefail
+          umask 077
+          printf '%s\n' "$FUNCTIONS_ENV_SEDIFEX_WEB" > functions/.env.sedifex-web
           if ! grep -q '^SEDIFEX_PUBLIC_BASE_URL=' functions/.env.sedifex-web; then
             echo 'SEDIFEX_PUBLIC_BASE_URL=https://sedifex.com' >> functions/.env.sedifex-web
           fi
+          # Preserve existing aggregate configuration. Individually configured
+          # booking mailer secrets are used only if the corresponding key is absent.
+          # An explicitly empty optional pair retains the existing central sender.
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = 'functions/.env.sedifex-web';
+          const existing = fs.readFileSync(path, 'utf8');
+          const keys = [
+            ['SEDIFEX_BOOKING_EMAIL_WEBHOOK_URL', 'BOOKING_EMAIL_WEBHOOK_URL'],
+            ['SEDIFEX_BOOKING_EMAIL_SHARED_SECRET', 'BOOKING_EMAIL_SHARED_SECRET'],
+          ];
+          const present = keys.map(([key]) => new RegExp('^\\s*(?:export\\s+)?' + key + '\\s*=', 'm').test(existing));
+          const supplied = keys.map(([, env]) => (process.env[env] || '').trim());
+          if (!present[0] && !present[1] && Boolean(supplied[0]) !== Boolean(supplied[1])) {
+            throw new Error('Configure both optional booking mailer secrets, or neither.');
+          }
+          for (let i = 0; i < keys.length; i++) {
+            if (present[i]) continue;
+            if (present[1 - i] && !supplied[i]) {
+              throw new Error('Incomplete booking mailer configuration: ' + keys[i][0]);
+            }
+            const value = supplied[i];
+            if (/[\r\n"\\]/.test(value)) throw new Error('Unsupported dotenv characters in ' + keys[i][0]);
+            fs.appendFileSync(path, '\n' + keys[i][0] + '="' + value + '"\n');
+          }
+          console.log('Booking email parameter keys prepared (values not logged).');
+          NODE
 
       - name: Pause removed background scheduler jobs
         run: |
