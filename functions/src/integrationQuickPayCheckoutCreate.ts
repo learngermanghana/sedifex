@@ -753,8 +753,13 @@ export const integrationCheckoutCreate = functions.https.onRequest(async (req, r
       res.status(403).json({ error: error.message })
       return
     }
-    functions.logger.error('integrationCheckoutCreate failed', paymentErrorFields(error))
-    res.status(500).json({ error: 'checkout-create-failed' })
+    const diagnostic = paymentErrorFields(error)
+    functions.logger.error('integrationCheckoutCreate failed', diagnostic)
+    res.status(500).json({
+      error: 'checkout-create-failed',
+      diagnosticCode: diagnostic.errorCode,
+      paymentStage: diagnostic.paymentStage,
+    })
   }
 })
 
