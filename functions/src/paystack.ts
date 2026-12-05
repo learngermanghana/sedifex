@@ -318,7 +318,20 @@ async function updateIntegrationOrderFromPaystackEvent(evtType: string, data: Pa
         functions.logger.error('Booking payment did not match its checkout', { storeId, reference })
         return true
       }
-      if (!isSuccess) return true
+      if (!isSuccess) {
+        const intentRef = defaultDb.collection('checkoutIntents').doc(reference)
+        const mirrorRef = defaultDb.collection('integrationBookings').doc(linkedBookingId)
+        await defaultDb.runTransaction(async tx => {
+          const [booking, mirror, checkout] = await tx.getAll(bookingRef, mirrorRef, intentRef)
+          if (!booking.exists || booking.get('paymentConfirmedAt')) return
+          if (claim && claim.reference !== reference) return
+          const patch = { paymentStatus: 'failed', payment_status: 'failed', paymentFailedAt: admin.firestore.FieldValue.serverTimestamp() }
+          tx.update(bookingRef, patch)
+          if (mirror.get('storeId') === storeId) tx.update(mirrorRef, patch)
+          if (checkout.get('storeId') === storeId) tx.update(intentRef, patch)
+        })
+        return true
+      }
     }
   }
 

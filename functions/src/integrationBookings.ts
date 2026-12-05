@@ -392,23 +392,38 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       return
     }
     const settings = asObject(website.get('websiteBuilder'))
-    const slots = await defaultDb.collection('stores').doc(website.id).collection('integrationAvailabilitySlots')
-      .where('isPublic', '==', true).where('status', '==', 'open').limit(40).get()
-    const offers = slots.docs.flatMap(doc => {
-      const slot = doc.data()
-      const price = toNumber(slot.price, 0)
-      const currency = (clean(slot.currency, 20) || 'GHS').toUpperCase()
-      const startAt = slot.startAt?.toMillis?.()
-      if (slot.visibleOnWebsite === false || price <= 0 || !['GHS', 'USD'].includes(currency)
-        || (Number.isFinite(startAt) && startAt <= Date.now())
-        || (Number(slot.capacity) > 0 && Number(slot.seatsBooked || 0) >= Number(slot.capacity))) return []
-      return [{
-        id: doc.id, name: clean(slot.serviceName ?? slot.name, 220) || 'Appointment',
-        description: clean(slot.description, 1200), price, currency, startAt: startAt ?? null,
-        date: clean(slot.eventDate ?? slot.displayDateText, 80), time: clean(slot.displayTimeText, 80),
-        location: clean(slot.location, 180),
-      }]
-    }).sort((a, b) => (a.startAt ?? Number.MAX_SAFE_INTEGER) - (b.startAt ?? Number.MAX_SAFE_INTEGER))
+    const slots = defaultDb.collection('stores').doc(website.id).collection('integrationAvailabilitySlots')
+      .where('isPublic', '==', true).where('status', '==', 'open')
+    const now = Date.now()
+    const queries = [
+      slots.where('startAt', '>', admin.firestore.Timestamp.fromMillis(now)).orderBy('startAt'),
+      slots.where('startAt', '==', null),
+    ]
+    const offers = []
+    for (const source of queries) {
+      let cursor: FirebaseFirestore.QueryDocumentSnapshot | undefined
+      while (offers.length < 40) {
+        const page = await (cursor ? source.startAfter(cursor) : source).limit(40).get()
+        for (const doc of page.docs) {
+          const slot = doc.data()
+          const price = toNumber(slot.price, 0)
+          const currency = (clean(slot.currency, 20) || 'GHS').toUpperCase()
+          const date = clean(slot.eventDate, 40)
+          if (slot.visibleOnWebsite === false || price <= 0 || !['GHS', 'USD'].includes(currency)
+            || (date && date < new Date(now).toISOString().slice(0, 10))
+            || (Number(slot.capacity) > 0 && Number(slot.seatsBooked || 0) >= Number(slot.capacity))) continue
+          offers.push({
+            id: doc.id, name: clean(slot.serviceName ?? slot.name, 220) || 'Appointment',
+            description: clean(slot.description, 1200), price, currency, startAt: slot.startAt?.toMillis?.() ?? null,
+            date: date || clean(slot.displayDateText, 80), time: clean(slot.displayTimeText, 80),
+            location: clean(slot.location, 180),
+          })
+          if (offers.length === 40) break
+        }
+        if (page.size < 40) break
+        cursor = page.docs[page.size - 1]
+      }
+    }
     res.status(200).json({
       storeId: website.id, name: clean(settings.businessName, 180) || slug,
       logoUrl: validHttpsUrl(settings.businessLogoUrl), contactEmail: clean(settings.email, 240),
@@ -709,6 +724,8 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         if (!slot) throw new Error('slot-not-found')
         if ((clean(slot.status, 40).toLowerCase() || 'open') !== 'open') throw new Error('slot-not-open')
         if (publicSlotRequest && (slot.isPublic !== true || slot.visibleOnWebsite === false
+          || Number(slot.startAt?.toMillis?.()) <= Date.now()
+          || (clean(slot.eventDate, 40) && clean(slot.eventDate, 40) < new Date().toISOString().slice(0, 10))
           || Math.round(toNumber(slot.price, -1) * quantity * 100) !== Math.round(paymentAmount * 100)
           || (clean(slot.currency, 20) || 'GHS').toUpperCase() !== checkoutCurrency)) throw new Error('slot-changed')
         const slotService = clean(slot.serviceId, 220)

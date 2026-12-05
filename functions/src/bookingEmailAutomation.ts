@@ -1,3 +1,5 @@
+import { releaseCancelledBookingCapacity } from './bookingCapacity'
+import { getOrCreateBookingPaymentLink } from './bookingPaymentLinks'
 import { bookingReminderPortal } from './bookingReminderPortal'
 import { loadAutomationSettings, isEmailAutomationEnabled } from './automationSettings'
 import * as functions from 'firebase-functions/v1'
@@ -20,6 +22,8 @@ type BookingEmailEvent =
   | 'booking.payment_submitted'
   | 'booking.payment_received'
   | 'booking.payment_confirmed'
+  | 'booking.reminder'
+  | 'booking.payment_reminder'
   | 'booking.reminder_3d'
   | 'booking.reminder_2d'
   | 'booking.reminder_1d'
@@ -317,7 +321,7 @@ async function queueBookingEmail(
   bookingId: string,
   eventType: BookingEmailEvent,
   data: RecordMap,
-  options: { forceStoreAlert?: boolean; referenceSuffix?: string; portalUrl?: string | null } = {},
+  options: { forceStoreAlert?: boolean; referenceSuffix?: string; portalUrl?: string | null; paymentUrl?: string | null; customerOnly?: boolean } = {},
 ) {
   return queueBrandedNotification({
     eventType,
@@ -325,11 +329,42 @@ async function queueBookingEmail(
     reference: eventReference(bookingId, eventType, data, options.referenceSuffix),
     customer: customerFromBooking(data),
     payment: paymentFromBooking(data),
-    data: { ...notificationData(bookingId, data), portalUrl: options.portalUrl || null },
+    data: { ...notificationData(bookingId, data), portalUrl: options.portalUrl || null, ...(options.paymentUrl !== undefined ? { paymentUrl: options.paymentUrl } : {}) },
+    customerOnly: options.customerOnly === true,
     forceStoreAlert: options.forceStoreAlert === true,
   })
 }
 
+
+export async function resendBookingCustomerEmail(storeId: string, bookingId: string, data: RecordMap, requestId: string, kind: unknown) {
+  if (!customerFromBooking(data).email) throw new functions.https.HttpsError('failed-precondition', 'Add a customer email address first.')
+  const status = bookingStatus(data)
+  let event: BookingEmailEvent = ['cancelled', 'canceled'].includes(status) ? 'booking.cancelled'
+    : status === 'completed' ? 'booking.completed'
+      : verifiedPaid(data) ? 'booking.payment_confirmed'
+        : status === 'rescheduled' ? 'booking.rescheduled'
+          : status === 'confirmed' ? 'booking.confirmed' : 'booking.received'
+  if (kind === 'payment' || kind === 'appointment') {
+    if (['cancelled', 'canceled', 'completed'].includes(status)) {
+      throw new functions.https.HttpsError('failed-precondition', 'This booking is closed.')
+    }
+    if (kind === 'appointment' && !['confirmed', 'rescheduled'].includes(status)) {
+      throw new functions.https.HttpsError('failed-precondition', 'Confirm the appointment first.')
+    }
+    if (kind === 'payment' && (verifiedPaid(data) || amountOutstanding(data) <= 0)) {
+      throw new functions.https.HttpsError('failed-precondition', 'There is no outstanding payment to remind the customer about.')
+    }
+    event = kind === 'payment' ? 'booking.payment_reminder' : 'booking.reminder'
+  }
+  const settings = await loadAutomationSettings(storeId)
+  if (!isEmailAutomationEnabled(settings, event)) throw new functions.https.HttpsError('failed-precondition', 'Enable this email in the Automation Center first.')
+  const link = ['booking.received', 'booking.rescheduled', 'booking.confirmed', 'booking.payment_reminder', 'booking.reminder'].includes(event)
+    ? await getOrCreateBookingPaymentLink(storeId, bookingId).catch(() => null) : null
+  if (kind === 'payment' && !link?.url) throw new functions.https.HttpsError('failed-precondition', 'There is no eligible secure payment link for this booking.')
+  return queueBookingEmail(storeId, bookingId, event, data, {
+    referenceSuffix: `manual-${requestId}`, paymentUrl: link?.url ?? null, customerOnly: true,
+  })
+}
 
 export async function queueBookingPortalDecisionEmail(
   storeId: string,
@@ -458,6 +493,9 @@ export const automateBookingEmailOnWrite = functions.firestore
     const before = change.before.exists ? change.before.data() as RecordMap : {}
     const after = change.after.data() as RecordMap
 
+    if (['cancelled', 'canceled'].includes(bookingStatus(after)) && (after.slotId || after.slot_id) && !after.availabilitySlotReleasedAt) {
+      await releaseCancelledBookingCapacity(storeId, bookingId)
+    }
     try {
       await handleBookingEmailTransitions(storeId, bookingId, before, after)
     } catch (error) {
@@ -484,10 +522,19 @@ async function runReminderForBooking(storeId: string, bookingId: string, data: R
   const eventType = `booking.reminder_${days}d` as BookingEmailEvent
   const settings = await loadAutomationSettings(storeId)
   if (!isEmailAutomationEnabled(settings, eventType)) return false
-  const portalUrl = await bookingReminderPortal(storeId, bookingId, data, customerFromBooking(data).email || '')
+  const recipient = customerFromBooking(data).email || ''
+  if (!recipient) return false
+  const [paymentLink, portalUrl] = await Promise.all([
+    verifiedPaid(data) ? null : getOrCreateBookingPaymentLink(storeId, bookingId).catch(() => null),
+    bookingReminderPortal(storeId, bookingId, data, recipient).catch(error => {
+      functions.logger.warn('Booking reminder portal unavailable', { storeId, bookingId, error })
+      return null
+    }),
+  ])
   await queueBookingEmail(storeId, bookingId, eventType, data, {
     referenceSuffix: `${appointmentDate}-${bookingTime(data)}`,
     portalUrl,
+    paymentUrl: paymentLink?.url ?? null,
   })
   return true
 }

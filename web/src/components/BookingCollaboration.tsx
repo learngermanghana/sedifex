@@ -11,8 +11,8 @@ type Collaboration = {
 }
 
 const manage = httpsCallable<
-  { storeId: string; bookingId: string; action: 'load' | 'note' | 'assign' | 'verify'; note?: string; staffUid?: string },
-  Collaboration | { ok: boolean } | { verified: boolean }
+  { storeId: string; bookingId: string; action: 'load' | 'note' | 'assign' | 'verify' | 'resend'; requestId?: string; kind?: string; note?: string; staffUid?: string },
+  Collaboration | { ok: boolean } | { verified: boolean } | { accepted: boolean }
 >(functions, 'manageBookingCollaboration')
 
 export default function BookingCollaboration({ storeId, bookingId }: { storeId: string; bookingId: string }) {
@@ -23,6 +23,8 @@ export default function BookingCollaboration({ storeId, bookingId }: { storeId: 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [paymentMessage, setPaymentMessage] = useState('')
+  const [emailKind, setEmailKind] = useState('update')
+  const [emailMessage, setEmailMessage] = useState('')
 
   useEffect(() => {
     let active = true
@@ -65,11 +67,34 @@ export default function BookingCollaboration({ storeId, bookingId }: { storeId: 
       setBusy(false)
     }
   }
+  async function resend(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setEmailMessage('')
+    try {
+      const { data } = await manage({ storeId, bookingId, action: 'resend', kind: emailKind, requestId: crypto.randomUUID() })
+      setEmailMessage('accepted' in data && data.accepted ? 'Email accepted by the sender.' : 'Delivery was not confirmed. Check the email diagnostics before retrying.')
+    } catch (error) {
+      setEmailMessage(error instanceof Error ? error.message : 'Unable to resend the booking email.')
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <section className="card stack gap-3" aria-label="Booking collaboration">
       <h2>Team handover</h2>
       {current && <button type="button" className="button button--outline" disabled={busy} onClick={() => void verify()}>Verify Paystack payment</button>}
       {paymentMessage && <p role="status">{paymentMessage}</p>}
+      {current && <form className="stack gap-2" onSubmit={event => void resend(event)}>
+        <label>Customer email <select value={emailKind} onChange={event => setEmailKind(event.target.value)}>
+          <option value="update">Latest booking update or receipt</option>
+          <option value="payment">Outstanding payment reminder</option>
+          <option value="appointment">Appointment reminder</option>
+        </select></label>
+        <button type="submit" className="button button--outline" disabled={busy}>Resend customer email</button>
+      </form>}
+      {emailMessage && <p role="status">{emailMessage}</p>}
       {error && <p role="alert">{error}</p>}
       {current && (
         <>

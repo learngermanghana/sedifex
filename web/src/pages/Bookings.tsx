@@ -1,3 +1,5 @@
+import { httpsCallable } from 'firebase/functions'
+import { functions } from '../firebase'
 import { hasAttendanceConfirmation } from '../lib/bookingAttendance';
 import { bookingPresentation, paymentPresentation, payoutPresentation, recordAmounts, formatRecordAmount } from '../lib/recordStatus';
 import { useStorePreferenceSync } from '../hooks/useStorePreferenceSync';
@@ -526,6 +528,33 @@ export default function Bookings() {
     return directPaymentNeedsReview || paidNeedsConfirmation || ["pending", "pending_approval"].includes(booking.bookingStatus);
   }, []);
 
+  const [issue, setIssue] = useState('')
+  const [emailFailures, setEmailFailures] = useState<string[] | null>(null)
+  const [emailIssueError, setEmailIssueError] = useState('')
+  const [checkingEmail, setCheckingEmail] = useState(false)
+
+  useEffect(() => {
+    setIssue('')
+    setEmailFailures(null)
+    setEmailIssueError('')
+    setCheckingEmail(false)
+  }, [storeId])
+
+  async function checkEmailFailures() {
+    if (!storeId || checkingEmail) return
+    setCheckingEmail(true)
+    setEmailIssueError('')
+    try {
+      const load = httpsCallable<{ storeId: string; action: 'emailIssues' }, { bookingIds: string[] }>(functions, 'manageBookingCollaboration')
+      const { data } = await load({ storeId, action: 'emailIssues' })
+      if (activeStore.current === storeId) setEmailFailures(data.bookingIds)
+    } catch {
+      if (activeStore.current === storeId) setEmailIssueError('Unable to check recent email deliveries.')
+    } finally {
+      if (activeStore.current === storeId) setCheckingEmail(false)
+    }
+  }
+
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Accra" })
   const active = bookings.filter(booking => booking.status !== "deleted")
   const paymentIssues = (booking: BookingRecord) =>
@@ -550,7 +579,22 @@ export default function Bookings() {
     { key: "status", label: "Booking status", values: active.map(booking => bookingPresentation(booking.sourceRecord).label) },
     { key: "source", label: "Source", values: active.map(booking => booking.sourceLabel) },
   ] as const
+  const openBooking = (booking: BookingRecord) => !['cancelled', 'canceled', 'completed'].includes(booking.bookingStatus)
+  const issues = [
+    { key: 'payments', label: 'Failed payments', match: (b: BookingRecord) => openBooking(b) && paymentIssues(b) && paymentPresentation(b.sourceRecord).state !== 'awaiting_verification' },
+    { key: 'balances', label: 'Outstanding balances', match: (b: BookingRecord) => openBooking(b) && (bookingAmounts(b).outstanding ?? 0) > 0 },
+    { key: 'reschedules', label: 'Reschedule requests', match: (b: BookingRecord) => {
+      const request = b.sourceRecord.customerPortalRequest as { type?: string; status?: string } | undefined
+      return openBooking(b) && request?.type === 'reschedule' && request.status === 'pending'
+    } },
+    { key: 'unassigned', label: 'Unassigned bookings', match: (b: BookingRecord) => openBooking(b) && !b.sourceRecord.assignedStaffUid },
+    { key: 'email', label: 'Failed email deliveries', match: (b: BookingRecord) => Boolean(emailFailures?.includes(b.bookingId || b.id)) },
+    { key: 'verification', label: 'Payments requiring verification', match: (b: BookingRecord) => ['awaiting_verification'].includes(paymentPresentation(b.sourceRecord).state)
+      || (b.paymentStatus === 'paid' && !b.sourceRecord.paymentConfirmedAt && !b.sourceRecord.payment_confirmed_at) },
+  ]
+  const activeIssue = issues.find(item => item.key === issue)
   const visible = active.filter(booking => {
+    if (activeIssue && !activeIssue.match(booking)) return false
     if (activeTab === "needs_attention" && !needsAttention(booking) && !paymentIssues(booking)) return false
     if (activeTab === "confirmed" && booking.bookingStatus !== "confirmed") return false
     const date = booking.bookingDate || ""
@@ -664,6 +708,26 @@ export default function Bookings() {
           </div>
         </header>
 
+        <section className="stack gap-2" aria-label="Action required">
+          <h2>Action Required</h2>
+          <p>Counts cover the loaded bookings. Email failures use the latest 75 delivery records for this store.</p>
+          <div className="booking-control-summary">
+            {issues.map(item => (
+              <button key={item.key} type="button" className="btn btn-secondary" aria-pressed={issue === item.key}
+                onClick={() => {
+                  setActiveTab('all')
+                  setIssue(previous => previous === item.key ? '' : item.key)
+                  if (item.key === 'email' && emailFailures === null) void checkEmailFailures()
+                }}>
+                {item.label} <strong>{item.key === 'email' && emailFailures === null ? 'Check' : active.filter(item.match).length}</strong>
+              </button>
+            ))}
+          </div>
+          {issue && <button type="button" className="btn btn-secondary" onClick={() => setIssue('')}>Clear issue filter</button>}
+          {issue === 'email' && <button type="button" className="btn btn-secondary" disabled={checkingEmail} onClick={() => void checkEmailFailures()}>Refresh email failures</button>}
+          {checkingEmail && <p role="status">Checking email deliveries…</p>}
+          {emailIssueError && <p role="alert">{emailIssueError}</p>}
+        </section>
         <div className="booking-control-summary" aria-label="Summary of loaded bookings">
           {[
             ["Loaded bookings", summary.all], ["Awaiting payment", summary.unpaid], ["Payment issues", summary.issues],

@@ -1,3 +1,4 @@
+import { resendBookingCustomerEmail } from './bookingEmailAutomation'
 import * as functions from 'firebase-functions/v1'
 import { admin, defaultDb } from './firestore'
 import { verifyBookingPaymentOnDemand } from './paystack'
@@ -49,16 +50,37 @@ export const manageBookingCollaboration = functions.https.onCall(async (data, co
     }
   }
 
+  if (action === 'emailIssues') {
+    const recent = await defaultDb.collection('notification_outbox').where('storeId', '==', storeId)
+      .orderBy('createdAt', 'desc').limit(75).get()
+    const outcomes = new Map<string, { bookingId: string; status: string }>()
+    for (const doc of recent.docs) {
+      const event = text(doc.get('eventType'), 80)
+      const bookingId = text(doc.get('data.bookingId'), 220)
+      if (!event.startsWith('booking.') || !bookingId || doc.get('recipientType') !== 'customer') continue
+      const key = `${bookingId}/${event}`
+      if (!outcomes.has(key)) outcomes.set(key, { bookingId, status: text(doc.get('status'), 80) })
+    }
+    return { bookingIds: [...new Set([...outcomes.values()].filter(row =>
+      ['delivery_failed', 'webhook_error', 'queued_no_live_sender'].includes(row.status)).map(row => row.bookingId))] }
+  }
+
   if (!bookingId) throw new functions.https.HttpsError('invalid-argument', 'Choose a booking.')
   const booking = store.collection('integrationBookings').doc(bookingId)
   const mirror = defaultDb.collection('integrationBookings').doc(bookingId)
   const activity = booking.collection('collaborationActivity')
   const bookingSnap = await booking.get()
   if (!bookingSnap.exists) throw new functions.https.HttpsError('not-found', 'Booking unavailable.')
-  if (action === 'verify') {
+  if (action === 'verify' || action === 'resend') {
     const assigned = bookingSnap.get('assignedStaffUid')
     if (!owner && assigned && assigned !== uid) {
       throw new functions.https.HttpsError('permission-denied', 'This booking is assigned to another team member.')
+    }
+    if (action === 'resend') {
+      const requestId = identifier(data?.requestId)
+      if (!requestId || requestId.length < 20) throw new functions.https.HttpsError('invalid-argument', 'Invalid email request.')
+      const result = await resendBookingCustomerEmail(storeId, bookingId, bookingSnap.data()!, requestId, data?.kind)
+      return { accepted: result.accepted === true }
     }
     return verifyBookingPaymentOnDemand(storeId, bookingId, bookingSnap.data()!)
   }

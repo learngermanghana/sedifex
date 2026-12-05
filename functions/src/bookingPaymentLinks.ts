@@ -38,10 +38,13 @@ function bookingDetails(booking: RecordData) {
   const paid = ['paid', 'success', 'successful', 'succeeded', 'settled', 'verified'].includes(status) || payment.confirmed === true
   const cancelled = [appointment, str(booking.status).toLowerCase()].some(value =>
     ['cancelled', 'canceled', 'completed', 'deleted', 'declined', 'rejected'].includes(value))
-  const received = Number(booking.amountReceived ?? booking.amountPaid ?? payment.amountPaid ?? 0)
-  const outstanding = Number(booking.amountOutstanding ?? payment.amountOutstanding ?? amount - received)
+  const partial = ['partial', 'partially_paid', 'payment_partial', 'deposit_paid', 'part_paid'].includes(status)
+  const savedBalance = booking.amountOutstanding ?? booking.amount_outstanding ?? payment.amountOutstanding
+  const received = Number(booking.amountReceived ?? booking.amount_received ?? booking.amountPaid ?? payment.amountPaid
+    ?? (partial ? booking.depositPaid ?? (savedBalance == null ? booking.depositAmount ?? payment.depositAmount : amount - Number(savedBalance)) : 0) ?? 0)
+  const outstanding = Number(savedBalance ?? amount - received)
   const payable = !paid && !cancelled
-    && ['', 'pending', 'unpaid', 'payment_pending', 'pending_payment', 'checkout_created', 'failed', 'partial', 'partially_paid'].includes(status)
+    && ['', 'pending', 'unpaid', 'payment_pending', 'pending_payment', 'checkout_created', 'failed', 'payment_failed', 'partial', 'partially_paid', 'payment_partial', 'deposit_paid', 'part_paid'].includes(status)
     && Number.isFinite(amount) && Math.round(amount * 100) > 0 && currency === requestedCurrency
     && received >= 0 && Math.round(outstanding * 100) > 0 && Math.round((outstanding + received) * 100) === Math.round(amount * 100)
   return { amount, outstanding: paid ? 0 : outstanding, currency, paid, payable }
@@ -180,6 +183,8 @@ export const openBookingPaymentLink = functions.https.onCall(async (data, contex
     }
     for (const candidate of linkedCheckouts) {
       if (!candidate) continue
+      const status = str(candidate.paymentStatus ?? candidate.payment_status).toLowerCase()
+      if (!['pending', 'checkout_created', 'pending_payment'].includes(status)) continue
       const url = checkoutUrl(candidate.checkoutUrl ?? candidate.authorizationUrl)
       if (!url) continue
       const listed = Number(candidate.listedAmount ?? candidate.clientSubmittedAmount)
@@ -192,7 +197,7 @@ export const openBookingPaymentLink = functions.https.onCall(async (data, contex
       }
       return { summary, url }
     }
-    if (current.paymentUrl || current.checkoutUrl || record(current.payment).paymentUrl) {
+    if (!linkedCheckouts.length && (current.paymentUrl || current.checkoutUrl || record(current.payment).paymentUrl)) {
       throw new functions.https.HttpsError('failed-precondition', 'Ask the business to review the original checkout.')
     }
     if (previous?.checkoutStartedAtMs > Date.now() - 60_000) {

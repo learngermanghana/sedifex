@@ -74,6 +74,49 @@ async function post(body) {
   return result
 }
 
+async function checkAvailability() {
+  const originalCollection = db.collection
+  const now = Date.now()
+  const entries = [
+    ...Array.from({ length: 60 }, (_, i) => ({ id: `expired-${i}`, value: now - 1000 - i })),
+    ...Array.from({ length: 41 }, (_, i) => ({ id: `full-${i}`, value: now + 10000 + i, full: true })),
+    { id: 'future', value: now + 20000 },
+  ]
+  function slotQuery(future = false, offset = 0, count = 40) {
+    return {
+      where: (field, op) => slotQuery(field === 'startAt' ? op === '>' : future, offset, count),
+      orderBy: () => slotQuery(future, offset, count),
+      startAfter: cursor => slotQuery(future, cursor.offset + 1, count),
+      limit: size => slotQuery(future, offset, size),
+      get: async () => {
+        const rows = future ? entries.filter(entry => entry.value > now).slice(offset, offset + count) : []
+        return {
+          size: rows.length,
+          docs: rows.map((entry, index) => ({ id: entry.id, offset: offset + index,
+            data: () => ({ price: 90, capacity: 1, seatsBooked: entry.full ? 1 : 0, startAt: MockTimestamp.fromMillis(entry.value) }),
+          })),
+        }
+      },
+    }
+  }
+  db.collection = name => {
+    if (name === 'stores') return { doc: () => ({ collection: () => slotQuery() }) }
+    if (name === 'storeSettings') return { where: () => ({ limit: () => ({
+      get: async () => ({ docs: [{ id: storeId, get: field => field === 'websiteBuilder.status' ? 'published' : { businessName: 'Sample Store' } }] }),
+    }) }) }
+    return originalCollection(name)
+  }
+  try {
+    const result = {}
+    const req = { method: 'GET', query: { publicCatalog: '1', slug: 'sample-store' }, get: () => '' }
+    const res = { set() {}, status(code) { result.status = code; return this }, json(data) { result.data = data } }
+    await v1IntegrationBookings(req, res)
+    assert.equal(result.status, 200)
+    assert.deepEqual(result.data.offers.map(slot => slot.id), ['future'])
+  } finally {
+    db.collection = originalCollection
+  }
+}
 async function run() {
   const first = {
     slotId: 'slot-a', idempotencyKey: randomUUID(), customer: { name: 'Example A', email: 'a@example.test' },
@@ -102,6 +145,7 @@ async function run() {
   assert.equal((await post({ ...other, idempotencyKey: randomUUID(), customer: { name: 'Example C', email: 'c@example.test' } })).data.error, 'slot-capacity-exceeded')
   assert.equal((await post({ ...other, slotId: 'private' })).status, 409)
   assert.equal(db.listCollection('integrationBookings').length, 2)
+  await checkAvailability()
 }
 run().then(() => console.log('public booking, duplicate prevention and recovery passed')).catch(error => {
   console.error(error)

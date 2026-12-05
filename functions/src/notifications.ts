@@ -9,7 +9,7 @@ const SEDIFEX_NOTIFICATION_SHARED_SECRET = defineString('SEDIFEX_NOTIFICATION_SH
 
 type CustomerInfo = { name?: string | null; email?: string | null; phone?: string | null }
 type PaymentInfo = { status?: string | null; amount?: number | null; currency?: string | null; method?: string | null; reference?: string | null }
-type NotificationPayload = { eventType: string; storeId: string; reference?: string | null; customer?: CustomerInfo | null; payment?: PaymentInfo | null; data?: Record<string, unknown> | null; forceStoreAlert?: boolean }
+type NotificationPayload = { eventType: string; storeId: string; reference?: string | null; customer?: CustomerInfo | null; payment?: PaymentInfo | null; data?: Record<string, unknown> | null; forceStoreAlert?: boolean; customerOnly?: boolean }
 type StoreBrand = { storeId: string; storeName: string; logoUrl: string | null; brandColor: string; email: string | null; phone: string | null; publicUrl: string | null }
 type NotificationSettings = { customerEmailEnabled: boolean; storeAlertEnabled: boolean; adminEmails: string[]; replyToEmail: string | null; mode: 'sedifex_default' | 'custom_webhook'; customWebhookEnabled: boolean; customWebhookUrl: string | null }
 
@@ -37,6 +37,7 @@ function eventCopy(eventType: string, storeName: string, itemName: string, payme
     case 'booking.rescheduled': return { customerTitle: 'Booking rescheduled', customerIntro: `Your booking for ${itemName} has been rescheduled by ${storeName}. Please review the new date and time below.`, adminTitle: 'Booking rescheduled', adminAction: 'Make sure staff and operational schedules reflect the new appointment.' }
     case 'booking.cancelled': return { customerTitle: 'Booking cancelled', customerIntro: `Your booking for ${itemName} has been cancelled. Contact ${storeName} if you need help or want to arrange another date.`, adminTitle: 'Booking cancelled', adminAction: 'Review any outstanding payment, refund or follow-up requirement.' }
     case 'booking.completed': return { customerTitle: 'Thank you for choosing us', customerIntro: `Thank you for choosing ${storeName} for ${itemName}. We appreciate your business and hope to serve you again.`, adminTitle: 'Booking completed', adminAction: 'No action is required unless follow-up is needed.' }
+    case 'booking.payment_reminder': return { customerTitle: 'Booking payment reminder', customerIntro: `Your ${itemName} booking with ${storeName} still has an outstanding balance. Use the secure link below to pay.`, adminTitle: 'Booking payment reminder', adminAction: 'Review the booking balance.' }
     case 'booking.reminder': return { customerTitle: 'Appointment reminder', customerIntro: `This is a reminder of your ${itemName} appointment with ${storeName}. Please review the details below.`, adminTitle: 'Appointment reminder', adminAction: 'Review the customer appointment if assistance is needed.' }
     case 'booking.reminder_3d': return { customerTitle: 'Your appointment is in 3 days!', customerIntro: `A friendly reminder: your ${itemName} appointment with ${storeName} is coming up in 3 days. Please review your appointment details below. We look forward to seeing you!`, adminTitle: 'Booking reminder', adminAction: 'No action is required unless the customer needs assistance.' }
     case 'booking.reminder_2d': return { customerTitle: 'Your appointment is in 2 days!', customerIntro: `A friendly reminder: your ${itemName} appointment with ${storeName} is in 2 days. Please check your appointment details below. We look forward to welcoming you!`, adminTitle: 'Booking reminder', adminAction: 'No action is required unless the customer needs assistance.' }
@@ -267,7 +268,7 @@ export async function queueBrandedNotification(payload: NotificationPayload) {
   const rows = detailRows(payload, itemName)
   const customerName = text(payload.customer?.name, 160) || 'there'
   const reference = text(payload.reference ?? payload.payment?.reference, 220) || `${payload.eventType}-${Date.now()}`
-  const deliveries: Array<Promise<{ created: boolean; webhook: unknown }>> = []
+  const deliveries: Array<Promise<{ created: boolean; webhook: { ok: boolean; attempted: boolean } | null }>> = []
   const customerEmail = email(payload.customer?.email)
   const paymentUrl = validHttpsUrl(payload.data?.paymentUrl ?? payload.data?.payment_url ?? payload.data?.checkoutUrl ?? payload.data?.checkout_url ?? payload.data?.authorizationUrl ?? payload.data?.authorization_url)
   const portalUrl = payload.eventType.startsWith('booking.reminder_') ? validHttpsUrl(payload.data?.portalUrl) : null
@@ -278,7 +279,7 @@ export async function queueBrandedNotification(payload: NotificationPayload) {
   }
   const forceStoreAlert = payload.forceStoreAlert || REQUIRED_STORE_ALERT_EVENTS.has(payload.eventType)
   const adminEmails = settings.adminEmails.length ? settings.adminEmails : [brand.email].filter((value): value is string => Boolean(value))
-  if ((settings.storeAlertEnabled || forceStoreAlert) && adminEmails.length) {
+  if (!payload.customerOnly && (settings.storeAlertEnabled || forceStoreAlert) && adminEmails.length) {
     const amount = formatMoney(payload.payment)
     const title = copy.adminTitle
     const intro = amount ? `${title}. Amount: ${amount}.` : title
@@ -294,7 +295,7 @@ export async function queueBrandedNotification(payload: NotificationPayload) {
     })
   }
   const results = await Promise.all(deliveries)
-  return { ok: results.length > 0, deliveries: results.length, reference }
+  return { ok: results.length > 0, accepted: results.some(result => result.webhook?.ok && result.webhook.attempted), deliveries: results.length, reference }
 }
 
 export const initializeStoreNotificationDefaults = functions.firestore.document('stores/{storeId}').onWrite(async (_change, context) => { const storeId = text(context.params.storeId, 180); if (storeId) await ensureNotificationSettings(storeId) })
