@@ -901,8 +901,37 @@ export async function createIntegrationCheckout(body: CheckoutBody, sandbox = fa
     }
   }
 
+  if (bookingId) {
+    const prior = (await defaultDb.collection('checkoutIntents').doc(reference).get()).data()
+    if (prior) {
+      const priorStatus = String(prior.paymentStatus ?? prior.payment_status).toLowerCase()
+      if (prior.storeId !== storeId || (prior.bookingId ?? prior.booking_id) !== bookingId ||
+          Number(prior.listedAmount ?? prior.clientSubmittedAmount ?? prior.amount) !== Number(amountMajor) ||
+          (prior.listedCurrency ?? prior.clientSubmittedCurrency ?? prior.currency) !== listedCurrency) {
+        throw new Error('checkout-reference-conflict')
+      }
+      if (['paid', 'success', 'successful', 'settled', 'verified'].includes(priorStatus)) {
+        throw new Error('booking-already-paid')
+      }
+      const existingUrl = clean(prior.checkoutUrl ?? prior.authorizationUrl, 2000)
+      if (existingUrl && ['pending', 'pending_payment'].includes(priorStatus)) {
+        const parsed = new URL(existingUrl)
+        if (parsed.protocol === 'https:' && parsed.hostname === 'checkout.paystack.com') {
+          return {
+            ok: true, reference, payment_reference: reference, authorizationUrl: existingUrl,
+            checkoutUrl: existingUrl, accessCode: null, orderId: reference,
+            payment_status: 'pending', order_status: 'pending_payment',
+            paystackSplit: prior.paystackSplit ?? null,
+          }
+        }
+      }
+      throw new Error('checkout-reference-requires-review')
+    }
+  }
+
   const paystack = await initializePaystack(paystackPayload)
   const authorizationUrl = paystack.data?.authorization_url ?? null
+  if (!authorizationUrl) throw new Error('checkout-url-missing')
   const now = admin.firestore.FieldValue.serverTimestamp()
   const nowIso = new Date().toISOString()
   const clientOrderId = clean(body.client_order_id ?? body.clientOrderId, 220) || reference
