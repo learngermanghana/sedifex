@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import './BusinessHome.css'
+import { httpsCallable } from 'firebase/functions'
+import { functions } from '../firebase'
 
 const slides = [
   ['Inventory & sales','Take control of your business inventory.','Track products, manage stock and record daily sales.','Inventory overview','Products|Stock movements|Sales'],
@@ -13,8 +15,21 @@ const slides = [
 const industries = ['Retail & supermarkets','Beauty & salons','Healthcare services','Fashion & boutiques','Events','Education','Professional services','Online businesses']
 export const annualFeatures = ['Inventory and sales management','Bookings and service management','Website integration','Payments and payment links','Customer and staff management','Business reports','Software updates and standard support']
 
+export function AnnualUsdPrice() {
+  const [rate, setRate] = useState<number | null>(null)
+  useEffect(() => {
+    let active = true
+    httpsCallable<unknown, { ghsToUsd: number }>(functions, 'getCurrencyRates')({}).then(result => {
+      const value = Number(result.data.ghsToUsd)
+      if (active && Number.isFinite(value) && value > 0) setRate(value)
+    }).catch(() => {})
+    return () => { active = false }
+  }, [])
+  return <p>{rate === null ? 'USD equivalent currently unavailable.' : 'Approximately ' + new Intl.NumberFormat('en-US', {style:'currency',currency:'USD'}).format(1200 * rate) + ' USD / year'} · Payment charged in GHS.</p>
+}
+
 export function AnnualOffer({onSignup}: {onSignup: () => void}) {
-  return <section className="bh-section bh-pricing" id="pricing"><p className="bh-kicker">Simple, transparent pricing</p><h2>One platform. One price. One year.</h2><article className="bh-price"><p className="bh-kicker">Sedifex Business</p><strong>GH₵1,200 <small>/ year</small></strong><p>Equivalent to GH₵100 per month, billed annually.</p><ul>{annualFeatures.map(feature => <li key={feature}>✓ {feature}</li>)}</ul><button type="button" className="bh-primary" onClick={onSignup}>Get started</button><p>Payment processing, message credits and custom website development are separate. Contact us to confirm annual plan activation.</p></article></section>
+  return <section className="bh-section bh-pricing" id="pricing"><p className="bh-kicker">Simple, transparent pricing</p><h2>One platform. One price. One year.</h2><article className="bh-price"><p className="bh-kicker">Sedifex Business</p><strong>GH₵1,200 <small>/ year</small></strong><AnnualUsdPrice/><p>Equivalent to GH₵100 per month, billed annually.</p><ul>{annualFeatures.map(feature => <li key={feature}>✓ {feature}</li>)}</ul><button type="button" className="bh-primary" onClick={onSignup}>Get started</button><p>Payment processing, message credits and custom website development are separate.</p></article></section>
 }
 
 export default function BusinessHome({onLogin,onSignup}: {onLogin: () => void; onSignup: () => void}) {
