@@ -2,8 +2,8 @@
   min-height: 100dvh;
   width: 100%;
   overflow-x: hidden;
-  background: #f8fafc;
-  color: #0f172a;
+  background: #f7f5fb;
+  color: #261445;
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
@@ -18,10 +18,10 @@
 .quickpay-card {
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #e5ddef;
   border-radius: 28px;
   background: #ffffff;
-  box-shadow: 0 18px 45px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 18px 45px rgba(38, 20, 69, 0.08);
 }
 
 .quickpay-hero {
@@ -37,11 +37,11 @@
   height: 64px;
   margin: 0 auto;
   border-radius: 22px;
-  background: linear-gradient(135deg, #2563eb, #6d28d9);
+  background: linear-gradient(135deg, #6234ce, #4d2887);
   color: #ffffff;
   font-size: 30px;
   font-weight: 900;
-  box-shadow: 0 12px 28px rgba(37, 99, 235, 0.28);
+  box-shadow: 0 12px 28px rgba(98, 52, 206, 0.28);
 }
 
 .quickpay-title {
@@ -50,7 +50,7 @@
   line-height: 1.05;
   font-weight: 900;
   letter-spacing: -0.04em;
-  color: #1d4ed8;
+  color: #5128a6;
 }
 
 .quickpay-subtitle {
@@ -58,7 +58,7 @@
   font-size: 18px;
   line-height: 1.25;
   font-weight: 900;
-  color: #0f172a;
+  color: #261445;
 }
 
 .quickpay-copy {
@@ -67,7 +67,7 @@
   font-size: 15px;
   line-height: 1.7;
   font-weight: 500;
-  color: #475569;
+  color: #594d6b;
 }
 
 .quickpay-search-card {
@@ -80,7 +80,7 @@
   font-size: 20px;
   line-height: 1.2;
   font-weight: 900;
-  color: #0f172a;
+  color: #261445;
 }
 
 .quickpay-input-shell {
@@ -90,18 +90,18 @@
   min-height: 56px;
   margin-top: 14px;
   padding: 0 14px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #e5ddef;
   border-radius: 18px;
-  background: #f8fafc;
+  background: #f7f5fb;
 }
 
 .quickpay-input-shell:focus-within {
-  border-color: #2563eb;
-  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.12);
+  border-color: #6234ce;
+  box-shadow: 0 0 0 4px rgba(98, 52, 206, 0.12);
 }
 
 .quickpay-search-icon {
-  color: #94a3b8;
+  color: #756984;
   font-size: 24px;
   line-height: 1;
 }
@@ -112,18 +112,18 @@
   border: 0;
   outline: 0;
   background: transparent;
-  color: #0f172a;
+  color: #261445;
   font-size: 16px;
   font-weight: 600;
 }
 
 .quickpay-input::placeholder {
-  color: #94a3b8;
+  color: #756984;
 }
 
 .quickpay-helper {
   margin: 12px 0 0;
-  color: #64748b;
+  color: #665b78;
   font-size: 14px;
   line-height: 1.6;
 }
@@ -155,9 +155,9 @@
 
 .quickpay-primary {
   border: 0;
-  background: linear-gradient(90deg, #3b82f6, #7c3aed);
+  background: linear-gradient(90deg, #6234ce, #7c3aed);
   color: #ffffff;
-  box-shadow: 0 12px 24px rgba(59, 130, 246, 0.24);
+  box-shadow: 0 12px 24px rgba(98, 52, 206, 0.24);
 }
 
 .quickpay-primary:disabled {
@@ -166,9 +166,9 @@
 }
 
 .quickpay-secondary {
-  border: 1px solid #e2e8f0;
+  border: 1px solid #e5ddef;
   background: #ffffff;
-  color: #0f172a;
+  color: #261445;
 }
 
 .quickpay-results {
@@ -184,12 +184,12 @@
   width: 100%;
   box-sizing: border-box;
   padding: 14px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #e5ddef;
   border-radius: 22px;
   background: #ffffff;
-  color: #0f172a;
+  color: #261445;
   text-decoration: none;
-  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.06);
+  box-shadow: 0 10px 24px rgba(38, 20, 69, 0.06);
 }
 
 .quickpay-avatar {
@@ -201,7 +201,7 @@
   height: 50px;
   border-radius: 18px;
   overflow: hidden;
-  background: linear-gradient(135deg, #2563eb, #6d28d9);
+  background: linear-gradient(135deg, #6234ce, #4d2887);
   color: #ffffff;
   font-size: 20px;
   font-weight: 900;
@@ -222,7 +222,7 @@
 .quickpay-store-name {
   margin: 0;
   overflow: hidden;
-  color: #0f172a;
+  color: #261445;
   font-size: 16px;
   font-weight: 900;
   line-height: 1.25;
@@ -233,7 +233,7 @@
 .quickpay-store-category {
   margin: 4px 0 0;
   overflow: hidden;
-  color: #64748b;
+  color: #665b78;
   font-size: 14px;
   line-height: 1.3;
   text-overflow: ellipsis;
@@ -242,7 +242,7 @@
 
 .quickpay-chevron {
   flex: 0 0 auto;
-  color: #cbd5e1;
+  color: #d9cde9;
   font-size: 26px;
   font-weight: 700;
 }
@@ -271,7 +271,7 @@
   width: 46px;
   height: 46px;
   border-radius: 999px;
-  background: linear-gradient(135deg, #2563eb, #6d28d9);
+  background: linear-gradient(135deg, #6234ce, #4d2887);
   color: #ffffff;
   font-size: 18px;
   font-weight: 900;
@@ -280,7 +280,7 @@
 .quickpay-step-line {
   width: 1px;
   height: 46px;
-  background: #e2e8f0;
+  background: #e5ddef;
 }
 
 .quickpay-step-body {
@@ -290,7 +290,7 @@
 
 .quickpay-step-title {
   margin: 0;
-  color: #0f172a;
+  color: #261445;
   font-size: 20px;
   line-height: 1.2;
   font-weight: 900;
@@ -298,7 +298,7 @@
 
 .quickpay-step-copy {
   margin: 8px 0 0;
-  color: #475569;
+  color: #594d6b;
   font-size: 15px;
   line-height: 1.55;
   font-weight: 500;
@@ -319,18 +319,18 @@
 
 .quickpay-chip {
   flex: 0 0 auto;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #e5ddef;
   border-radius: 16px;
   background: #ffffff;
-  color: #334155;
+  color: #443553;
   padding: 11px 18px;
   font-size: 14px;
   font-weight: 800;
 }
 
 .quickpay-chip-active {
-  border-color: #6d28d9;
-  background: #6d28d9;
+  border-color: #4d2887;
+  background: #4d2887;
   color: #ffffff;
 }
 
@@ -341,7 +341,7 @@
 
 .quickpay-section-title {
   margin: 0 0 14px;
-  color: #0f172a;
+  color: #261445;
   font-size: 24px;
   font-weight: 900;
   letter-spacing: -0.03em;
@@ -364,3 +364,14 @@
     padding: 28px;
   }
 }
+
+/* Match the public checkout theme without changing store discovery. */
+.quickpay-hero { background: repeating-radial-gradient(circle at 90% 25%, transparent 0 40px, #ffffff13 41px 42px, transparent 43px 55px), linear-gradient(110deg,#261445,#4d2887); border:0; box-shadow:none; }
+.quickpay-hero .quickpay-title, .quickpay-hero .quickpay-subtitle { color:#fff; }
+.quickpay-hero .quickpay-copy { color:#ede6f8; }
+.quickpay-logo { width:48px; height:48px; border-radius:14px; background:#6234ce; box-shadow:none; }
+.quickpay-card { border-radius:20px; box-shadow:0 4px 16px #26144508; }
+.quickpay-store-row { border-radius:14px; box-shadow:none; }
+.quickpay-store-row:hover { border-color:#6234ce; background:#f7f5fb; }
+.quickpay-root :is(button,a,input):focus-visible { outline:3px solid #6234ce; outline-offset:3px; }
+.quickpay-primary:disabled { opacity:1; background:#ede6f8; color:#594d6b; box-shadow:none; }
