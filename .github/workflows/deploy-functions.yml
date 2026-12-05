@@ -12,6 +12,7 @@ on:
       - 'firestore.indexes.json'
       - 'firebase.json'
       - '.firebaserc'
+      - '.github/workflows/deploy-functions.yml'
       - '.github/scripts/deploy-functions-with-retry.sh'
 
 concurrency:
@@ -35,7 +36,9 @@ jobs:
           PREVIOUS_COMMIT: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] ||
+             [[ "$(git diff --name-only "$PREVIOUS_COMMIT" HEAD 2>/dev/null || true)" == ".github/workflows/deploy-functions.yml" ]]; then
+            echo 'paystack_rotation=true' >> "$GITHUB_OUTPUT"
             echo 'checkout_only=true' >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -97,6 +100,7 @@ jobs:
       - name: Write Functions env file
         env:
           FUNCTIONS_ENV_SEDIFEX_WEB: ${{ secrets.FUNCTIONS_ENV_SEDIFEX_WEB }}
+          PAYSTACK_ROTATION: ${{ steps.scope.outputs.paystack_rotation }}
           SEDIFEX_PAYSTACK_SECRET_KEY: ${{ secrets.SEDIFEX_PAYSTACK_SECRET_KEY }}
           SEDIFEX_PLATFORM_COLLECTION_STORES: ${{ vars.SEDIFEX_PLATFORM_COLLECTION_STORES }}
           BOOKING_EMAIL_WEBHOOK_URL: ${{ secrets.SEDIFEX_BOOKING_EMAIL_WEBHOOK_URL }}
@@ -125,7 +129,7 @@ jobs:
           const path = 'functions/.env.sedifex-web';
           let existing = fs.readFileSync(path, 'utf8');
           const paystackKey = (process.env.SEDIFEX_PAYSTACK_SECRET_KEY || '').trim();
-          if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' && !paystackKey) {
+          if (process.env.PAYSTACK_ROTATION === 'true' && !paystackKey) {
             throw new Error('Add the SEDIFEX_PAYSTACK_SECRET_KEY repository secret before rotating the Paystack credential.');
           }
           if (paystackKey) {
@@ -215,7 +219,7 @@ jobs:
       - name: Build and list functions to deploy
         run: |
           npm --prefix functions run build
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+          if [[ "${{ steps.scope.outputs.paystack_rotation }}" == 'true' ]]; then
             echo 'FUNCTIONS_ONLY=functions:integrationCheckoutCreate,functions:v1IntegrationBookings,functions:openBookingPaymentLink,functions:createBookingPaymentLink,functions:createCheckout,functions:paystackWebhook,functions:handlePaystackWebhook,functions:createPaystackMerchantSubaccount,functions:fetchPaystackMerchantSubaccount,functions:fetchPaystackSettlementBanks,functions:syncPaystackMerchantSubaccountOnStoreWrite' >> "$GITHUB_ENV"
             exit 0
           fi
