@@ -97,7 +97,21 @@ async function run() {
   assert.equal((await createMerchantCheckout({ ...base, bookingId: 'cancelled', amount: 100, currency: 'GHS' })).body.error, 'booking-balance-unavailable')
   fail = true
   const failing = { ...base, bookingId: 'booking-b', reference: 'IB-BOOKING-B', amount: 100, currency: 'GHS', items: [] }
-  await assert.rejects(createMerchantCheckout(failing), /Test provider failure/)
+  await assert.rejects(createMerchantCheckout(failing), error => {
+    const fields = require('../lib/paymentDiagnostics').paymentErrorFields(error)
+    assert.equal(fields.paymentStage, 'paystack-initialize')
+    assert.equal(fields.httpStatus, 503)
+    assert.equal(fields.errorCode, 'provider-server-error')
+    assert.equal(fields.keyConfigured, true)
+    assert.ok(!JSON.stringify(fields).includes('Test provider failure'))
+    return true
+  })
+  const { providerDiagnostic, paymentErrorFields } = require('../lib/paymentDiagnostics')
+  assert.equal(providerDiagnostic(401, 'Invalid key: sk_live_example').errorCode, 'provider-invalid-key')
+  assert.equal(providerDiagnostic(403, 'IP address not whitelisted').errorCode, 'provider-ip-restriction')
+  assert.equal(providerDiagnostic(400, 'Invalid subaccount ACCT_private').errorCode, 'provider-subaccount-rejection')
+  assert.ok(!JSON.stringify(providerDiagnostic(400, 'Invalid subaccount ACCT_private', 'customer@example.test')).includes('private'))
+  assert.equal(paymentErrorFields(new Error('merchant-payment-routing-unavailable')).errorCode, 'merchant-payment-routing-unavailable')
   assert.equal((await createMerchantCheckout({ ...failing, reference: 'replacement' })).body.error, 'booking-checkout-verification-required')
   assert.equal(sends.length, 2)
   const claimRecord = db.listCollection('bookingCheckoutClaims').find(row => row.data.bookingId === 'booking-b')
