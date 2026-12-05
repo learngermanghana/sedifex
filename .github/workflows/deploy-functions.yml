@@ -25,6 +25,29 @@ jobs:
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Select checkout-only deployment when applicable
+        id: scope
+        env:
+          PREVIOUS_COMMIT: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if ! git cat-file -e "${PREVIOUS_COMMIT}^{commit}" 2>/dev/null; then
+            exit 0
+          fi
+          changed="$(git diff --name-only "$PREVIOUS_COMMIT" HEAD)"
+          if [[ -z "$changed" ]] || ! grep -q '^functions/src/' <<< "$changed"; then
+            exit 0
+          fi
+          while IFS= read -r path; do
+            case "$path" in
+              functions/src/integrationQuickPayCheckoutCreate.ts|functions/src/integrationBookings.ts|functions/src/bookingPaymentLinks.ts|functions/src/paymentDiagnostics.ts|functions/test/merchantBookingCheckout.test.js|functions/test/integrationQuickPayCheckoutCreate.test.js|.github/workflows/deploy-functions.yml) ;;
+              *) exit 0 ;;
+            esac
+          done <<< "$changed"
+          echo 'checkout_only=true' >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -117,6 +140,7 @@ jobs:
           NODE
 
       - name: Pause removed background scheduler jobs
+        if: steps.scope.outputs.checkout_only != 'true'
         run: |
           set -euo pipefail
           SCHEDULER_JOBS="$(gcloud scheduler jobs list --location us-central1 --project sedifex-web --format='value(name)')"
@@ -145,6 +169,7 @@ jobs:
           done
 
       - name: Delete removed background automation functions
+        if: steps.scope.outputs.checkout_only != 'true'
         run: |
           for fn in \
             exportDailyStoreReports \
@@ -172,6 +197,10 @@ jobs:
       - name: Build and list functions to deploy
         run: |
           npm --prefix functions run build
+          if [[ "${{ steps.scope.outputs.checkout_only }}" == 'true' ]]; then
+            echo 'FUNCTIONS_ONLY=functions:integrationCheckoutCreate,functions:v1IntegrationBookings,functions:openBookingPaymentLink,functions:createBookingPaymentLink' >> "$GITHUB_ENV"
+            exit 0
+          fi
           FUNCTIONS_LIST=$(node -e "const exportsMap = require('./functions/lib/index.js'); const deployable = Object.entries(exportsMap).filter(([name, value]) => !name.startsWith('__') && value && typeof value === 'function' && (value.__endpoint || value.__trigger)).map(([name]) => name); process.stdout.write(deployable.join(','));")
           if [ -z "$FUNCTIONS_LIST" ]; then
             echo "No deployable function exports found in functions/lib/index.js"
@@ -188,11 +217,14 @@ jobs:
         run: .github/scripts/deploy-functions-with-retry.sh
 
       - name: Enable booking reminder schedule
+        if: steps.scope.outputs.checkout_only != 'true'
         run: |
           gcloud scheduler jobs resume firebase-schedule-processBookingEmailReminders-us-central1 --location us-central1 --project sedifex-web
 
       - name: Deploy Firestore rules
+        if: steps.scope.outputs.checkout_only != 'true'
         run: firebase deploy --only firestore:rules --config firebase.firestore-default.json --project sedifex-web --force
 
       - name: Deploy Firestore indexes
+        if: steps.scope.outputs.checkout_only != 'true'
         run: firebase deploy --only firestore:indexes --config firebase.firestore-default.json --project sedifex-web --force
