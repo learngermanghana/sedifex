@@ -117,7 +117,34 @@ async function checkAvailability() {
     db.collection = originalCollection
   }
 }
+async function checkDirectory() {
+  const originalCollection = db.collection
+  const records = [
+    { status: 'published', slug: 'sample-store', businessName: 'Sample Store', integrationApiKey: 'not-public', businessLogoUrl: 'https://example.com/logo.png' },
+    { status: 'draft', slug: 'draft-store', businessName: 'Draft Store' },
+    { status: 'published', slug: '../bad', businessName: 'Bad slug' },
+  ]
+  db.collection = name => {
+    assert.equal(name, 'storeSettings')
+    return { where(field, op, value) {
+      assert.deepEqual([field, op, value], ['websiteBuilder.status', '==', 'published'])
+      return { limit(size) {
+        assert.equal(size, 50)
+        return { get: async () => ({ docs: records.filter(row => row.status === value).map(row => ({ get: () => row })) }) }
+      } }
+    } }
+  }
+  try {
+    const result = {}
+    await v1IntegrationBookings({ method: 'GET', query: { publicDirectory: '1' }, get: () => '' }, {
+      set() {}, status(code) { result.status = code; return this }, json(data) { result.data = data },
+    })
+    assert.equal(result.status, 200)
+    assert.deepEqual(result.data.businesses, [{ slug: 'sample-store', name: 'Sample Store', logoUrl: 'https://example.com/logo.png' }])
+  } finally { db.collection = originalCollection }
+}
 async function run() {
+  await checkDirectory()
   const first = {
     slotId: 'slot-a', idempotencyKey: randomUUID(), customer: { name: 'Example A', email: 'a@example.test' },
     paymentAmount: 0.01, paymentStatus: 'paid',
