@@ -370,11 +370,12 @@ async function findCustomerDoc(storeId: string, phone: string, email: string) {
 // Published websites and explicitly public appointment slots are existing
 // publication signals. A merchant can override both with publicBooking.enabled.
 function directoryEnabled(settings: FirebaseFirestore.DocumentSnapshot) {
-  return settings.get('publicBooking.enabled') !== false
+  return asObject(settings.get('publicBooking')).enabled !== false
 }
 function publishedSlug(settings: FirebaseFirestore.DocumentSnapshot) {
-  const slug = clean(settings.get('websiteBuilder.slug'), 100)
-  return settings.get('websiteBuilder.status') === 'published' && /^[a-z0-9-]+$/.test(slug) ? slug : ''
+  const website = asObject(settings.get('websiteBuilder'))
+  const slug = clean(website.slug, 100)
+  return website.status === 'published' && /^[a-z0-9-]+$/.test(slug) ? slug : ''
 }
 function publicBookingBusiness(storeId: string, settings: FirebaseFirestore.DocumentSnapshot, store?: FirebaseFirestore.DocumentSnapshot) {
   const website = asObject(settings.get('websiteBuilder'))
@@ -390,7 +391,7 @@ function publicBookingBusiness(storeId: string, settings: FirebaseFirestore.Docu
     category: clean(profile.category || store?.get('businessCategory') || store?.get('category'), 120),
   }
 }
-function isPublicPaidSlot(slot: Record<string, unknown>, now: number) {
+function isPublicPaidSlot(slot: Record<string, unknown>, now: number, checkCapacity = true) {
   const date = clean(slot.eventDate, 40)
   const start = slot.startAt as { toMillis?: () => number } | undefined
   const startMs = start?.toMillis?.()
@@ -398,7 +399,7 @@ function isPublicPaidSlot(slot: Record<string, unknown>, now: number) {
     && (!slot.registrationMode || slot.registrationMode === 'paid')
     && toNumber(slot.price, 0) > 0 && ['GHS', 'USD'].includes((clean(slot.currency, 20) || 'GHS').toUpperCase())
     && (startMs == null || startMs > now) && (!date || date >= new Date(now).toISOString().slice(0, 10))
-    && !(Number(slot.capacity) > 0 && Number(slot.seatsBooked || 0) >= Number(slot.capacity))
+    && (!checkCapacity || !(Number(slot.capacity) > 0 && Number(slot.seatsBooked || 0) >= Number(slot.capacity)))
 }
 
 export const v1IntegrationBookings = functions.https.onRequest(async (req, res): Promise<void> => {
@@ -532,12 +533,12 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         cursor = page.docs[page.size - 1]
       }
     }
-    if (directStoreId && !publishedSlug(website) && website.get('publicBooking.enabled') !== true && !offers.length) {
+    if (directStoreId && !publishedSlug(website) && asObject(website.get('publicBooking')).enabled !== true && !offers.length) {
       res.status(404).json({ error: 'booking-page-unavailable' }); return
     }
     const business = publicBookingBusiness(id, website, store)
     const profile = asObject(store?.get('publicProfile'))
-    const published = website.get('websiteBuilder.status') === 'published'
+    const published = settings.status === 'published'
     res.status(200).json({
       storeId: id, name: business?.name || (published ? clean(settings.businessName, 180) : '') || slug,
       logoUrl: business?.logoUrl || null,
@@ -601,7 +602,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       const slot = slotSnap.data()
       const price = toNumber(slot?.price, -1)
       const currency = (clean(slot?.currency, 20) || 'GHS').toUpperCase()
-      if (!directoryEnabled(settings) || (website.status !== 'published' && !storeSnap.exists) || !slot || !isPublicPaidSlot(slot, Date.now())
+      if (!directoryEnabled(settings) || (website.status !== 'published' && !storeSnap.exists) || !slot || !isPublicPaidSlot(slot, Date.now(), false)
         || slot.visibleOnWebsite === false
         || price <= 0 || !['GHS', 'USD'].includes(currency) || !validEmail(clean(asObject(submitted.customer).email, 240))) {
         res.status(409).json({ error: 'public-booking-slot-unavailable', message: 'This appointment cannot be booked online. Contact the business for help.' })
