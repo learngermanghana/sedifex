@@ -892,7 +892,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
           storeId,
           bookingId: bookingRef.id,
           reference,
-          ...paymentErrorFields(error),: paymentInitializationError,
+          ...paymentErrorFields(error),
         })
       }
     }
