@@ -1,3 +1,4 @@
+import { getOrCreateBookingPaymentLink } from './bookingPaymentLinks'
 import { bookingSchedule, canConfirmAttendance } from './bookingReminderCore'
 import * as functions from 'firebase-functions/v1'
 import { randomBytes } from 'crypto'
@@ -37,9 +38,6 @@ type PortalRequest = {
 
 const PUBLIC_APP_BASE_URL = (process.env.SEDIFEX_PUBLIC_APP_URL || 'https://sedifex.com').replace(/\/$/, '')
 const CUSTOMER_PORTAL_BASE_URL = (process.env.SEDIFEX_CUSTOMER_PORTAL_BASE_URL || 'https://pay.sedifex.com').replace(/\/$/, '')
-const CHECKOUT_CREATE_URL = process.env.SEDIFEX_CHECKOUT_CREATE_URL
-  || 'https://us-central1-sedifex-web.cloudfunctions.net/integrationCheckoutCreate'
-const CONTRACT_VERSION = process.env.INTEGRATION_CONTRACT_VERSION || '2026-04-13'
 const COLLECTION_SCAN_LIMIT = 250
 
 function text(value: unknown, max = 5000) {
@@ -800,122 +798,15 @@ export const createCustomerPortalPaymentCheckout = functions.https.onCall(async 
     throw new functions.https.HttpsError('failed-precondition', 'This booking has no outstanding balance.')
   }
 
-  const safeBookingId = loaded.bookingId.replace(/[^A-Za-z0-9._=-]/g, '-').slice(0, 80) || 'booking'
-  const reference = `portal_${safeBookingId}_${Date.now()}_${randomBytes(4).toString('hex')}`.slice(0, 100)
-  const realEmail = email(loaded.customer.email) || email(firstText(loaded.booking, ['customerEmail', 'email', 'customer.email'], 220))
-  const checkoutEmail = realEmail || `portal-${safeBookingId}-${Date.now()}@sedifex.com`
-  const name = customerName(loaded.customer)
-  const phone = text(loaded.customer.phone, 80) || firstText(loaded.booking, ['customerPhone', 'phone', 'customer.phone'], 80)
-  const service = bookingServiceName(loaded.booking)
-  const currency = firstText(loaded.booking, ['currency', 'payment.currency'], 20) || 'GHS'
-  const returnUrl = `${CUSTOMER_PORTAL_BASE_URL}/customer-portal/${encodeURIComponent(loaded.token)}?payment=returning&reference=${encodeURIComponent(reference)}`
-  const checkoutBody = {
-    storeId: loaded.link.storeId,
-    merchantId: loaded.link.storeId,
-    reference,
-    clientOrderId: reference,
-    bookingId: loaded.bookingId,
-    amount: outstanding,
-    currency,
-    customer: { name, email: checkoutEmail, phone },
-    customerEmail: checkoutEmail,
-    customerName: name,
-    customerPhone: phone,
-    returnUrl,
-    sourceChannel: 'customer_portal',
-    sourceLabel: 'Sedifex Customer Portal',
-    paymentMethod: 'ONLINE',
-    paymentProvider: 'paystack',
-    paymentCollectionMode: 'online_checkout',
-    quickPay: true,
-    quickPayType: 'BOOKING',
-    accountingType: 'booking',
-    orderType: 'booking',
-    items: [{
-      item_id: loaded.bookingId,
-      itemId: loaded.bookingId,
-      name: `Balance - ${service}`,
-      serviceName: service,
-      type: 'SERVICE',
-      item_type: 'service',
-      quickPayType: 'BOOKING',
-      accountingType: 'booking',
-      qty: 1,
-      quantity: 1,
-      unitPrice: outstanding,
-      price: outstanding,
-    }],
-    pricing_snapshot: {
-      pricing_version: 'customer-portal-balance-v1',
-      currency,
-      subtotal: Math.round(outstanding * 100),
-      tax_total: 0,
-      final_total: Math.round(outstanding * 100),
-      items: [{ item_id: loaded.bookingId, name: `Balance - ${service}`, qty: 1, unit_price: Math.round(outstanding * 100), line_total: Math.round(outstanding * 100), type: 'SERVICE', quickPayType: 'BOOKING', accountingType: 'booking' }],
-    },
-    metadata: {
-      quickPay: true,
-      portalPayment: true,
-      balancePayment: true,
-      bookingId: loaded.bookingId,
-      customerId: loaded.link.customerId,
-      itemName: service,
-      source: 'customer_portal',
-    },
+  const link = await getOrCreateBookingPaymentLink(loaded.link.storeId, loaded.bookingId)
+  if (!link?.url) {
+    throw new functions.https.HttpsError('failed-precondition', 'This booking balance needs review. Contact the business before paying.')
   }
-
-  let response: Response
-  try {
-    response = await fetch(CHECKOUT_CREATE_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        'X-Sedifex-Contract-Version': CONTRACT_VERSION,
-      },
-      body: JSON.stringify(checkoutBody),
-    })
-  } catch (error) {
-    functions.logger.error('Customer portal checkout request failed', { bookingId: loaded.bookingId, error })
-    throw new functions.https.HttpsError('unavailable', 'Payment checkout is temporarily unavailable. Please try again.')
-  }
-
-  let payload: RecordMap = {}
-  try {
-    payload = await response.json() as RecordMap
-  } catch {
-    payload = {}
-  }
-  const checkoutUrl = text(payload.checkoutUrl, 1400) || text(payload.authorizationUrl, 1400)
-  if (!response.ok || !checkoutUrl) {
-    functions.logger.error('Customer portal checkout creation was rejected', { bookingId: loaded.bookingId, status: response.status, payload })
-    throw new functions.https.HttpsError('unavailable', 'Payment checkout could not be opened. Please try again or contact the business.')
-  }
-
-  await logCustomerMessage(loaded.link.customerId, `portal-payment-${reference}`, {
-    storeId: loaded.link.storeId,
-    customerName: name,
-    channel: 'portal',
-    direction: 'inbound',
-    source: 'customer_portal',
-    eventType: 'customer.portal_payment_started',
-    subject: 'Portal payment started',
-    body: `Customer opened checkout for ${currency} ${outstanding.toFixed(2)} outstanding on booking ${bookingReference(loaded.bookingId, loaded.booking)}.`,
-    status: 'checkout_created',
-    bookingId: loaded.bookingId,
-    bookingReference: bookingReference(loaded.bookingId, loaded.booking),
-    paymentReference: reference,
-    amount: outstanding,
-    currency,
-  })
-
   return {
     ok: true,
-    checkoutUrl,
-    reference,
+    checkoutUrl: link.url,
+    reference: bookingReference(loaded.bookingId, loaded.booking),
     amount: outstanding,
-    currency,
-    processingFeeMinor: numberValue(record(payload.pricingSnapshot).processingFeeMinor) ?? null,
-    customerTotalMinor: numberValue(record(payload.pricingSnapshot).customerTotalMinor) ?? null,
+    currency: firstText(loaded.booking, ['currency', 'attributes.currency', 'payment.currency'], 20) || 'GHS',
   }
 })

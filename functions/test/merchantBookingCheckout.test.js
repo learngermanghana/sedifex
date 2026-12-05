@@ -1,0 +1,96 @@
+const assert = require('node:assert/strict')
+const { MockFirestore } = require('./helpers/mockFirestore')
+const db = new MockFirestore({
+  'stores/store-a': { paymentRouting: { paystackSubaccountCode: 'ACCT_store_a', percentageCharge: 3, status: 'ACTIVE', settlementMode: 'subaccount' } },
+  'stores/store-a/integrationBookings/booking-a': { paymentAmount: 10, currency: 'USD', paymentStatus: 'pending' },
+  'stores/store-a/integrationBookings/booking-b': { paymentAmount: 100, currency: 'GHS', paymentStatus: 'pending' },
+  'stores/store-a/integrationBookings/cancelled': { paymentAmount: 100, currency: 'GHS', bookingStatus: 'cancelled' },
+  'stores/no-routing/integrationBookings/booking-a': { paymentAmount: 10, currency: 'USD', paymentStatus: 'pending' },
+  'stores/store-a/services/service-a': { name: 'Consultation', price: 10, currency: 'USD', isPublic: true },
+})
+
+function snapshot(ref) {
+  const value = db.getRaw(ref.path)
+  return { exists: Boolean(value), data: () => value, get: key => value?.[key] }
+}
+const collection = db.collection.bind(db)
+function wrap(ref) {
+  const doc = ref.doc.bind(ref)
+  ref.doc = id => {
+    const result = doc(id)
+    const child = result.collection.bind(result)
+    result.collection = name => wrap(child(name))
+    result.create = async value => {
+      assert.equal(db.getRaw(result.path), undefined)
+      db.setRaw(result.path, value)
+    }
+    return result
+  }
+  return ref
+}
+db.collection = name => wrap(collection(name))
+db.getAll = async (...refs) => refs.map(snapshot)
+let tail = Promise.resolve()
+db.runTransaction = handler => {
+  const result = tail.then(() => handler({
+    get: async ref => snapshot(ref),
+    getAll: db.getAll,
+    create: (ref, value) => db.setRaw(ref.path, value),
+    update: (ref, value) => db.setRaw(ref.path, { ...db.getRaw(ref.path), ...value }),
+  }))
+  tail = result.catch(() => {})
+  return result
+}
+function stub(path, exports) {
+  const id = require.resolve(path)
+  require.cache[id] = { id, filename: id, loaded: true, exports }
+}
+stub('../lib/firestore', { defaultDb: db, admin: { firestore: { FieldValue: { serverTimestamp: () => null } } } })
+stub('../lib/currencyRates', { getUsdGhsRates: async () => ({ usdToGhs: 12, fetchedAt: '2026-12-05' }) })
+process.env.PAYSTACK_SECRET_KEY = 'test-key'
+const sends = []
+let fail = false
+global.fetch = async (url, options) => {
+  assert.equal(url, 'https://api.paystack.co/transaction/initialize')
+  const input = JSON.parse(options.body)
+  sends.push(input)
+  if (fail) return Response.json({ status: false, message: 'Test provider failure' }, { status: 503 })
+  return Response.json({ status: true, data: { authorization_url: `https://checkout.paystack.com/${input.reference}` } })
+}
+const { createMerchantCheckout } = require('../lib/integrationQuickPayCheckoutCreate')
+const base = {
+  storeId: 'store-a', bookingId: 'booking-a', reference: 'IB-BOOKING-A', amount: 10, currency: 'USD',
+  customer: { email: 'buyer@example.test' }, accountingType: 'booking', itemType: 'service',
+  items: [{ itemId: 'service-a', itemType: 'service', quantity: 1 }],
+  subaccount: 'ACCT_untrusted_body',
+}
+async function run() {
+  const [first, second] = await Promise.all([
+    createMerchantCheckout(base),
+    createMerchantCheckout({ ...base, reference: 'BP-different-attempt' }),
+  ])
+  assert.equal(first.status, 200)
+  assert.ok([200, 409].includes(second.status))
+  assert.equal(sends.length, 1)
+  assert.equal(sends[0].subaccount, 'ACCT_store_a')
+  assert.equal(sends[0].bearer, 'subaccount')
+  assert.equal(sends[0].transaction_charge, 360)
+  assert.equal(sends[0].currency, 'GHS')
+  assert.equal(sends[0].amount, Math.ceil(12000 / (1 - 0.0195)))
+  assert.equal(first.body.pricingSnapshot.priceSource, 'sedifex_catalog')
+  const resumed = await createMerchantCheckout({ ...base, reference: 'BP-other' })
+  assert.equal(resumed.body.checkoutUrl, first.body.checkoutUrl)
+  assert.equal(sends.length, 1)
+  assert.equal((await createMerchantCheckout({ ...base, storeId: 'no-routing', items: [] })).body.error, 'merchant-payment-routing-unavailable')
+  assert.equal((await createMerchantCheckout({ ...base, amount: 1 })).body.error, 'booking-balance-unavailable')
+  assert.equal((await createMerchantCheckout({ ...base, bookingId: 'cancelled', amount: 100, currency: 'GHS' })).body.error, 'booking-balance-unavailable')
+  fail = true
+  const failing = { ...base, bookingId: 'booking-b', reference: 'IB-BOOKING-B', amount: 100, currency: 'GHS', items: [] }
+  await assert.rejects(createMerchantCheckout(failing), /Test provider failure/)
+  assert.equal((await createMerchantCheckout({ ...failing, reference: 'replacement' })).body.error, 'booking-checkout-verification-required')
+  assert.equal(sends.length, 2)
+}
+run().then(() => console.log('merchant booking checkout behavior passed')).catch(error => {
+  console.error(error)
+  process.exitCode = 1
+})

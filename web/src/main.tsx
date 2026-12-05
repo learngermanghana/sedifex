@@ -16,6 +16,7 @@ import PublicQuickPayCheckout from './pages/PublicQuickPayCheckout'
 import PublicQuickPayReceipt from './pages/PublicQuickPayReceipt'
 import PublicCustomerPortal from './pages/PublicCustomerPortal'
 import PublicBookingPayment from './pages/PublicBookingPayment'
+import PublicBookingPage from './pages/PublicBookingPage'
 import PublicWebsiteEngine from './pages/PublicWebsiteEngine'
 import PublicEventContractPage from './pages/PublicEventContract'
 import CloseDay from './pages/CloseDay'
@@ -112,6 +113,7 @@ const router = createBrowserRouter([
   { path: '/event-contract/:token', element: <PublicEventContractPage /> },
   { path: '/customer-portal/:token', element: <PublicCustomerPortal /> },
   { path: '/booking-payment/:token', element: <PublicBookingPayment /> },
+  { path: '/book/:slug', element: <PublicBookingPage /> },
   { path: '/login', element: <Navigate to="/" replace /> },
   { path: '/s/:storeId', element: <PublicQuickPayCheckout /> },
   { path: '/sites/:slug/:pageSlug', element: <PublicWebsiteEngine /> },

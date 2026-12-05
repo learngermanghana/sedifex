@@ -1,3 +1,4 @@
+import BookingIntegrationHealth from '../components/BookingIntegrationHealth'
 import React, { useEffect, useState } from 'react'
 import { httpsCallable } from 'firebase/functions'
 import { doc, getDoc, serverTimestamp, setDoc, type Timestamp } from 'firebase/firestore'
@@ -419,6 +420,8 @@ export default function IntegrationSettingsHub({ defaultTab = 'website' }: Props
           </div>
         </div>
       )}
+
+      {tab === 'booking' && storeId && <BookingIntegrationHealth key={storeId} storeId={storeId} />}
 
       {tab === 'booking' && (
         <div className="account-overview__website-sync">
