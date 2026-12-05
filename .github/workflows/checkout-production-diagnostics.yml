@@ -1,0 +1,29 @@
+name: Inspect checkout production diagnostics
+on:
+  push:
+    branches: [diagnostics/checkout-production]
+permissions: {}
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read allowlisted checkout diagnostic fields
+        env:
+          SEDIFEX_GCP_CREDENTIAL: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_SEDIFEX }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          credential_path="$(mktemp)"
+          trap 'rm -f "$credential_path"' EXIT
+          printf '%s' "$SEDIFEX_GCP_CREDENTIAL" > "$credential_path"
+          gcloud auth activate-service-account --key-file="$credential_path" --quiet >/dev/null
+          gcloud functions describe integrationCheckoutCreate --no-gen2 --region=us-central1 --project=sedifex-web --format='table(updateTime,versionId,status)' || true
+          gcloud logging read 'resource.type="cloud_function" AND jsonPayload.paymentStage:* AND (resource.labels.function_name="integrationCheckoutCreate" OR resource.labels.function_name="openBookingPaymentLink" OR resource.labels.function_name="v1IntegrationBookings")' --project=sedifex-web --freshness=60m --limit=35 --format='json(timestamp,resource.labels.function_name,jsonPayload.paymentStage,jsonPayload.errorCode,jsonPayload.httpStatus,jsonPayload.providerCode,jsonPayload.firestoreCode)' | python3 -c '
+          import json, re, sys
+          for event in json.load(sys.stdin):
+              fields = event.get("jsonPayload", {})
+              safe = {key: value for key, value in fields.items()
+                      if isinstance(value, int) or isinstance(value, str) and re.fullmatch("[A-Za-z0-9_-]{1,64}", value)}
+              print(event.get("timestamp"), event.get("resource", {}).get("labels", {}).get("function_name"), safe)
+          '
