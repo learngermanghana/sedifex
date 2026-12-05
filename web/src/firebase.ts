@@ -62,7 +62,7 @@ export const auth = getAuth(app)
 export const storage = getStorage(app)
 
 // Region defaults to us-central1 (where your functions are deployed)
-const FUNCTIONS_REGION = getEnvValue('VITE_FB_FUNCTIONS_REGION') ?? 'us-central1'
+export const FUNCTIONS_REGION = getEnvValue('VITE_FB_FUNCTIONS_REGION') ?? 'us-central1'
 
 export const functions = getFunctions(app, FUNCTIONS_REGION)
 
