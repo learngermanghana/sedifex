@@ -26,12 +26,56 @@ jobs:
             '') echo "Paystack key is missing from runtime configuration." ;;
             *) echo "Paystack key does not have a recognized key prefix." ;;
           esac
-          unset runtime_key
-          gcloud logging read 'resource.type="cloud_function" AND jsonPayload.paymentStage:* AND (resource.labels.function_name="integrationCheckoutCreate" OR resource.labels.function_name="openBookingPaymentLink" OR resource.labels.function_name="v1IntegrationBookings")' --project=sedifex-web --freshness=60m --limit=35 --format='json(timestamp,resource.labels.function_name,jsonPayload.paymentStage,jsonPayload.errorCode,jsonPayload.httpStatus,jsonPayload.providerCode,jsonPayload.firestoreCode)' | python3 -c '
-          import json, re, sys
-          for event in json.load(sys.stdin):
-              fields = event.get("jsonPayload", {})
-              safe = {key: value for key, value in fields.items()
-                      if isinstance(value, int) or isinstance(value, str) and re.fullmatch("[A-Za-z0-9_-]{1,64}", value)}
-              print(event.get("timestamp"), event.get("resource", {}).get("labels", {}).get("function_name"), safe)
-          '
+          export SEDIFEX_RUNTIME_KEY="$runtime_key"
+          python3 <<'PY'
+          import json, os, re, subprocess, urllib.error, urllib.request
+          token = subprocess.check_output(["gcloud","auth","print-access-token"], text=True).strip()
+          key = os.environ["SEDIFEX_RUNTIME_KEY"]
+          def get(url, credential):
+              if not credential:
+                  return 0, {}
+              request = urllib.request.Request(url, headers={"Authorization":"Bearer "+credential})
+              try:
+                  with urllib.request.urlopen(request, timeout=15) as response:
+                      return response.status, json.load(response)
+              except urllib.error.HTTPError as error:
+                  try:
+                      return error.code, json.load(error)
+                  except (ValueError, OSError):
+                      return error.code, {}
+              except OSError:
+                  return 0, {}
+          def category(result):
+              message = str(result.get("message", "")).lower()
+              for name, pattern in [
+                  ("ip-restriction", r"whitelist|allowlist|ip address"),
+                  ("key-rejection", r"invalid.{0,20}key|expired.{0,15}key"),
+                  ("account-restriction", r"disabled|restricted|suspended|not activated"),
+                  ("request-hashing", r"request hash|signature|checksum"),
+              ]:
+                  if re.search(pattern, message):
+                      return name
+              return "unspecified"
+          http, info = get("https://api.paystack.co/subaccount?perPage=1", key)
+          print("Paystack API list, from CI egress:", http, "accepted" if info.get("status") is True else category(info))
+          for label, store in [("Onco Nurse","YvRddOFEYlhYoNrwqSyHwShPioR2"),("store in supplied log","tAipWCKjLBgMJR5ofEIXEe6F8iw2")]:
+              code = ""
+              for collection in ["stores","storeSettings","paystackSubaccounts"]:
+                  url = f"https://firestore.googleapis.com/v1/projects/sedifex-web/databases/(default)/documents/{collection}/{store}"
+                  http, result = get(url, token)
+                  data = result.get("fields", {})
+                  routing = data.get("paymentRouting", {}).get("mapValue", {}).get("fields", {})
+                  status = (routing if collection != "paystackSubaccounts" else data).get("status", {}).get("stringValue", "").lower()
+                  status = status if status in {"active","inactive","pending","sync_failed","suspended","blocked","disabled","restricted"} else "other-or-missing"
+                  fields = [routing.get("paystackSubaccountCode"), routing.get("subaccountCode"), data.get("paystackSubaccountCode"), data.get("paystack_subaccount_code"), data.get("subaccountCode")]
+                  candidate = next(((value or {}).get("stringValue", "") for value in fields if re.fullmatch(r"ACCT_[A-Za-z0-9_]+", (value or {}).get("stringValue", ""))), "")
+                  code = code or candidate
+                  print(label, collection, "HTTP", http, "status", status, "subaccount configured", bool(candidate))
+              if code:
+                  http, result = get("https://api.paystack.co/subaccount/"+code, key)
+                  data = result.get("data", {}) or {}
+                  print(label, "Paystack subaccount lookup HTTP", http, "active", data.get("active") is True,
+                        "GHS", data.get("currency") == "GHS", "integration matches", str(data.get("integration")) == "1455689",
+                        "reason", category(result) if http != 200 else "accepted")
+          PY
+          unset runtime_key SEDIFEX_RUNTIME_KEY
