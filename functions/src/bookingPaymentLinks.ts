@@ -222,7 +222,10 @@ export const openBookingPaymentLink = functions.https.onCall(async (data, contex
         storeId,
         bookingId,
         bookingReference: summary.reference,
-        serviceId: details.outstanding === details.amount && record(current.attributes).publicBooking !== true ? str(current.serviceId) : '',
+        // This is a previously saved, server-validated balance, not a new catalog purchase.
+        // Repricing a legacy GHS booking against a USD service, or a changed catalog price,
+        // prevents recovery. The checkout core independently checks the stored booking balance.
+        serviceId: '',
         quantity: Number(current.quantity) || 1,
         serviceName: summary.service,
         customer: { name: str(customer.name), email, phone: str(customer.phone) },
@@ -243,6 +246,13 @@ export const openBookingPaymentLink = functions.https.onCall(async (data, contex
     return { ...result.summary, checkoutUrl: url }
   } catch (error) {
     functions.logger.error('Booking payment link checkout failed', { storeId, bookingId, error })
-    throw new functions.https.HttpsError('unavailable', 'Checkout could not be opened. Please try again shortly.')
+    const reason = error instanceof Error ? error.message : ''
+    if (reason === 'merchant-payment-routing-unavailable') {
+      throw new functions.https.HttpsError('failed-precondition', 'Online payment is not available for this business. Contact the business with your booking reference.', { code: reason })
+    }
+    if (['booking-balance-unavailable', 'booking-price-changed', 'booking-checkout-requires-review', 'booking-checkout-verification-required'].includes(reason)) {
+      throw new functions.https.HttpsError('failed-precondition', 'Your booking is saved. The existing payment or balance must be checked before another checkout can open. Contact the business with your booking reference.', { code: reason })
+    }
+    throw new functions.https.HttpsError('unavailable', 'Your booking is saved, but checkout could not be opened. Use this same payment link to retry, or contact the business with your booking reference.')
   }
 })
