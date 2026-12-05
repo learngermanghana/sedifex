@@ -820,6 +820,151 @@ export const integrationCheckoutPreview = functions.https.onRequest(async (req, 
     res.status(500).json({ error: 'checkout-preview-failed' })
   }
 })
+class CheckoutValidationError extends Error {
+  constructor(public code: string, public details: Parameters<typeof respondValidationError>[2]) {
+    super(code)
+  }
+}
+
+export async function createIntegrationCheckout(body: CheckoutBody) {
+  const normalized = normalizeCheckoutBody(body)
+  const storeId = normalized.storeId
+  const email = normalized.customer.email
+  const phone = normalized.customer.phone
+  const amountMajor = normalized.amountMajor
+  const bookingId = getBookingId(body)
+  const reference = clean(body.payment_reference ?? body.reference, 220) || clean(body.client_order_id ?? body.clientOrderId, 220) || bookingId || `${storeId}_${Date.now()}`
+  const currency = clean(body.currency, 20) || 'GHS'
+  const callbackUrl = clean(body.returnUrl, 700) || APP_BASE_URL.value() || undefined
+  const sourceChannel = normalized.sourceChannel
+  const sourceLabel = clean(body.sourceLabel ?? body.source_label, 120) || 'Sedifex checkout'
+  const subaccount = getSubaccount(body)
+  const transactionChargeMinor = getTransactionChargeMinor(body)
+
+  if (!storeId) {
+    throw new CheckoutValidationError('missing-store-id', [
+      {
+        field: 'storeId',
+        acceptedAliases: ['store_id', 'merchant_id', 'storeId', 'merchantId', 'selectedBranchStoreId', 'selected_branch_store_id', 'branchLocationId', 'branch_location_id'],
+        message: 'A valid store identifier is required.',
+      },
+    ])
+  }
+  if (!email) {
+    throw new CheckoutValidationError('customer-email-required', [
+      {
+        field: 'customer.email',
+        acceptedAliases: ['customer.email', 'customerEmail', 'customer_email', 'email'],
+        message: 'A customer email is required to initialize Paystack checkout.',
+      },
+    ])
+  }
+  if (!amountMajor || amountMajor <= 0) {
+    throw new CheckoutValidationError('amount-required', [
+      {
+        field: 'amount',
+        acceptedAliases: ['amount', 'servicePrice', 'service_price', 'totalAmount', 'total_amount', 'pricing_snapshot.final_total (minor units)'],
+        message: 'A positive amount is required.',
+      },
+    ])
+  }
+
+  const paystackPayload: Record<string, unknown> = {
+    email,
+    amount: Math.round(amountMajor * 100),
+    reference,
+    currency,
+    callback_url: callbackUrl,
+    metadata: {
+      ...(body.metadata && typeof body.metadata === 'object' ? body.metadata as Record<string, unknown> : {}),
+      storeId,
+      merchantId: storeId,
+      clientOrderId: clean(body.client_order_id ?? body.clientOrderId, 220) || reference,
+      sedifexOrderId: reference,
+      bookingId: bookingId || null,
+      booking_id: bookingId || null,
+      sourceChannel,
+      sourceLabel,
+      paystackSubaccountCode: subaccount || null,
+      splitEnabled: Boolean(subaccount),
+    },
+  }
+
+  if (subaccount) paystackPayload.subaccount = subaccount
+  if (subaccount && transactionChargeMinor) {
+    paystackPayload.transaction_charge = transactionChargeMinor
+    paystackPayload.bearer = 'subaccount'
+  }
+
+  const paystack = await initializePaystack(paystackPayload)
+  const authorizationUrl = paystack.data?.authorization_url ?? null
+  const { enrichedItems, itemName, productName, serviceName, itemType } = enrichCheckoutItems(body)
+  const now = admin.firestore.FieldValue.serverTimestamp()
+  const record = {
+    storeId,
+    merchantId: storeId,
+    reference,
+    clientOrderId: clean(body.client_order_id ?? body.clientOrderId, 220) || reference,
+    sourceChannel,
+    source_channel: sourceChannel,
+    sourceLabel,
+    source_label: sourceLabel,
+    bookingId: bookingId || null,
+    booking_id: bookingId || null,
+    customer: { email, phone: phone || null },
+    amount: amountMajor,
+    amountMinor: Math.round(amountMajor * 100),
+    currency,
+    itemName: itemName || null,
+    productName: productName || null,
+    serviceName: serviceName || null,
+    itemType: itemType || 'product',
+    item_type: itemType || 'product',
+    recordType: itemType === 'service' || itemType === 'course' ? 'service_booking' : 'product_order',
+    data: { itemName: itemName || null, productName: productName || null, serviceName: serviceName || null, itemType: itemType || 'product' },
+    items: enrichedItems,
+    pricingSnapshot: body.pricing_snapshot ?? null,
+    marketplaceFees: body.marketplace_fees ?? null,
+    paymentProvider: 'paystack',
+    paymentReference: reference,
+    payment_reference: reference,
+    paymentStatus: 'pending',
+    payment_status: 'pending',
+    orderStatus: 'pending_payment',
+    order_status: 'pending_payment',
+    paymentCollectionMode: 'online_checkout',
+    paystackSplit: subaccount ? { enabled: true, subaccount, transactionChargeMinor, bearer: transactionChargeMinor ? 'subaccount' : null, commissionControlledBy: 'sedifex' } : { enabled: false },
+    authorizationUrl,
+    checkoutUrl: authorizationUrl,
+    createdAt: now,
+    updatedAt: now,
+  }
+
+  const matchingOrderRefs = await findExistingIntegrationOrderRefs(storeId, [bookingId, reference, clean(body.client_order_id ?? body.clientOrderId, 220)])
+  if (matchingOrderRefs.length) {
+    await Promise.all(matchingOrderRefs.map(orderRef => orderRef.set({ ...record, updatedAt: now, duplicateSuppressedAt: now }, { merge: true })))
+  } else {
+    await defaultDb.collection('checkoutIntents').doc(reference).set({
+      ...record,
+      checkoutIntent: true,
+      persistedAsOrder: false,
+    }, { merge: true })
+  }
+
+  return {
+    ok: true,
+    reference,
+    payment_reference: reference,
+    authorizationUrl,
+    checkoutUrl: authorizationUrl,
+    accessCode: paystack.data?.access_code ?? null,
+    orderId: reference,
+    payment_status: 'pending',
+    order_status: 'pending_payment',
+    paystackSplit: subaccount ? { enabled: true, subaccount } : { enabled: false },
+  }
+}
+
 export const integrationCheckoutCreate = functions.https.onRequest(async (req, res): Promise<void> => {
   setCors(res)
   if (req.method === 'OPTIONS') {
@@ -830,149 +975,14 @@ export const integrationCheckoutCreate = functions.https.onRequest(async (req, r
     res.status(405).json({ error: 'method-not-allowed' })
     return
   }
-
   try {
-    const body = (req.body ?? {}) as CheckoutBody
-    const normalized = normalizeCheckoutBody(body)
-    const storeId = normalized.storeId
-    const email = normalized.customer.email
-    const phone = normalized.customer.phone
-    const amountMajor = normalized.amountMajor
-    const bookingId = getBookingId(body)
-    const reference = clean(body.payment_reference ?? body.reference, 220) || clean(body.client_order_id ?? body.clientOrderId, 220) || bookingId || `${storeId}_${Date.now()}`
-    const currency = clean(body.currency, 20) || 'GHS'
-    const callbackUrl = clean(body.returnUrl, 700) || APP_BASE_URL.value() || undefined
-    const sourceChannel = normalized.sourceChannel
-    const sourceLabel = clean(body.sourceLabel ?? body.source_label, 120) || 'Sedifex checkout'
-    const subaccount = getSubaccount(body)
-    const transactionChargeMinor = getTransactionChargeMinor(body)
-
-    if (!storeId) {
-      respondValidationError(res, 'missing-store-id', [
-        {
-          field: 'storeId',
-          acceptedAliases: ['store_id', 'merchant_id', 'storeId', 'merchantId', 'selectedBranchStoreId', 'selected_branch_store_id', 'branchLocationId', 'branch_location_id'],
-          message: 'A valid store identifier is required.',
-        },
-      ])
-      return
-    }
-    if (!email) {
-      respondValidationError(res, 'customer-email-required', [
-        {
-          field: 'customer.email',
-          acceptedAliases: ['customer.email', 'customerEmail', 'customer_email', 'email'],
-          message: 'A customer email is required to initialize Paystack checkout.',
-        },
-      ])
-      return
-    }
-    if (!amountMajor || amountMajor <= 0) {
-      respondValidationError(res, 'amount-required', [
-        {
-          field: 'amount',
-          acceptedAliases: ['amount', 'servicePrice', 'service_price', 'totalAmount', 'total_amount', 'pricing_snapshot.final_total (minor units)'],
-          message: 'A positive amount is required.',
-        },
-      ])
-      return
-    }
-
-    const paystackPayload: Record<string, unknown> = {
-      email,
-      amount: Math.round(amountMajor * 100),
-      reference,
-      currency,
-      callback_url: callbackUrl,
-      metadata: {
-        ...(body.metadata && typeof body.metadata === 'object' ? body.metadata as Record<string, unknown> : {}),
-        storeId,
-        merchantId: storeId,
-        clientOrderId: clean(body.client_order_id ?? body.clientOrderId, 220) || reference,
-        sedifexOrderId: reference,
-        bookingId: bookingId || null,
-        booking_id: bookingId || null,
-        sourceChannel,
-        sourceLabel,
-        paystackSubaccountCode: subaccount || null,
-        splitEnabled: Boolean(subaccount),
-      },
-    }
-
-    if (subaccount) paystackPayload.subaccount = subaccount
-    if (subaccount && transactionChargeMinor) {
-      paystackPayload.transaction_charge = transactionChargeMinor
-      paystackPayload.bearer = 'subaccount'
-    }
-
-    const paystack = await initializePaystack(paystackPayload)
-    const authorizationUrl = paystack.data?.authorization_url ?? null
-    const { enrichedItems, itemName, productName, serviceName, itemType } = enrichCheckoutItems(body)
-    const now = admin.firestore.FieldValue.serverTimestamp()
-    const record = {
-      storeId,
-      merchantId: storeId,
-      reference,
-      clientOrderId: clean(body.client_order_id ?? body.clientOrderId, 220) || reference,
-      sourceChannel,
-      source_channel: sourceChannel,
-      sourceLabel,
-      source_label: sourceLabel,
-      bookingId: bookingId || null,
-      booking_id: bookingId || null,
-      customer: { email, phone: phone || null },
-      amount: amountMajor,
-      amountMinor: Math.round(amountMajor * 100),
-      currency,
-      itemName: itemName || null,
-      productName: productName || null,
-      serviceName: serviceName || null,
-      itemType: itemType || 'product',
-      item_type: itemType || 'product',
-      recordType: itemType === 'service' || itemType === 'course' ? 'service_booking' : 'product_order',
-      data: { itemName: itemName || null, productName: productName || null, serviceName: serviceName || null, itemType: itemType || 'product' },
-      items: enrichedItems,
-      pricingSnapshot: body.pricing_snapshot ?? null,
-      marketplaceFees: body.marketplace_fees ?? null,
-      paymentProvider: 'paystack',
-      paymentReference: reference,
-      payment_reference: reference,
-      paymentStatus: 'pending',
-      payment_status: 'pending',
-      orderStatus: 'pending_payment',
-      order_status: 'pending_payment',
-      paymentCollectionMode: 'online_checkout',
-      paystackSplit: subaccount ? { enabled: true, subaccount, transactionChargeMinor, bearer: transactionChargeMinor ? 'subaccount' : null, commissionControlledBy: 'sedifex' } : { enabled: false },
-      authorizationUrl,
-      checkoutUrl: authorizationUrl,
-      createdAt: now,
-      updatedAt: now,
-    }
-
-    const matchingOrderRefs = await findExistingIntegrationOrderRefs(storeId, [bookingId, reference, clean(body.client_order_id ?? body.clientOrderId, 220)])
-    if (matchingOrderRefs.length) {
-      await Promise.all(matchingOrderRefs.map(orderRef => orderRef.set({ ...record, updatedAt: now, duplicateSuppressedAt: now }, { merge: true })))
-    } else {
-      await defaultDb.collection('checkoutIntents').doc(reference).set({
-        ...record,
-        checkoutIntent: true,
-        persistedAsOrder: false,
-      }, { merge: true })
-    }
-
-    res.status(200).json({
-      ok: true,
-      reference,
-      payment_reference: reference,
-      authorizationUrl,
-      checkoutUrl: authorizationUrl,
-      accessCode: paystack.data?.access_code ?? null,
-      orderId: reference,
-      payment_status: 'pending',
-      order_status: 'pending_payment',
-      paystackSplit: subaccount ? { enabled: true, subaccount } : { enabled: false },
-    })
+    const result = await createIntegrationCheckout((req.body ?? {}) as CheckoutBody)
+    res.status(200).json(result)
   } catch (error) {
+    if (error instanceof CheckoutValidationError) {
+      respondValidationError(res, error.code, error.details)
+      return
+    }
     functions.logger.error('integrationCheckoutCreate failed', { error })
     res.status(500).json({ error: error instanceof Error ? error.message : 'checkout-create-failed' })
   }
