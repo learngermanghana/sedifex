@@ -654,6 +654,400 @@ async function initializePaystack(payload: Record<string, unknown>) {
   return json
 }
 
+class CheckoutRequestError extends Error {
+  constructor(public status: number, public payload: Record<string, unknown>) {
+    super(String(payload.error))
+  }
+}
+
+// Shared with booking initialization; keep all merchant routing and pricing here.
+export async function createIntegrationCheckout(body: CheckoutBody, sandbox = false) {
+  const storeId = getStoreId(body)
+  const customer = getCustomer(body)
+  const clientAmountMajor = getAmountMajor(body)
+  const bookingId = getBookingId(body)
+  const reference = clean(body.payment_reference ?? body.reference, 220) || clean(body.client_order_id ?? body.clientOrderId, 220) || bookingId || `${storeId}_${Date.now()}`
+  const clientListedCurrency = (clean(body.currency, 20) || 'GHS').toUpperCase()
+  const callbackUrl = clean(body.returnUrl, 700) || APP_BASE_URL.value() || undefined
+  const sourceChannel = clean(body.sourceChannel ?? body.source_channel, 80) || 'integration_checkout'
+  const sourceLabel = clean(body.sourceLabel ?? body.source_label, 120) || 'Sedifex checkout'
+  const listedTransactionChargeMinor = getTransactionChargeMinor(body)
+  const details = deriveCheckoutDetails(body)
+  const quickPayCheckout = isQuickPayCheckout(body, details.metadata, sourceChannel)
+  const websiteCommerceCheckout = isWebsiteCommerceCheckout(quickPayCheckout, details)
+  const sandboxCheckout = sandbox
+
+  if (!storeId) {
+    throw new CheckoutRequestError(400, { error: 'missing-store-id' })
+  }
+  if (!customer.email) {
+    throw new CheckoutRequestError(400, { error: 'customer-email-required' })
+  }
+
+  if (body.staffQuickPayToken && !/^[A-Za-z0-9_-]{1,220}$/.test(reference)) {
+    throw new CheckoutRequestError(400, { error: 'invalid-payment-reference' })
+  }
+  const staffUid = await resolveQuickPayStaff(body.staffQuickPayToken, storeId)
+  if (staffUid && (!quickPayCheckout || sandboxCheckout || sourceChannel !== 'quick_pay_qr' || bookingId)) {
+    throw new CheckoutRequestError(400, { error: 'invalid-staff-quick-pay-checkout' })
+  }
+
+  const authoritativePricing = await resolveAuthoritativePricing(body, storeId)
+  const amountMajor = authoritativePricing?.listedAmount ?? clientAmountMajor
+  const listedCurrency = authoritativePricing?.listedCurrency ?? clientListedCurrency
+  const paymentAmountMajor = authoritativePricing?.paymentAmountGhs
+    ?? (listedCurrency === 'USD'
+      ? roundMoney((amountMajor ?? 0) * (await getUsdGhsRates({ refreshIfMissing: true })).usdToGhs)
+      : roundMoney(amountMajor ?? 0))
+
+  if (!paymentAmountMajor || paymentAmountMajor <= 0) {
+    throw new CheckoutRequestError(400, { error: 'amount-required' })
+  }
+  if (!authoritativePricing && listedCurrency !== 'GHS' && listedCurrency !== 'USD') {
+    throw new CheckoutRequestError(400, {
+      error: 'unsupported-currency',
+      message: 'Sedifex checkout currently supports item prices in GHS or USD only.',
+    })
+  }
+
+  const currencyRates = listedCurrency === 'USD' && !authoritativePricing
+    ? await getUsdGhsRates({ refreshIfMissing: true })
+    : null
+  const auditExchangeRateUsdToGhs = authoritativePricing?.exchangeRateUsdToGhs ?? currencyRates?.usdToGhs ?? null
+  const auditExchangeRateUpdatedAt = authoritativePricing?.exchangeRateUpdatedAt ?? currencyRates?.fetchedAt ?? null
+  const transactionChargeMinor = listedCurrency === 'USD' && listedTransactionChargeMinor && auditExchangeRateUsdToGhs
+    ? Math.round((listedTransactionChargeMinor / 100) * auditExchangeRateUsdToGhs * 100)
+    : listedTransactionChargeMinor
+  const currency = 'GHS'
+  const baseTotalMinor = Math.round(paymentAmountMajor * 100)
+  const bodyRouting = routingFromBody(body)
+  const firestoreRouting = (quickPayCheckout || websiteCommerceCheckout) && !bodyRouting
+    ? await loadPaymentRoutingFromFirestore(storeId)
+    : null
+  const paymentRouting = bodyRouting ?? firestoreRouting ?? normalizeRoutingSnapshot({ subaccount: '', source: 'none' })
+  const subaccount = paymentRouting.splitEnabled ? paymentRouting.paystackSubaccountCode : ''
+  const commissionPercent = websiteCommerceCheckout
+    ? DEFAULT_SEDIFEX_COMMISSION_PERCENT
+    : paymentRouting.percentageCharge || DEFAULT_SEDIFEX_COMMISSION_PERCENT
+  const customerPaysProcessingFee = quickPayCheckout || websiteCommerceCheckout
+  const processingFeeMinor = customerPaysProcessingFee
+    ? calculateCustomerProcessingFeeMinor(baseTotalMinor)
+    : 0
+  const customerTotalMinor = baseTotalMinor + processingFeeMinor
+  const automaticSedifexCommission = quickPayCheckout || websiteCommerceCheckout
+  const sedifexCommissionMinor = subaccount
+    ? (automaticSedifexCommission
+      ? calculateSedifexCommissionMinor(baseTotalMinor, commissionPercent)
+      : transactionChargeMinor ?? 0)
+    : 0
+  const pricingSnapshot = {
+    baseTotalMinor,
+    processingFeeMinor,
+    customerTotalMinor,
+    sedifexCommissionMinor,
+    customerPaysProcessingFee,
+    automaticSedifexCommission,
+    merchantPaysCommission: sedifexCommissionMinor > 0,
+    priceSource: authoritativePricing?.priceSource ?? 'client_amount',
+    clientSubmittedAmount: clientAmountMajor,
+    clientSubmittedCurrency: clientListedCurrency,
+    listedAmount: amountMajor,
+    listedCurrency,
+    paymentAmountGhs: paymentAmountMajor,
+    paymentCurrency: 'GHS',
+    exchangeRateUsdToGhs: auditExchangeRateUsdToGhs,
+    exchangeRateUpdatedAt: auditExchangeRateUpdatedAt,
+  }
+  const { exchangeRateUsdToGhs: _internalExchangeRate, ...publicPricingSnapshot } = pricingSnapshot
+  void _internalExchangeRate
+
+  const paymentRoutingSnapshot = {
+    paystackSubaccountCode: paymentRouting.paystackSubaccountCode || null,
+    percentageCharge: commissionPercent,
+    settlementMode: paymentRouting.settlementMode,
+    status: paymentRouting.status,
+    source: paymentRouting.source,
+    splitEnabled: Boolean(subaccount),
+    splitDisabledReason: subaccount ? null : paymentRouting.splitDisabledReason,
+    priceSource: authoritativePricing?.priceSource ?? 'client_amount',
+  }
+  const paystackSplitSnapshot = subaccount ? {
+    enabled: true,
+    provider: 'paystack',
+    mode: 'subaccount',
+    subaccount,
+    transactionChargeMinor: sedifexCommissionMinor,
+    transaction_charge: sedifexCommissionMinor,
+    bearer: sedifexCommissionMinor > 0 ? 'subaccount' : null,
+    percentageCharge: commissionPercent,
+    customerPaysProcessingFee,
+    automaticSedifexCommission,
+    merchantPaysCommission: sedifexCommissionMinor > 0,
+  } : {
+    enabled: false,
+    provider: 'paystack',
+    mode: 'subaccount',
+    subaccount: null,
+    transactionChargeMinor: 0,
+    transaction_charge: 0,
+    bearer: null,
+    percentageCharge: commissionPercent,
+    customerPaysProcessingFee,
+    automaticSedifexCommission,
+    merchantPaysCommission: false,
+    splitDisabledReason: paymentRouting.splitDisabledReason,
+  }
+
+  const authoritativeOrderItems = authoritativePricing
+    ? authoritativePricing.lines.map(line => ({
+        item_id: line.itemId,
+        itemId: line.itemId,
+        name: line.name,
+        itemName: line.name,
+        itemType: line.itemType,
+        item_type: line.itemType,
+        qty: line.quantity,
+        quantity: line.quantity,
+        price: line.listedUnitAmount,
+        unitPrice: line.listedUnitAmount,
+        currency: line.listedCurrency,
+        lineTotal: line.listedLineAmount,
+        paymentLineAmountGhs: line.paymentLineAmountGhs,
+      }))
+    : null
+
+  const storedMetadata = {
+    ...details.metadata,
+    quickPay: details.metadata.quickPay ?? quickPayCheckout,
+    storeId,
+    merchantId: storeId,
+    clientOrderId: clean(body.client_order_id ?? body.clientOrderId, 220) || reference,
+    sedifexOrderId: reference,
+    bookingId: bookingId || null,
+    booking_id: bookingId || null,
+    sourceChannel,
+    sourceLabel,
+    customerName: customer.name || null,
+    customerEmail: customer.email,
+    customerPhone: customer.phone || null,
+    itemName: details.itemName || null,
+    itemType: details.itemType,
+    quickPayType: details.quickPayType || null,
+    accountingType: details.accountingType,
+    orderType: details.recordType,
+    recordType: details.recordType,
+    paystackSubaccountCode: subaccount || null,
+    baseTotalMinor,
+    processingFeeMinor,
+    customerTotalMinor,
+    sedifexCommissionMinor,
+    priceSource: authoritativePricing?.priceSource ?? 'client_amount',
+    clientSubmittedAmount: clientAmountMajor,
+    clientSubmittedCurrency: clientListedCurrency,
+    listedAmount: amountMajor,
+    listedCurrency,
+    paymentAmountGhs: paymentAmountMajor,
+    paymentCurrency: 'GHS',
+    exchangeRateUsdToGhs: auditExchangeRateUsdToGhs,
+    exchangeRateUpdatedAt: auditExchangeRateUpdatedAt,
+    customerPaysProcessingFee,
+    automaticSedifexCommission,
+    merchantPaysCommission: sedifexCommissionMinor > 0,
+    settlementMode: paymentRouting.settlementMode,
+    splitEnabled: Boolean(subaccount),
+    splitDisabledReason: subaccount ? null : paymentRouting.splitDisabledReason,
+  }
+
+  if (sandboxCheckout) {
+    const sandboxCheckoutUrl = getSandboxCheckoutUrl(reference, callbackUrl)
+    return {
+      ok: true,
+      sandbox: true,
+      persisted: false,
+      reference,
+      payment_reference: reference,
+      authorizationUrl: sandboxCheckoutUrl,
+      checkoutUrl: sandboxCheckoutUrl,
+      accessCode: `sandbox_${reference}`,
+      orderId: reference,
+      payment_status: 'sandbox_created',
+      order_status: 'sandbox_created',
+      status: 'sandbox_created',
+      paymentProvider: 'sandbox',
+      payment_provider: 'sandbox',
+      recordType: details.recordType,
+      orderType: details.recordType,
+      pricingSnapshot: publicPricingSnapshot,
+      paymentRouting: paymentRoutingSnapshot,
+      paystackSplit: paystackSplitSnapshot,
+      message: 'Sandbox checkout validated successfully. No Paystack transaction was initialized and no Sedifex order was saved.',
+    }
+  }
+
+  const paystackPayload: Record<string, unknown> = {
+    email: customer.email,
+    amount: customerTotalMinor,
+    reference,
+    currency,
+    callback_url: callbackUrl,
+    metadata: storedMetadata,
+  }
+
+  if (subaccount) {
+    paystackPayload.subaccount = subaccount
+    if (sedifexCommissionMinor > 0) {
+      paystackPayload.transaction_charge = sedifexCommissionMinor
+      paystackPayload.bearer = 'subaccount'
+    }
+  }
+
+  const paystack = await initializePaystack(paystackPayload)
+  const authorizationUrl = paystack.data?.authorization_url ?? null
+  const now = admin.firestore.FieldValue.serverTimestamp()
+  const nowIso = new Date().toISOString()
+  const clientOrderId = clean(body.client_order_id ?? body.clientOrderId, 220) || reference
+
+  const record = {
+    storeId,
+    merchantId: storeId,
+    reference,
+    clientOrderId,
+    client_order_id: clientOrderId,
+    sourceChannel,
+    source_channel: sourceChannel,
+    sourceLabel,
+    source_label: sourceLabel,
+    bookingId: bookingId || null,
+    booking_id: bookingId || null,
+    customer: {
+      name: customer.name || null,
+      email: customer.email,
+      phone: customer.phone || null,
+    },
+    customerName: customer.name || null,
+    customer_name: customer.name || null,
+    customerEmail: customer.email,
+    customer_email: customer.email,
+    customerPhone: customer.phone || null,
+    customer_phone: customer.phone || null,
+    amount: customerTotalMinor / 100,
+    amountMinor: customerTotalMinor,
+    amount_minor: customerTotalMinor,
+    baseAmount: baseTotalMinor / 100,
+    baseAmountMinor: baseTotalMinor,
+    base_amount_minor: baseTotalMinor,
+    processingFeeMinor,
+    processing_fee_minor: processingFeeMinor,
+    customerTotalMinor,
+    customer_total_minor: customerTotalMinor,
+    sedifexCommissionMinor,
+    sedifex_commission_minor: sedifexCommissionMinor,
+    currency,
+    priceSource: authoritativePricing?.priceSource ?? 'client_amount',
+    authoritativeItems: authoritativePricing?.lines ?? null,
+    clientSubmittedAmount: clientAmountMajor,
+    clientSubmittedCurrency: clientListedCurrency,
+    listedAmount: amountMajor,
+    listedCurrency,
+    paymentAmountGhs: paymentAmountMajor,
+    paymentCurrency: 'GHS',
+    exchangeRateUsdToGhs: auditExchangeRateUsdToGhs,
+    exchangeRateUpdatedAt: auditExchangeRateUpdatedAt,
+    itemName: details.itemName || details.productName || details.serviceName || null,
+    productName: details.productName || null,
+    serviceName: details.serviceName || null,
+    itemType: details.itemType,
+    item_type: details.itemType,
+    accountingType: details.accountingType,
+    accounting_type: details.accountingType,
+    recordType: details.recordType,
+    orderType: details.recordType,
+    order_type: details.recordType,
+    data: {
+      itemName: details.itemName || null,
+      productName: details.productName || null,
+      serviceName: details.serviceName || null,
+      itemType: details.itemType,
+      accountingType: details.accountingType,
+      recordType: details.recordType,
+    },
+    items: authoritativeOrderItems ?? details.enrichedItems,
+    pricingSnapshot,
+    pricing_snapshot: pricingSnapshot,
+    clientPricingSnapshot: body.pricing_snapshot ?? body.pricingSnapshot ?? null,
+    client_pricing_snapshot: body.pricing_snapshot ?? body.pricingSnapshot ?? null,
+    marketplaceFees: body.marketplace_fees ?? body.marketplaceFees ?? null,
+    marketplace_fees: body.marketplace_fees ?? body.marketplaceFees ?? null,
+    metadata: storedMetadata,
+    paymentProvider: 'paystack',
+    payment_provider: 'paystack',
+    paymentMethod: 'ONLINE',
+    payment_method: 'ONLINE',
+    paymentReference: reference,
+    payment_reference: reference,
+    paystackReference: reference,
+    paymentStatus: 'pending',
+    payment_status: 'pending',
+    orderStatus: 'pending_payment',
+    order_status: 'pending_payment',
+    status: 'pending_payment',
+    paymentCollectionMode: 'online_checkout',
+    payment_collection_mode: 'online_checkout',
+    paymentRouting: paymentRoutingSnapshot,
+    payment_routing: paymentRoutingSnapshot,
+    paystackSplit: paystackSplitSnapshot,
+    authorizationUrl,
+    checkoutUrl: authorizationUrl,
+    orderDate: nowIso,
+    order_date: nowIso,
+    createdAt: now,
+    createdAtIso: nowIso,
+    created_at: now,
+    updatedAt: now,
+    updatedAtIso: nowIso,
+  }
+
+  const matchingOrderRefs = await findExistingIntegrationOrderRefs(storeId, [bookingId, reference, clean(body.client_order_id ?? body.clientOrderId, 220)])
+  if (staffUid) {
+    const batch = defaultDb.batch()
+    batch.create(defaultDb.collection('checkoutIntents').doc(reference), {
+      ...record, checkoutIntent: true, persistedAsOrder: false,
+    })
+    addStaffQuickPayAssignment(batch, storeId, reference, staffUid, 'online')
+    await batch.commit()
+  } else if (matchingOrderRefs.length) {
+    await Promise.all(matchingOrderRefs.map(orderRef => orderRef.set({ ...record, updatedAt: now, updatedAtIso: nowIso, duplicateSuppressedAt: now }, { merge: true })))
+  } else {
+    await defaultDb.collection('checkoutIntents').doc(reference).set({
+      ...record,
+      checkoutIntent: true,
+      persistedAsOrder: false,
+    }, { merge: true })
+  }
+
+  return {
+    ok: true,
+    reference,
+    payment_reference: reference,
+    authorizationUrl,
+    checkoutUrl: authorizationUrl,
+    accessCode: paystack.data?.access_code ?? null,
+    orderId: reference,
+    payment_status: 'pending',
+    order_status: 'pending_payment',
+    recordType: details.recordType,
+    orderType: details.recordType,
+    pricingSnapshot: publicPricingSnapshot,
+    priceSource: authoritativePricing?.priceSource ?? 'client_amount',
+    listedAmount: amountMajor,
+    listedCurrency,
+    paymentAmountGhs: paymentAmountMajor,
+    paymentCurrency: 'GHS',
+    exchangeRateUpdatedAt: auditExchangeRateUpdatedAt,
+    paystackSplit: paystackSplitSnapshot,
+  }
+}
+
 export const integrationCheckoutCreate = functions.https.onRequest(async (req, res): Promise<void> => {
   setCors(res)
   if (req.method === 'OPTIONS') {
@@ -665,401 +1059,14 @@ export const integrationCheckoutCreate = functions.https.onRequest(async (req, r
     return
   }
   if (!assertContract(req, res)) return
-
   try {
     const body = (req.body ?? {}) as CheckoutBody
-    const storeId = getStoreId(body)
-    const customer = getCustomer(body)
-    const clientAmountMajor = getAmountMajor(body)
-    const bookingId = getBookingId(body)
-    const reference = clean(body.payment_reference ?? body.reference, 220) || clean(body.client_order_id ?? body.clientOrderId, 220) || bookingId || `${storeId}_${Date.now()}`
-    const clientListedCurrency = (clean(body.currency, 20) || 'GHS').toUpperCase()
-    const callbackUrl = clean(body.returnUrl, 700) || APP_BASE_URL.value() || undefined
-    const sourceChannel = clean(body.sourceChannel ?? body.source_channel, 80) || 'integration_checkout'
-    const sourceLabel = clean(body.sourceLabel ?? body.source_label, 120) || 'Sedifex checkout'
-    const listedTransactionChargeMinor = getTransactionChargeMinor(body)
-    const details = deriveCheckoutDetails(body)
-    const quickPayCheckout = isQuickPayCheckout(body, details.metadata, sourceChannel)
-    const websiteCommerceCheckout = isWebsiteCommerceCheckout(quickPayCheckout, details)
-    const sandboxCheckout = isSandboxCheckout(req, body)
-
-    if (!storeId) {
-      res.status(400).json({ error: 'missing-store-id' })
-      return
-    }
-    if (!customer.email) {
-      res.status(400).json({ error: 'customer-email-required' })
-      return
-    }
-
-    if (body.staffQuickPayToken && !/^[A-Za-z0-9_-]{1,220}$/.test(reference)) {
-      res.status(400).json({ error: 'invalid-payment-reference' })
-      return
-    }
-    const staffUid = await resolveQuickPayStaff(body.staffQuickPayToken, storeId)
-    if (staffUid && (!quickPayCheckout || sandboxCheckout || sourceChannel !== 'quick_pay_qr' || bookingId)) {
-      res.status(400).json({ error: 'invalid-staff-quick-pay-checkout' })
-      return
-    }
-
-    const authoritativePricing = await resolveAuthoritativePricing(body, storeId)
-    const amountMajor = authoritativePricing?.listedAmount ?? clientAmountMajor
-    const listedCurrency = authoritativePricing?.listedCurrency ?? clientListedCurrency
-    const paymentAmountMajor = authoritativePricing?.paymentAmountGhs
-      ?? (listedCurrency === 'USD'
-        ? roundMoney((amountMajor ?? 0) * (await getUsdGhsRates({ refreshIfMissing: true })).usdToGhs)
-        : roundMoney(amountMajor ?? 0))
-
-    if (!paymentAmountMajor || paymentAmountMajor <= 0) {
-      res.status(400).json({ error: 'amount-required' })
-      return
-    }
-    if (!authoritativePricing && listedCurrency !== 'GHS' && listedCurrency !== 'USD') {
-      res.status(400).json({
-        error: 'unsupported-currency',
-        message: 'Sedifex checkout currently supports item prices in GHS or USD only.',
-      })
-      return
-    }
-
-    const currencyRates = listedCurrency === 'USD' && !authoritativePricing
-      ? await getUsdGhsRates({ refreshIfMissing: true })
-      : null
-    const auditExchangeRateUsdToGhs = authoritativePricing?.exchangeRateUsdToGhs ?? currencyRates?.usdToGhs ?? null
-    const auditExchangeRateUpdatedAt = authoritativePricing?.exchangeRateUpdatedAt ?? currencyRates?.fetchedAt ?? null
-    const transactionChargeMinor = listedCurrency === 'USD' && listedTransactionChargeMinor && auditExchangeRateUsdToGhs
-      ? Math.round((listedTransactionChargeMinor / 100) * auditExchangeRateUsdToGhs * 100)
-      : listedTransactionChargeMinor
-    const currency = 'GHS'
-    const baseTotalMinor = Math.round(paymentAmountMajor * 100)
-    const bodyRouting = routingFromBody(body)
-    const firestoreRouting = (quickPayCheckout || websiteCommerceCheckout) && !bodyRouting
-      ? await loadPaymentRoutingFromFirestore(storeId)
-      : null
-    const paymentRouting = bodyRouting ?? firestoreRouting ?? normalizeRoutingSnapshot({ subaccount: '', source: 'none' })
-    const subaccount = paymentRouting.splitEnabled ? paymentRouting.paystackSubaccountCode : ''
-    const commissionPercent = websiteCommerceCheckout
-      ? DEFAULT_SEDIFEX_COMMISSION_PERCENT
-      : paymentRouting.percentageCharge || DEFAULT_SEDIFEX_COMMISSION_PERCENT
-    const customerPaysProcessingFee = quickPayCheckout || websiteCommerceCheckout
-    const processingFeeMinor = customerPaysProcessingFee
-      ? calculateCustomerProcessingFeeMinor(baseTotalMinor)
-      : 0
-    const customerTotalMinor = baseTotalMinor + processingFeeMinor
-    const automaticSedifexCommission = quickPayCheckout || websiteCommerceCheckout
-    const sedifexCommissionMinor = subaccount
-      ? (automaticSedifexCommission
-        ? calculateSedifexCommissionMinor(baseTotalMinor, commissionPercent)
-        : transactionChargeMinor ?? 0)
-      : 0
-    const pricingSnapshot = {
-      baseTotalMinor,
-      processingFeeMinor,
-      customerTotalMinor,
-      sedifexCommissionMinor,
-      customerPaysProcessingFee,
-      automaticSedifexCommission,
-      merchantPaysCommission: sedifexCommissionMinor > 0,
-      priceSource: authoritativePricing?.priceSource ?? 'client_amount',
-      clientSubmittedAmount: clientAmountMajor,
-      clientSubmittedCurrency: clientListedCurrency,
-      listedAmount: amountMajor,
-      listedCurrency,
-      paymentAmountGhs: paymentAmountMajor,
-      paymentCurrency: 'GHS',
-      exchangeRateUsdToGhs: auditExchangeRateUsdToGhs,
-      exchangeRateUpdatedAt: auditExchangeRateUpdatedAt,
-    }
-    const { exchangeRateUsdToGhs: _internalExchangeRate, ...publicPricingSnapshot } = pricingSnapshot
-    void _internalExchangeRate
-
-    const paymentRoutingSnapshot = {
-      paystackSubaccountCode: paymentRouting.paystackSubaccountCode || null,
-      percentageCharge: commissionPercent,
-      settlementMode: paymentRouting.settlementMode,
-      status: paymentRouting.status,
-      source: paymentRouting.source,
-      splitEnabled: Boolean(subaccount),
-      splitDisabledReason: subaccount ? null : paymentRouting.splitDisabledReason,
-      priceSource: authoritativePricing?.priceSource ?? 'client_amount',
-    }
-    const paystackSplitSnapshot = subaccount ? {
-      enabled: true,
-      provider: 'paystack',
-      mode: 'subaccount',
-      subaccount,
-      transactionChargeMinor: sedifexCommissionMinor,
-      transaction_charge: sedifexCommissionMinor,
-      bearer: sedifexCommissionMinor > 0 ? 'subaccount' : null,
-      percentageCharge: commissionPercent,
-      customerPaysProcessingFee,
-      automaticSedifexCommission,
-      merchantPaysCommission: sedifexCommissionMinor > 0,
-    } : {
-      enabled: false,
-      provider: 'paystack',
-      mode: 'subaccount',
-      subaccount: null,
-      transactionChargeMinor: 0,
-      transaction_charge: 0,
-      bearer: null,
-      percentageCharge: commissionPercent,
-      customerPaysProcessingFee,
-      automaticSedifexCommission,
-      merchantPaysCommission: false,
-      splitDisabledReason: paymentRouting.splitDisabledReason,
-    }
-
-    const authoritativeOrderItems = authoritativePricing
-      ? authoritativePricing.lines.map(line => ({
-          item_id: line.itemId,
-          itemId: line.itemId,
-          name: line.name,
-          itemName: line.name,
-          itemType: line.itemType,
-          item_type: line.itemType,
-          qty: line.quantity,
-          quantity: line.quantity,
-          price: line.listedUnitAmount,
-          unitPrice: line.listedUnitAmount,
-          currency: line.listedCurrency,
-          lineTotal: line.listedLineAmount,
-          paymentLineAmountGhs: line.paymentLineAmountGhs,
-        }))
-      : null
-
-    const storedMetadata = {
-      ...details.metadata,
-      quickPay: details.metadata.quickPay ?? quickPayCheckout,
-      storeId,
-      merchantId: storeId,
-      clientOrderId: clean(body.client_order_id ?? body.clientOrderId, 220) || reference,
-      sedifexOrderId: reference,
-      bookingId: bookingId || null,
-      booking_id: bookingId || null,
-      sourceChannel,
-      sourceLabel,
-      customerName: customer.name || null,
-      customerEmail: customer.email,
-      customerPhone: customer.phone || null,
-      itemName: details.itemName || null,
-      itemType: details.itemType,
-      quickPayType: details.quickPayType || null,
-      accountingType: details.accountingType,
-      orderType: details.recordType,
-      recordType: details.recordType,
-      paystackSubaccountCode: subaccount || null,
-      baseTotalMinor,
-      processingFeeMinor,
-      customerTotalMinor,
-      sedifexCommissionMinor,
-      priceSource: authoritativePricing?.priceSource ?? 'client_amount',
-      clientSubmittedAmount: clientAmountMajor,
-      clientSubmittedCurrency: clientListedCurrency,
-      listedAmount: amountMajor,
-      listedCurrency,
-      paymentAmountGhs: paymentAmountMajor,
-      paymentCurrency: 'GHS',
-      exchangeRateUsdToGhs: auditExchangeRateUsdToGhs,
-      exchangeRateUpdatedAt: auditExchangeRateUpdatedAt,
-      customerPaysProcessingFee,
-      automaticSedifexCommission,
-      merchantPaysCommission: sedifexCommissionMinor > 0,
-      settlementMode: paymentRouting.settlementMode,
-      splitEnabled: Boolean(subaccount),
-      splitDisabledReason: subaccount ? null : paymentRouting.splitDisabledReason,
-    }
-
-    if (sandboxCheckout) {
-      const sandboxCheckoutUrl = getSandboxCheckoutUrl(reference, callbackUrl)
-      res.status(200).json({
-        ok: true,
-        sandbox: true,
-        persisted: false,
-        reference,
-        payment_reference: reference,
-        authorizationUrl: sandboxCheckoutUrl,
-        checkoutUrl: sandboxCheckoutUrl,
-        accessCode: `sandbox_${reference}`,
-        orderId: reference,
-        payment_status: 'sandbox_created',
-        order_status: 'sandbox_created',
-        status: 'sandbox_created',
-        paymentProvider: 'sandbox',
-        payment_provider: 'sandbox',
-        recordType: details.recordType,
-        orderType: details.recordType,
-        pricingSnapshot: publicPricingSnapshot,
-        paymentRouting: paymentRoutingSnapshot,
-        paystackSplit: paystackSplitSnapshot,
-        message: 'Sandbox checkout validated successfully. No Paystack transaction was initialized and no Sedifex order was saved.',
-      })
-      return
-    }
-
-    const paystackPayload: Record<string, unknown> = {
-      email: customer.email,
-      amount: customerTotalMinor,
-      reference,
-      currency,
-      callback_url: callbackUrl,
-      metadata: storedMetadata,
-    }
-
-    if (subaccount) {
-      paystackPayload.subaccount = subaccount
-      if (sedifexCommissionMinor > 0) {
-        paystackPayload.transaction_charge = sedifexCommissionMinor
-        paystackPayload.bearer = 'subaccount'
-      }
-    }
-
-    const paystack = await initializePaystack(paystackPayload)
-    const authorizationUrl = paystack.data?.authorization_url ?? null
-    const now = admin.firestore.FieldValue.serverTimestamp()
-    const nowIso = new Date().toISOString()
-    const clientOrderId = clean(body.client_order_id ?? body.clientOrderId, 220) || reference
-
-    const record = {
-      storeId,
-      merchantId: storeId,
-      reference,
-      clientOrderId,
-      client_order_id: clientOrderId,
-      sourceChannel,
-      source_channel: sourceChannel,
-      sourceLabel,
-      source_label: sourceLabel,
-      bookingId: bookingId || null,
-      booking_id: bookingId || null,
-      customer: {
-        name: customer.name || null,
-        email: customer.email,
-        phone: customer.phone || null,
-      },
-      customerName: customer.name || null,
-      customer_name: customer.name || null,
-      customerEmail: customer.email,
-      customer_email: customer.email,
-      customerPhone: customer.phone || null,
-      customer_phone: customer.phone || null,
-      amount: customerTotalMinor / 100,
-      amountMinor: customerTotalMinor,
-      amount_minor: customerTotalMinor,
-      baseAmount: baseTotalMinor / 100,
-      baseAmountMinor: baseTotalMinor,
-      base_amount_minor: baseTotalMinor,
-      processingFeeMinor,
-      processing_fee_minor: processingFeeMinor,
-      customerTotalMinor,
-      customer_total_minor: customerTotalMinor,
-      sedifexCommissionMinor,
-      sedifex_commission_minor: sedifexCommissionMinor,
-      currency,
-      priceSource: authoritativePricing?.priceSource ?? 'client_amount',
-      authoritativeItems: authoritativePricing?.lines ?? null,
-      clientSubmittedAmount: clientAmountMajor,
-      clientSubmittedCurrency: clientListedCurrency,
-      listedAmount: amountMajor,
-      listedCurrency,
-      paymentAmountGhs: paymentAmountMajor,
-      paymentCurrency: 'GHS',
-      exchangeRateUsdToGhs: auditExchangeRateUsdToGhs,
-      exchangeRateUpdatedAt: auditExchangeRateUpdatedAt,
-      itemName: details.itemName || details.productName || details.serviceName || null,
-      productName: details.productName || null,
-      serviceName: details.serviceName || null,
-      itemType: details.itemType,
-      item_type: details.itemType,
-      accountingType: details.accountingType,
-      accounting_type: details.accountingType,
-      recordType: details.recordType,
-      orderType: details.recordType,
-      order_type: details.recordType,
-      data: {
-        itemName: details.itemName || null,
-        productName: details.productName || null,
-        serviceName: details.serviceName || null,
-        itemType: details.itemType,
-        accountingType: details.accountingType,
-        recordType: details.recordType,
-      },
-      items: authoritativeOrderItems ?? details.enrichedItems,
-      pricingSnapshot,
-      pricing_snapshot: pricingSnapshot,
-      clientPricingSnapshot: body.pricing_snapshot ?? body.pricingSnapshot ?? null,
-      client_pricing_snapshot: body.pricing_snapshot ?? body.pricingSnapshot ?? null,
-      marketplaceFees: body.marketplace_fees ?? body.marketplaceFees ?? null,
-      marketplace_fees: body.marketplace_fees ?? body.marketplaceFees ?? null,
-      metadata: storedMetadata,
-      paymentProvider: 'paystack',
-      payment_provider: 'paystack',
-      paymentMethod: 'ONLINE',
-      payment_method: 'ONLINE',
-      paymentReference: reference,
-      payment_reference: reference,
-      paystackReference: reference,
-      paymentStatus: 'pending',
-      payment_status: 'pending',
-      orderStatus: 'pending_payment',
-      order_status: 'pending_payment',
-      status: 'pending_payment',
-      paymentCollectionMode: 'online_checkout',
-      payment_collection_mode: 'online_checkout',
-      paymentRouting: paymentRoutingSnapshot,
-      payment_routing: paymentRoutingSnapshot,
-      paystackSplit: paystackSplitSnapshot,
-      authorizationUrl,
-      checkoutUrl: authorizationUrl,
-      orderDate: nowIso,
-      order_date: nowIso,
-      createdAt: now,
-      createdAtIso: nowIso,
-      created_at: now,
-      updatedAt: now,
-      updatedAtIso: nowIso,
-    }
-
-    const matchingOrderRefs = await findExistingIntegrationOrderRefs(storeId, [bookingId, reference, clean(body.client_order_id ?? body.clientOrderId, 220)])
-    if (staffUid) {
-      const batch = defaultDb.batch()
-      batch.create(defaultDb.collection('checkoutIntents').doc(reference), {
-        ...record, checkoutIntent: true, persistedAsOrder: false,
-      })
-      addStaffQuickPayAssignment(batch, storeId, reference, staffUid, 'online')
-      await batch.commit()
-    } else if (matchingOrderRefs.length) {
-      await Promise.all(matchingOrderRefs.map(orderRef => orderRef.set({ ...record, updatedAt: now, updatedAtIso: nowIso, duplicateSuppressedAt: now }, { merge: true })))
-    } else {
-      await defaultDb.collection('checkoutIntents').doc(reference).set({
-        ...record,
-        checkoutIntent: true,
-        persistedAsOrder: false,
-      }, { merge: true })
-    }
-
-    res.status(200).json({
-      ok: true,
-      reference,
-      payment_reference: reference,
-      authorizationUrl,
-      checkoutUrl: authorizationUrl,
-      accessCode: paystack.data?.access_code ?? null,
-      orderId: reference,
-      payment_status: 'pending',
-      order_status: 'pending_payment',
-      recordType: details.recordType,
-      orderType: details.recordType,
-      pricingSnapshot: publicPricingSnapshot,
-      priceSource: authoritativePricing?.priceSource ?? 'client_amount',
-      listedAmount: amountMajor,
-      listedCurrency,
-      paymentAmountGhs: paymentAmountMajor,
-      paymentCurrency: 'GHS',
-      exchangeRateUpdatedAt: auditExchangeRateUpdatedAt,
-      paystackSplit: paystackSplitSnapshot,
-    })
+    res.status(200).json(await createIntegrationCheckout(body, isSandboxCheckout(req, body)))
   } catch (error) {
+    if (error instanceof CheckoutRequestError) {
+      res.status(error.status).json(error.payload)
+      return
+    }
     if (error instanceof functions.https.HttpsError && error.code === 'permission-denied') {
       res.status(403).json({ error: error.message })
       return
