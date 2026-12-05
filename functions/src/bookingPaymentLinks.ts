@@ -156,7 +156,7 @@ export const openBookingPaymentLink = functions.https.onCall(async (data, contex
 
     const reference = str(previous.checkoutReference) || `BP-${randomBytes(24).toString('hex')}`
     const originalReference = str(current.paymentReference ?? current.paystackReference ?? record(current.payment).reference)
-    const references = [...new Set([reference, originalReference, `BOOKING-${bookingId}`])]
+    const references = [...new Set([reference, originalReference, str(current.reference), `BOOKING-${bookingId}`])]
       .filter(value => /^[A-Za-z0-9._=-]{1,220}$/.test(value))
     const checkoutRecords = await tx.getAll(...references.flatMap(id => [
       defaultDb.collection('checkoutIntents').doc(id),
