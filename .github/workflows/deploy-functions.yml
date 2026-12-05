@@ -51,10 +51,13 @@ jobs:
           fi
           while IFS= read -r path; do
             case "$path" in
-              functions/src/integrationQuickPayCheckoutCreate.ts|functions/src/integrationBookings.ts|functions/src/bookingPaymentLinks.ts|functions/src/paymentDiagnostics.ts|functions/test/merchantBookingCheckout.test.js|functions/test/integrationQuickPayCheckoutCreate.test.js|.github/workflows/deploy-functions.yml) ;;
+              functions/src/integrationQuickPayCheckoutCreate.ts|functions/src/integrationBookings.ts|functions/src/bookingPaymentLinks.ts|functions/src/paymentDiagnostics.ts|functions/src/paystack.ts|functions/src/marketplacePaystackWebhook.ts|functions/src/paystackWebhookSignature.ts|functions/test/merchantBookingCheckout.test.js|functions/test/integrationQuickPayCheckoutCreate.test.js|.github/workflows/deploy-functions.yml) ;;
               *) exit 0 ;;
             esac
           done <<< "$changed"
+          if grep -Eq '^functions/src/(paystack|marketplacePaystackWebhook|paystackWebhookSignature)\.ts$' <<< "$changed"; then
+            echo 'paystack_rotation=true' >> "$GITHUB_OUTPUT"
+          fi
           echo 'checkout_only=true' >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
@@ -101,6 +104,7 @@ jobs:
         env:
           FUNCTIONS_ENV_SEDIFEX_WEB: ${{ secrets.FUNCTIONS_ENV_SEDIFEX_WEB }}
           PAYSTACK_ROTATION: ${{ steps.scope.outputs.paystack_rotation }}
+          SEDIFEX_PAYSTACK_WEBHOOK_SIGNING_SECRET: ${{ secrets.SEDIFEX_PAYSTACK_WEBHOOK_SIGNING_SECRET }}
           SEDIFEX_PAYSTACK_SECRET_KEY: ${{ secrets.SEDIFEX_PAYSTACK_SECRET_KEY }}
           SEDIFEX_PLATFORM_COLLECTION_STORES: ${{ vars.SEDIFEX_PLATFORM_COLLECTION_STORES }}
           BOOKING_EMAIL_WEBHOOK_URL: ${{ secrets.SEDIFEX_BOOKING_EMAIL_WEBHOOK_URL }}
@@ -133,11 +137,23 @@ jobs:
             throw new Error('Add the SEDIFEX_PAYSTACK_SECRET_KEY repository secret before rotating the Paystack credential.');
           }
           if (paystackKey) {
-            if (!/^sk_live_[a-zA-Z0-9]+$/.test(paystackKey)) {
+            if (!/^(?:sk|rk)_live_[a-zA-Z0-9]+$/.test(paystackKey)) {
               throw new Error('SEDIFEX_PAYSTACK_SECRET_KEY must contain a live Paystack secret key.');
             }
             existing = existing.replace(/^[\t ]*(?:export[\t ]+)?PAYSTACK_SECRET_KEY[\t ]*=[^\r\n]*(?:\r?\n|$)/gm, '');
             existing += '\nPAYSTACK_SECRET_KEY=' + paystackKey + '\n';
+            fs.writeFileSync(path, existing);
+          }
+          const webhookSecret = (process.env.SEDIFEX_PAYSTACK_WEBHOOK_SIGNING_SECRET || '').trim();
+          if ((paystackKey.startsWith('rk_live_') || /^[\t ]*(?:export[\t ]+)?PAYSTACK_SECRET_KEY[\t ]*=[\t ]*["']?rk_live_/m.test(existing)) && !webhookSecret) {
+            throw new Error('Restricted Paystack keys require the SEDIFEX_PAYSTACK_WEBHOOK_SIGNING_SECRET repository secret.');
+          }
+          if (webhookSecret) {
+            if (!/^whsec_[a-zA-Z0-9_+/=-]+$/.test(webhookSecret)) {
+              throw new Error('SEDIFEX_PAYSTACK_WEBHOOK_SIGNING_SECRET must contain a Paystack webhook signing secret.');
+            }
+            existing = existing.replace(/^[\t ]*(?:export[\t ]+)?PAYSTACK_WEBHOOK_SIGNING_SECRET[\t ]*=[^\r\n]*(?:\r?\n|$)/gm, '');
+            existing += '\nPAYSTACK_WEBHOOK_SIGNING_SECRET=' + webhookSecret + '\n';
             fs.writeFileSync(path, existing);
           }
           const keys = [
@@ -224,7 +240,7 @@ jobs:
             exit 0
           fi
           if [[ "${{ steps.scope.outputs.checkout_only }}" == 'true' ]]; then
-            echo 'FUNCTIONS_ONLY=functions:integrationCheckoutCreate,functions:v1IntegrationBookings,functions:openBookingPaymentLink,functions:createBookingPaymentLink' >> "$GITHUB_ENV"
+            echo 'FUNCTIONS_ONLY=functions:integrationCheckoutCreate,functions:v1IntegrationBookings,functions:openBookingPaymentLink,functions:createBookingPaymentLink,functions:paystackWebhook,functions:handlePaystackWebhook' >> "$GITHUB_ENV"
             exit 0
           fi
           FUNCTIONS_LIST=$(node -e "const exportsMap = require('./functions/lib/index.js'); const deployable = Object.entries(exportsMap).filter(([name, value]) => !name.startsWith('__') && value && typeof value === 'function' && (value.__endpoint || value.__trigger)).map(([name]) => name); process.stdout.write(deployable.join(','));")

@@ -1,3 +1,4 @@
+import { verifyPaystackWebhookSignature } from './paystackWebhookSignature'
 // functions/src/paystack.ts
 
 import * as functions from 'firebase-functions/v1'
@@ -840,7 +841,7 @@ export const checkSignupUnlock = functions.https.onCall(async (data, context) =>
 /**
  * HTTP Webhook: Paystack event receiver (authoritative status)
  *
- * Verifies x-paystack-signature using HMAC SHA512.
+ * Verifies the Paystack signature against the raw request body.
  */
 export const paystackWebhook = functions.https.onRequest(
   async (req, res): Promise<void> => {
@@ -850,26 +851,7 @@ export const paystackWebhook = functions.https.onRequest(
         return
       }
 
-      const signature = req.get('x-paystack-signature') || ''
-      const { secret } = getPaystackConfig()
-      if (!secret) {
-        res.status(500).send('Paystack secret not configured')
-        return
-      }
-
-      const computed = crypto
-        .createHmac('sha512', secret)
-        .update(req.rawBody)
-        .digest('hex')
-
-      const safeEqual =
-        signature.length === computed.length &&
-        crypto.timingSafeEqual(
-          Buffer.from(signature),
-          Buffer.from(computed),
-        )
-
-      if (!safeEqual) {
+      if (!verifyPaystackWebhookSignature(req, PAYSTACK_SECRET.value()?.trim() || '')) {
         res.status(401).send('Invalid signature')
         return
       }
