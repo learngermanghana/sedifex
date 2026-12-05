@@ -1,5 +1,5 @@
 import * as functions from 'firebase-functions/v1'
-import * as crypto from 'crypto'
+import { verifyPaystackWebhookSignature } from './paystackWebhookSignature'
 import { defineString } from 'firebase-functions/params'
 import { admin, defaultDb } from './firestore'
 import { paystackWebhook } from './paystack'
@@ -32,10 +32,7 @@ type MerchantOrder = {
 
 function verifySignature(req: functions.https.Request) {
   const secret = PAYSTACK_SECRET.value()?.trim() || process.env.PAYSTACK_SECRET_KEY?.trim() || ''
-  const signature = req.get('x-paystack-signature') || ''
-  if (!secret || !signature) return false
-  const computed = crypto.createHmac('sha512', secret).update(req.rawBody).digest('hex')
-  return signature.length === computed.length && crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(computed))
+  return verifyPaystackWebhookSignature(req, secret)
 }
 
 function isMarketplaceMasterReference(reference: string) {
