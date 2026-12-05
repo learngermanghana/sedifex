@@ -145,8 +145,8 @@ export const SEDIFEX_PRICING_PLANS: Record<SedifexPlanId, SedifexPlanEntitlement
   growth_website: {
     id: 'growth_website',
     name: 'Growth Website',
-    monthlyPriceGhs: 199,
-    yearlyPriceGhs: 1999,
+    monthlyPriceGhs: 100,
+    yearlyPriceGhs: 1200,
     staffUsers: 5,
     productServiceLimit: null,
     productServiceLimitLabel: 'Unlimited products/services under fair use',
@@ -233,12 +233,12 @@ export function canUseBrandedSms(planId: string | null | undefined, smsCreditBal
 
 export const getPricingPlans = functions.https.onCall(async () => ({
   ok: true,
-  plans: Object.values(SEDIFEX_PRICING_PLANS),
+  plans: [SEDIFEX_PRICING_PLANS.growth_website],
   legacyPlanMap: LEGACY_PLAN_MAP,
   rules: {
     productUpload: 'Starter is limited to 50 products/services. Paid plans are unlimited under fair use.',
     brandedSms: 'Branded SMS is available on all plans when SMS credits are purchased.',
     workspace: 'One subscription includes one owned workspace. Paid plans can add extra owned workspaces at the configured add-on price.',
-    legacyContracts: 'Existing paid legacy contracts keep access until their current period ends. On renewal, customers choose Business or Growth Website.',
+    legacyContracts: 'Existing paid legacy contracts keep access until their current period ends. On renewal, customers choose the single Sedifex Business annual subscription.',
   },
 }))
