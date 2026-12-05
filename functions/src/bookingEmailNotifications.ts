@@ -1,6 +1,7 @@
 import * as functions from 'firebase-functions/v1'
 import { admin, defaultDb } from './firestore'
 import { queueBrandedNotification } from './notifications'
+import { getOrCreateBookingPaymentLink } from './bookingPaymentLinks'
 
 const TIME_ZONE = 'Africa/Accra'
 const UNPAID_BOOKING_EVENT = 'booking.received'
@@ -314,13 +315,21 @@ export async function queueUnpaidBookingEmails(storeId: string, bookingId: strin
     return false
   }
 
+  const current = await loadStoreScopedBooking(storeId, bookingId)
+  if (!current || !isUnpaidBooking(current)) return false
+  const customer = customerFromBooking(current)
+  const details = notificationData(bookingId, current)
+  const link = customer.email ? await getOrCreateBookingPaymentLink(storeId, bookingId) : null
+  // Only send a pay button for balances Sedifex can safely collect online.
+  details.paymentUrl = link?.url ?? null
+
   const result = await queueBrandedNotification({
     eventType: UNPAID_BOOKING_EVENT,
     storeId,
     reference: originalReference || firstText([data.reference, data.bookingReference, data.booking_reference], 220) || bookingId,
-    customer: customerFromBooking(data),
-    payment: paymentFromBooking(data),
-    data: notificationData(bookingId, data),
+    customer,
+    payment: paymentFromBooking(current),
+    data: details,
     forceStoreAlert: true,
   })
 
