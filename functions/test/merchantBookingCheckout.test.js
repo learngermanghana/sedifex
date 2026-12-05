@@ -217,6 +217,21 @@ async function run() {
   assert.equal(db.getRaw('checkoutIntents/PLATFORM-QUICK-PAY').merchantSettlementStatus, 'awaiting_merchant_settlement')
 
 
+  const oncoStoreId = 'YvRddOFEYlhYoNrwqSyHwShPioR2'
+  db.setRaw('stores/' + oncoStoreId, {})
+  const onco = { ...quickPay, storeId: oncoStoreId, reference: 'ONCO-TEMPORARY-AUTHORIZATION' }
+  const originalNow = Date.now
+  try {
+    Date.now = () => Date.parse('2026-12-05T12:00:00Z')
+    assert.equal((await createMerchantCheckout(onco)).status, 200)
+    assert.equal(sends[8].subaccount, undefined)
+    Date.now = () => Date.parse('2026-12-19T00:00:00Z')
+    assert.equal((await createMerchantCheckout(onco)).body.error, 'merchant-payment-routing-unavailable')
+    assert.equal(sends.length, 9)
+  } finally {
+    Date.now = originalNow
+  }
+
 }
 run().then(() => console.log('merchant booking checkout behavior passed')).catch(error => {
   console.error(error)
