@@ -17,6 +17,7 @@ import PublicQuickPayReceipt from './pages/PublicQuickPayReceipt'
 import PublicCustomerPortal from './pages/PublicCustomerPortal'
 import PublicBookingPayment from './pages/PublicBookingPayment'
 import PublicBookingPage from './pages/PublicBookingPage'
+import BookingDirectory from './pages/BookingDirectory'
 import PublicWebsiteEngine from './pages/PublicWebsiteEngine'
 import PublicEventContractPage from './pages/PublicEventContract'
 import CloseDay from './pages/CloseDay'
@@ -106,7 +107,13 @@ function LazyPage({ children }: { children: React.ReactNode }) {
   )
 }
 
-const router = createBrowserRouter([
+const isBookingHost = window.location.hostname === 'book.sedifex.com'
+const router = createBrowserRouter(isBookingHost ? [
+  { path: '/', element: <BookingDirectory /> },
+  { path: '/book/:slug', element: <PublicBookingPage /> },
+  { path: '*', element: <Navigate to="/" replace /> },
+] : [
+  { path: '/booking-directory', element: <BookingDirectory /> },
   { path: '/chatgpt/connect', element: <ChatGPTConnect /> },
   { path: '/receipt/:saleId', element: <ReceiptView /> },
   { path: '/quick-pay/receipt/:storeId/:reference', element: <PublicQuickPayReceipt /> },
