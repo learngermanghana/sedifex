@@ -2,7 +2,7 @@ import * as functions from 'firebase-functions/v1'
 import { defineString } from 'firebase-functions/params'
 import { createHash } from 'crypto'
 import { admin, defaultDb } from './firestore'
-import { createIntegrationCheckout } from './integrationCheckout'
+import { createIntegrationCheckout } from './integrationQuickPayCheckoutCreate'
 
 const INTEGRATION_CONTRACT_VERSION = defineString('INTEGRATION_CONTRACT_VERSION', {
   default: '2026-04-13',
