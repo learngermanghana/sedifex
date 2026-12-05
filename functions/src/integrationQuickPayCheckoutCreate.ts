@@ -18,6 +18,10 @@ type NormalizedItemType = 'product' | 'service' | 'course'
 
 const DEFAULT_PAYSTACK_PROCESSING_FEE_PERCENT = 1.95
 const DEFAULT_SEDIFEX_COMMISSION_PERCENT = 3
+const ONCO_NURSE_TEMPORARY_COLLECTION = {
+  storeId: 'YvRddOFEYlhYoNrwqSyHwShPioR2',
+  expiresAt: Date.parse('2026-12-19T00:00:00Z'),
+}
 
 type ResolvedPaymentRouting = {
   paystackSubaccountCode: string
@@ -403,7 +407,9 @@ async function loadPaymentRoutingFromFirestore(storeId: string): Promise<Resolve
   // Only server configuration can authorize collecting for this merchant.
   const authorizedStores = (process.env.SEDIFEX_PLATFORM_COLLECTION_STORES || '')
     .split(',').map(value => value.trim())
-  if (authorizedStores.includes(storeId)) {
+  const temporaryAuthorization = storeId === ONCO_NURSE_TEMPORARY_COLLECTION.storeId
+    && Date.now() < ONCO_NURSE_TEMPORARY_COLLECTION.expiresAt
+  if (authorizedStores.includes(storeId) || temporaryAuthorization) {
     return {
       ...empty,
       settlementMode: 'platform_collection',
