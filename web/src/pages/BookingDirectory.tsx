@@ -4,7 +4,7 @@ import SafeFirebaseImage from '../components/SafeFirebaseImage'
 import './BookingDirectory.css'
 
 type Business = { slug: string; name: string; logoUrl: string | null; category?: string }
-type Cursors = { websiteCursor: string; enabledCursor: string; slotCursor: string }
+type Cursors = { websiteCursor: string; enabledCursor: string; slotCursor: string; serviceCursor?: string }
 const base = (import.meta.env.VITE_FIREBASE_FUNCTIONS_BASE_URL || import.meta.env.VITE_SEDIFEX_FUNCTIONS_BASE_URL || 'https://us-central1-sedifex-web.cloudfunctions.net').replace(/\/$/, '')
 
 export default function BookingDirectory() {
@@ -16,7 +16,7 @@ export default function BookingDirectory() {
   const [cursor, setCursor] = useState<Cursors | null>(null)
   const [next, setNext] = useState<Cursors | null>(null)
   useEffect(() => {
-    document.title = 'Sedifex Book | Find a business and book an appointment'
+    document.title = 'Sedifex Book | Find services and book online'
     const controller = new AbortController()
     setLoading(true)
     setError(false)
@@ -48,11 +48,11 @@ export default function BookingDirectory() {
       </header>
       <section className="sb-hero">
         <p className="sb-eyebrow">BOOK WITH A BUSINESS</p>
-        <h1>Find a service.<br />Book your appointment.</h1>
-        <p>Choose a business, select an available appointment and book online.</p>
+        <h1>Find a service.<br />Book online.</h1>
+        <p>Choose a business and a service. Select a time only if the service requires one.</p>
         <label htmlFor="sb-search">Find a business</label>
         <input id="sb-search" type="search" placeholder="Search by business name or category" value={query} onChange={event => setQuery(event.target.value)} />
-        <div className="sb-steps"><span>1. Find a business</span><span>2. Choose a service and time</span><span>3. Book and pay</span></div>
+        <div className="sb-steps"><span>1. Find a business</span><span>2. Choose a service</span><span>3. Book and pay</span></div>
       </section>
       <section className="sb-list" aria-labelledby="sb-results">
         <h2 id="sb-results">{query.trim() ? 'Search results' : 'Explore businesses'}</h2>
@@ -62,7 +62,7 @@ export default function BookingDirectory() {
         {!loading && !error && <div className="sb-grid">
           {matches.map(business => <Link className="sb-business" key={business.slug} to={'/book/' + encodeURIComponent(business.slug)}>
             <span className="sb-avatar">{business.logoUrl ? <SafeFirebaseImage src={business.logoUrl} alt="" /> : business.name.charAt(0).toUpperCase()}</span>
-            <span><strong>{business.name}</strong><small>{business.category || 'View services and availability'}</small></span><span aria-hidden="true" className="sb-arrow">→</span>
+            <span><strong>{business.name}</strong><small>{business.category || 'View services'}</small></span><span aria-hidden="true" className="sb-arrow">→</span>
           </Link>)}
         </div>}
         {next && !loading && !error && <p><button type="button" onClick={() => setCursor(next)}>Load more businesses</button>{query.trim() && ' · Search covers loaded businesses; load more to search additional stores.'}</p>}
