@@ -1,3 +1,4 @@
+import StaffQuickPayButton from '../components/StaffQuickPayButton'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { FirebaseError } from 'firebase/app'
@@ -1742,12 +1743,13 @@ export default function Sell() {
         <Link to="/sell" className="sell-page__workspace-tab is-active" aria-current="page">
           Sell
         </Link>
-        <Link to="/reports/sales" className="sell-page__workspace-tab">
-          Sales history
+        <Link to="/sell/history" className="sell-page__workspace-tab">
+          My Sales
         </Link>
         <Link to="/sell/close-day" className="sell-page__workspace-tab">
           Close day
         </Link>
+        <StaffQuickPayButton storeId={activeStoreId} />
       </nav>
 
       {reachedDailySalesLimit && (

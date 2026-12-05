@@ -8,6 +8,7 @@ export {
   syncPaystackMerchantSubaccountOnStoreWrite,
 } from './paystackSubaccounts'
 export { integrationCheckoutCreate } from './integrationQuickPayCheckoutCreate'
+export { startStaffQuickPay, listMySales, assignStaffQuickPay } from './staffQuickPay'
 export {
   integrationCheckoutPreview,
   integrationOrderStatus,
