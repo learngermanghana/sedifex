@@ -84,6 +84,7 @@ async function run() {
   assert.equal(saved.data.paymentInitializationStatus, 'initialized')
   assert.ok(duplicate.status === 429 || duplicate.data.recovered)
   assert.equal(attempts.length, 1)
+  assert.equal(attempts[0].returnUrl, 'https://pay.sedifex.com/booking-payment/test-token?returning=1')
   assert.equal(db.getRaw(slotPath).seatsBooked, 1)
   const retry = await post(first)
   assert.equal(retry.data.reference, saved.data.reference)

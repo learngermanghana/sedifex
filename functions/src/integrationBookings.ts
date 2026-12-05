@@ -731,6 +731,9 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
     }
     Object.assign(bookingRecord, { serviceId: resolvedServiceId, serviceName: resolvedServiceName || null })
 
+    const publicPaymentLink = publicSlotRequest
+      ? await getOrCreateBookingPaymentLink(storeId, bookingRef.id).catch(() => null)
+      : null
     if (initializePayment) {
       try {
         initializedPayment = await initializeBookingCheckout({
@@ -744,7 +747,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
           customer: { name: customerName, email: customerEmail, phone: customerPhone },
           amount: paymentAmount,
           currency: checkoutCurrency,
-          returnUrl,
+          returnUrl: publicPaymentLink?.url ? `${publicPaymentLink.url}?returning=1` : returnUrl,
           sourceChannel,
         })
       } catch (error) {
@@ -776,7 +779,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       Object.assign(bookingRecord, patch)
     }
     const recovery = bookingRecord.paymentInitializationStatus === 'failed'
-      ? await getOrCreateBookingPaymentLink(storeId, bookingRef.id).catch(() => null) : null
+      ? publicPaymentLink ?? await getOrCreateBookingPaymentLink(storeId, bookingRef.id).catch(() => null) : null
     delete bookingRecord.requestFingerprint
 
     res.status(200).json({
