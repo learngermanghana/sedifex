@@ -2,6 +2,7 @@ import * as functions from 'firebase-functions/v1'
 import { defineString } from 'firebase-functions/params'
 import { createHash } from 'crypto'
 import { admin, defaultDb } from './firestore'
+import { createIntegrationCheckout } from './integrationCheckout'
 
 const INTEGRATION_CONTRACT_VERSION = defineString('INTEGRATION_CONTRACT_VERSION', {
   default: '2026-04-13',
@@ -211,17 +212,6 @@ export function validHttpsUrl(value: unknown) {
   }
 }
 
-function bookingCheckoutEndpoint(req: functions.https.Request) {
-  const configured = validHttpsUrl(process.env.SEDIFEX_CHECKOUT_CREATE_URL)
-  if (configured) return configured
-
-  const projectId = clean(process.env.GCLOUD_PROJECT ?? process.env.GCP_PROJECT, 180)
-  if (projectId) return `https://us-central1-${projectId}.cloudfunctions.net/integrationCheckoutCreate`
-
-  const host = clean(req.get('host'), 300).replace(/^https?:\/\//i, '')
-  return host ? `https://${host}/integrationCheckoutCreate` : ''
-}
-
 export async function initializeBookingCheckout(input: {
   req: functions.https.Request
   storeId: string
@@ -236,17 +226,8 @@ export async function initializeBookingCheckout(input: {
   sourceChannel: string
   paymentReference?: string
 }) {
-  const endpoint = bookingCheckoutEndpoint(input.req)
-  if (!endpoint) throw new Error('checkout-endpoint-unavailable')
-
-  const contractVersion = INTEGRATION_CONTRACT_VERSION.value() || '2026-04-13'
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Sedifex-Contract-Version': contractVersion,
-    },
-    body: JSON.stringify({
+  // Use the same checkout implementation in-process: no cross-function HTTP dependency.
+  const checkoutBody = {
       storeId: input.storeId,
       bookingId: input.bookingId,
       reference: input.paymentReference || input.bookingReference,
@@ -268,12 +249,20 @@ export async function initializeBookingCheckout(input: {
         serviceName: input.serviceName || null,
         sourceChannel: input.sourceChannel || 'integration',
       },
-    }),
-  })
-
-  const payload = await response.json().catch(() => null) as Record<string, unknown> | null
-  if (!response.ok || payload?.ok !== true) {
-    throw new Error(clean(payload?.error ?? payload?.message, 500) || `checkout-create-failed-${response.status}`)
+  }
+  const configuredEndpoint = validHttpsUrl(process.env.SEDIFEX_CHECKOUT_CREATE_URL)
+  let payload: Record<string, unknown>
+  if (configuredEndpoint) {
+    const response = await fetch(configuredEndpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Sedifex-Contract-Version': INTEGRATION_CONTRACT_VERSION.value() || '2026-04-13' },
+      body: JSON.stringify(checkoutBody),
+    })
+    const result = await response.json().catch(() => null) as Record<string, unknown> | null
+    if (!response.ok || result?.ok !== true) throw new Error(clean(result?.error ?? result?.message, 500) || `checkout-create-failed-${response.status}`)
+    payload = result
+  } else {
+    payload = await createIntegrationCheckout(checkoutBody)
   }
 
   const paymentUrl = validHttpsUrl(
@@ -615,6 +604,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       authorizationUrl: initializedPayment?.paymentUrl || null,
       authorization_url: initializedPayment?.paymentUrl || null,
       paymentInitializationRequested: initializePayment,
+      paymentInitializationFailureCode: paymentInitializationError ? 'checkout-create-failed' : null,
       paymentInitializationStatus: initializePayment ? (initializedPayment ? 'initialized' : 'failed') : 'not_requested',
       payment: {
         method: effectivePaymentMethod || null,
@@ -646,8 +636,10 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       updatedAt: now,
     }
 
-    await bookingRef.set(bookingRecord, { merge: true })
-    await defaultDb.collection('integrationBookings').doc(bookingRef.id).set(bookingRecord, { merge: true })
+    const batch = defaultDb.batch()
+    batch.set(bookingRef, bookingRecord, { merge: true })
+    batch.set(defaultDb.collection('integrationBookings').doc(bookingRef.id), bookingRecord, { merge: true })
+    await batch.commit()
 
     res.status(200).json({
       ok: true,

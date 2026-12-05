@@ -49,13 +49,25 @@ function runAutomaticCheckoutChecks() {
     'shouldInitializeBookingPayment',
     "return explicit === true && input.paymentAmount > 0 && Boolean(input.customerEmail)",
     'initializeBookingCheckout',
-    '/integrationCheckoutCreate',
+    'createIntegrationCheckout(checkoutBody)',
+    'SEDIFEX_CHECKOUT_CREATE_URL',
+    'paymentInitializationFailureCode',
+    'await batch.commit()',
     "paymentInitializationStatus: initializePayment ? (initializedPayment ? 'initialized' : 'failed') : 'not_requested'",
     'paymentUrl: initializedPayment?.paymentUrl || null',
     'paymentReference: initializedPayment?.paymentReference || null',
     "functions.logger.error('Automatic booking checkout initialization failed'",
   ], 'integrationBookings')
 
+  const checkout = source('integrationCheckout.ts')
+  includesAll(checkout, [
+    'export async function createIntegrationCheckout',
+    'checkout-reference-conflict',
+    'booking-already-paid',
+    'checkout-reference-requires-review',
+    "parsed.hostname === 'checkout.paystack.com'",
+  ], 'checkout recovery')
+  includesAll(source('bookingPaymentLinks.ts'), ['originalReference, str(current.reference)'], 'original payment reference recovery')
   assert.ok(!bookings.includes('return modes.some'), 'integrationBookings: payment mode fields must not implicitly initialize checkout')
   assert.ok(!bookings.includes('normalizedPaymentMode('), 'integrationBookings: legacy payment modes must not be used as checkout opt-in')
 }
