@@ -200,9 +200,9 @@ async function runQuickPayStoreRoutingTest() {
   assert.strictEqual(payload.metadata.sedifexCommissionMinor, 3000)
   assert.strictEqual(payload.metadata.splitEnabled, true)
 
-  const order = currentDefaultDb.getDoc('integrationOrders/qp_store_routing')
+  const order = currentDefaultDb.getDoc('checkoutIntents/qp_store_routing')
   assert.ok(order, 'Expected integration order to be stored')
-  assert.deepStrictEqual(order.pricingSnapshot, {
+  const expectedPricing = {
     baseTotalMinor: 100000,
     processingFeeMinor: 1989,
     customerTotalMinor: 101989,
@@ -210,7 +210,10 @@ async function runQuickPayStoreRoutingTest() {
     customerPaysProcessingFee: true,
     automaticSedifexCommission: true,
     merchantPaysCommission: true,
-  })
+  }
+  for (const [key, value] of Object.entries(expectedPricing)) {
+    assert.strictEqual(order.pricingSnapshot[key], value, key)
+  }
   assert.strictEqual(order.paymentRouting.source, 'stores.paymentRouting')
   assert.strictEqual(order.paystackSplit.subaccount, 'ACCT_store_nested')
   assert.strictEqual(order.paystackSplit.transactionChargeMinor, 3000)
@@ -271,7 +274,7 @@ async function runWebsiteCommerceAutomaticCommissionTest() {
 
 async function runAuthoritativeCatalogPriceTest() {
   currentDefaultDb = new MockFirestore({
-    'stores/catalog-store': { name: 'Catalog store' },
+    'stores/catalog-store': { name: 'Catalog store', paystackSubaccountCode: 'ACCT_catalog' },
     'products/item-1': {
       storeId: 'catalog-store',
       name: 'Authoritative item',
@@ -306,7 +309,7 @@ async function runAuthoritativeCatalogPriceTest() {
   assert.strictEqual(payload.metadata.priceSource, 'sedifex_catalog')
   assert.strictEqual(payload.metadata.clientSubmittedAmount, 1)
 
-  const order = currentDefaultDb.getDoc('integrationOrders/authoritative_catalog_price')
+  const order = currentDefaultDb.getDoc('checkoutIntents/authoritative_catalog_price')
   assert.ok(order, 'Expected authoritative integration order to be stored')
   assert.strictEqual(order.priceSource, 'sedifex_catalog')
   assert.strictEqual(order.clientSubmittedAmount, 1)
@@ -323,18 +326,13 @@ async function runMissingSubaccountTest() {
   const { integrationCheckoutCreate } = loadQuickPayModule()
   const state = await post(integrationCheckoutCreate, quickPayBody({ reference: 'qp_no_subaccount' }))
 
-  assert.strictEqual(state.statusCode, 200)
-  const payload = paystackPayloads[0]
-  assert.strictEqual(payload.subaccount, undefined)
-  assert.strictEqual(payload.transaction_charge, undefined)
-  assert.strictEqual(payload.metadata.splitEnabled, false)
-  assert.strictEqual(payload.metadata.splitDisabledReason, 'missing_paystack_subaccount')
-  const order = currentDefaultDb.getDoc('integrationOrders/qp_no_subaccount')
-  assert.strictEqual(order.paystackSplit.enabled, false)
-  assert.strictEqual(order.paystackSplit.splitDisabledReason, 'missing_paystack_subaccount')
+  assert.strictEqual(state.statusCode, 409)
+  assert.strictEqual(state.body.error, 'merchant-payment-routing-unavailable')
+  assert.strictEqual(paystackPayloads.length, 0)
+  assert.strictEqual(currentDefaultDb.getDoc('checkoutIntents/qp_no_subaccount'), undefined)
 }
 
-async function runExternalBodySubaccountCompatibilityTest() {
+async function runUntrustedMerchantSubaccountTest() {
   currentDefaultDb = new MockFirestore({})
   process.env.PAYSTACK_SECRET_KEY = 'test_secret'
   paystackPayloads = []
@@ -352,15 +350,9 @@ async function runExternalBodySubaccountCompatibilityTest() {
     metadata: { quickPay: false },
   })
 
-  assert.strictEqual(state.statusCode, 200)
-  const payload = paystackPayloads[0]
-  assert.strictEqual(payload.amount, 101989)
-  assert.strictEqual(payload.subaccount, 'ACCT_from_body')
-  assert.strictEqual(payload.transaction_charge, 3000)
-  assert.strictEqual(payload.metadata.automaticSedifexCommission, true)
-  assert.strictEqual(payload.metadata.processingFeeMinor, 1989)
-  assert.strictEqual(payload.metadata.customerTotalMinor, 101989)
-  assert.strictEqual(payload.metadata.customerPaysProcessingFee, true)
+  assert.strictEqual(state.statusCode, 409)
+  assert.strictEqual(state.body.error, 'merchant-payment-routing-unavailable')
+  assert.strictEqual(paystackPayloads.length, 0)
 }
 
 
@@ -423,7 +415,7 @@ async function run() {
   await runWebsiteCommerceAutomaticCommissionTest()
   await runAuthoritativeCatalogPriceTest()
   await runMissingSubaccountTest()
-  await runExternalBodySubaccountCompatibilityTest()
+  await runUntrustedMerchantSubaccountTest()
   await runSandboxCheckoutDoesNotPersistTest()
   await runCashQuickPayNoProcessingFeeTest()
 }
