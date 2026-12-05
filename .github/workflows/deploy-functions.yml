@@ -2,6 +2,7 @@ name: Deploy Firebase Functions
 
 # Deploys the exact main-branch Functions and Firestore security/index state after production hotfixes.
 on:
+  workflow_dispatch:
   push:
     branches:
       - main
@@ -11,7 +12,6 @@ on:
       - 'firestore.indexes.json'
       - 'firebase.json'
       - '.firebaserc'
-      - '.github/workflows/deploy-functions.yml'
       - '.github/scripts/deploy-functions-with-retry.sh'
 
 concurrency:
@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
     steps:
@@ -34,6 +35,10 @@ jobs:
           PREVIOUS_COMMIT: ${{ github.event.before }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo 'checkout_only=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if ! git cat-file -e "${PREVIOUS_COMMIT}^{commit}" 2>/dev/null; then
             exit 0
           fi
@@ -92,6 +97,7 @@ jobs:
       - name: Write Functions env file
         env:
           FUNCTIONS_ENV_SEDIFEX_WEB: ${{ secrets.FUNCTIONS_ENV_SEDIFEX_WEB }}
+          SEDIFEX_PAYSTACK_SECRET_KEY: ${{ secrets.SEDIFEX_PAYSTACK_SECRET_KEY }}
           SEDIFEX_PLATFORM_COLLECTION_STORES: ${{ vars.SEDIFEX_PLATFORM_COLLECTION_STORES }}
           BOOKING_EMAIL_WEBHOOK_URL: ${{ secrets.SEDIFEX_BOOKING_EMAIL_WEBHOOK_URL }}
           BOOKING_EMAIL_SHARED_SECRET: ${{ secrets.SEDIFEX_BOOKING_EMAIL_SHARED_SECRET }}
@@ -117,7 +123,19 @@ jobs:
           node <<'NODE'
           const fs = require('node:fs');
           const path = 'functions/.env.sedifex-web';
-          const existing = fs.readFileSync(path, 'utf8');
+          let existing = fs.readFileSync(path, 'utf8');
+          const paystackKey = (process.env.SEDIFEX_PAYSTACK_SECRET_KEY || '').trim();
+          if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' && !paystackKey) {
+            throw new Error('Add the SEDIFEX_PAYSTACK_SECRET_KEY repository secret before rotating the Paystack credential.');
+          }
+          if (paystackKey) {
+            if (!/^sk_live_[a-zA-Z0-9]+$/.test(paystackKey)) {
+              throw new Error('SEDIFEX_PAYSTACK_SECRET_KEY must contain a live Paystack secret key.');
+            }
+            existing = existing.replace(/^[\t ]*(?:export[\t ]+)?PAYSTACK_SECRET_KEY[\t ]*=[^\r\n]*(?:\r?\n|$)/gm, '');
+            existing += '\nPAYSTACK_SECRET_KEY=' + paystackKey + '\n';
+            fs.writeFileSync(path, existing);
+          }
           const keys = [
             ['SEDIFEX_BOOKING_EMAIL_WEBHOOK_URL', 'BOOKING_EMAIL_WEBHOOK_URL'],
             ['SEDIFEX_BOOKING_EMAIL_SHARED_SECRET', 'BOOKING_EMAIL_SHARED_SECRET'],
@@ -197,6 +215,10 @@ jobs:
       - name: Build and list functions to deploy
         run: |
           npm --prefix functions run build
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            echo 'FUNCTIONS_ONLY=functions:integrationCheckoutCreate,functions:v1IntegrationBookings,functions:openBookingPaymentLink,functions:createBookingPaymentLink,functions:createCheckout,functions:paystackWebhook,functions:handlePaystackWebhook,functions:createPaystackMerchantSubaccount,functions:fetchPaystackMerchantSubaccount,functions:fetchPaystackSettlementBanks,functions:syncPaystackMerchantSubaccountOnStoreWrite' >> "$GITHUB_ENV"
+            exit 0
+          fi
           if [[ "${{ steps.scope.outputs.checkout_only }}" == 'true' ]]; then
             echo 'FUNCTIONS_ONLY=functions:integrationCheckoutCreate,functions:v1IntegrationBookings,functions:openBookingPaymentLink,functions:createBookingPaymentLink' >> "$GITHUB_ENV"
             exit 0
