@@ -304,6 +304,9 @@ export default function BookingEditor() {
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
   const [existingPaymentConfirmedAt, setExistingPaymentConfirmedAt] = useState<unknown>(null)
   const [paymentStatusReviewed, setPaymentStatusReviewed] = useState(false)
+  const [paymentLink, setPaymentLink] = useState<{ url: string; expiresAtMs: number } | null>(null)
+  const [generatingPaymentLink, setGeneratingPaymentLink] = useState(false)
+  const [paymentLinkMessage, setPaymentLinkMessage] = useState('')
   const [portalRequest, setPortalRequest] = useState<CustomerPortalRequestState | null>(null)
   const [portalDecisionNote, setPortalDecisionNote] = useState('')
   const [reviewingPortalRequest, setReviewingPortalRequest] = useState(false)
@@ -380,6 +383,52 @@ export default function BookingEditor() {
       cancelled = true
     }
   }, [bookingId, isCreateMode, storeId])
+
+  useEffect(() => {
+    setPaymentLink(null)
+    setPaymentLinkMessage('')
+    if (!storeId || isCreateMode) return
+    let active = true
+    const getLink = httpsCallable<
+      { storeId: string; bookingId: string; lookupOnly?: boolean },
+      { url: string; expiresAtMs: number } | { url: null; expiresAtMs: null }
+    >(functions, 'createBookingPaymentLink')
+    void getLink({ storeId, bookingId, lookupOnly: true }).then(({ data }) => {
+      if (active && data.url !== null) setPaymentLink(data)
+    }).catch(() => {
+      // Generation reports eligibility and connection errors when requested.
+    })
+    return () => { active = false }
+  }, [bookingId, isCreateMode, storeId])
+
+  async function generatePaymentLink() {
+    if (!storeId || generatingPaymentLink) return
+    setGeneratingPaymentLink(true)
+    setPaymentLinkMessage('')
+    try {
+      const generate = httpsCallable<
+        { storeId: string; bookingId: string },
+        { url: string; expiresAtMs: number }
+      >(functions, 'createBookingPaymentLink')
+      const { data } = await generate({ storeId, bookingId })
+      setPaymentLink(data)
+      setPaymentLinkMessage('Payment link ready to share.')
+    } catch (error) {
+      setPaymentLinkMessage(error instanceof Error ? error.message : 'Unable to generate a payment link.')
+    } finally {
+      setGeneratingPaymentLink(false)
+    }
+  }
+
+  async function copyPaymentLink() {
+    if (!paymentLink) return
+    try {
+      await navigator.clipboard.writeText(paymentLink.url)
+      setPaymentLinkMessage('Payment link copied.')
+    } catch {
+      setPaymentLinkMessage('Select the link and copy it to share.')
+    }
+  }
 
   const quantityValue = useMemo(() => {
     const parsed = Number.parseInt(form.quantity, 10)
@@ -883,6 +932,33 @@ export default function BookingEditor() {
             <label><span>Quantity</span><input type="number" min={1} value={form.quantity} onChange={event => setForm(prev => ({ ...prev, quantity: event.target.value }))} /></label>
             <label><span>Payment amount</span><input inputMode="decimal" value={form.paymentAmount} onChange={event => updatePaymentAmount(event.target.value)} /></label>
             <label><span>Deposit amount</span><input inputMode="decimal" value={form.depositAmount} onChange={event => updateDepositAmount(event.target.value)} /></label>
+            {!isCreateMode && normalizedFormPaymentStatus === 'pending' && normalizedFormStatus !== 'cancelled' && summaryBalance > 0 && (
+              <section className="booking-editor-page__save-summary" aria-label="Booking payment link">
+                <strong>Payment link</strong>
+                {paymentLink && paymentLink.expiresAtMs > Date.now() ? (
+                  <>
+                    <label>
+                      <span>Shareable link</span>
+                      <input readOnly value={paymentLink.url} onFocus={event => event.currentTarget.select()} />
+                    </label>
+                    <button type="button" className="button button--outline" onClick={() => void copyPaymentLink()}>
+                      Copy payment link
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="button button--outline"
+                    disabled={generatingPaymentLink || saving || JSON.stringify(form) !== formBaseline}
+                    onClick={() => void generatePaymentLink()}
+                  >
+                    {generatingPaymentLink ? 'Generating…' : paymentLink ? 'Generate new link' : 'Generate payment link'}
+                  </button>
+                )}
+                {JSON.stringify(form) !== formBaseline && <p>Save changes before generating a payment link.</p>}
+                {paymentLinkMessage && <p role="status">{paymentLinkMessage}</p>}
+              </section>
+            )}
             <label><span>Payment method</span><input value={form.paymentMethod} onChange={event => setForm(prev => ({ ...prev, paymentMethod: event.target.value }))} /></label>
             <label><span>Payment reference</span><input value={form.paymentReference} onChange={event => setForm(prev => ({ ...prev, paymentReference: event.target.value }))} /></label>
             <label className="booking-editor-page__notes"><span>Notes</span><textarea value={form.notes} onChange={event => setForm(prev => ({ ...prev, notes: event.target.value }))} rows={4} /></label>

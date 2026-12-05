@@ -1,0 +1,227 @@
+import * as functions from 'firebase-functions/v1'
+import { createHash, randomBytes } from 'crypto'
+import { defaultDb } from './firestore'
+import { initializeBookingCheckout, validHttpsUrl } from './integrationBookings'
+
+type RecordData = Record<string, unknown>
+
+const baseUrl = (process.env.SEDIFEX_CUSTOMER_PORTAL_BASE_URL || 'https://pay.sedifex.com').replace(/\/$/, '')
+const linkLifetimeMs = 7 * 24 * 60 * 60 * 1000
+
+function str(value: unknown) {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function hash(value: string) {
+  return createHash('sha256').update(value).digest('hex')
+}
+
+function record(value: unknown): RecordData {
+  return value && typeof value === 'object' ? value as RecordData : {}
+}
+
+function docId(value: unknown) {
+  const id = str(value)
+  if (!id || !/^[A-Za-z0-9_-]{1,220}$/.test(id)) {
+    throw new functions.https.HttpsError('invalid-argument', 'Invalid booking or store.')
+  }
+  return id
+}
+
+function bookingDetails(booking: RecordData) {
+  const payment = record(booking.payment)
+  const status = str(booking.paymentStatus ?? booking.payment_status ?? payment.status).toLowerCase()
+  const appointment = str(booking.bookingStatus ?? booking.status).toLowerCase()
+  const amount = Number(booking.paymentAmount ?? booking.amount ?? booking.total ?? payment.amount ?? 0)
+  const requestedCurrency = (str(booking.currency ?? record(booking.attributes).currency ?? payment.currency) || 'GHS').toUpperCase()
+  const currency = /^[A-Z]{3}$/.test(requestedCurrency) ? requestedCurrency : 'GHS'
+  const paid = ['paid', 'success', 'successful', 'succeeded', 'settled', 'verified'].includes(status) || payment.confirmed === true
+  const cancelled = [appointment, str(booking.status).toLowerCase()].some(value =>
+    ['cancelled', 'canceled', 'deleted', 'declined', 'rejected'].includes(value))
+  const received = Number(booking.amountReceived ?? booking.amountPaid ?? payment.amountPaid ?? 0)
+  const outstanding = Number(booking.amountOutstanding ?? payment.amountOutstanding ?? amount)
+  const payable = !paid && !cancelled
+    && ['', 'pending', 'unpaid', 'pending_payment', 'checkout_created', 'failed'].includes(status)
+    && Number.isFinite(amount) && Math.round(amount * 100) > 0 && currency === requestedCurrency
+    && received === 0 && Math.round(outstanding * 100) === Math.round(amount * 100)
+  return { amount, currency, paid, payable }
+}
+
+function checkoutUrl(value: unknown) {
+  const url = validHttpsUrl(value)
+  return url && new URL(url).hostname === 'checkout.paystack.com' ? url : null
+}
+
+function refs(storeId: string, bookingId: string) {
+  const store = defaultDb.collection('stores').doc(storeId)
+  return {
+    store,
+    booking: store.collection('integrationBookings').doc(bookingId),
+    mirror: defaultDb.collection('integrationBookings').doc(bookingId),
+    state: defaultDb.collection('bookingPaymentLinkState').doc(hash(JSON.stringify([storeId, bookingId]))),
+  }
+}
+
+function readBooking(
+  primary: FirebaseFirestore.DocumentSnapshot,
+  mirror: FirebaseFirestore.DocumentSnapshot,
+  storeId: string,
+) {
+  const primaryData = primary.data()
+  const mirrorData = mirror.data()
+  const matchingMirror = mirrorData?.storeId === storeId ? mirrorData : undefined
+  const booking = primaryData ?? matchingMirror
+  if (!booking) throw new functions.https.HttpsError('not-found', 'Booking not found.')
+  // A successful payment recorded on either copy must prevent another checkout.
+  return matchingMirror && bookingDetails(matchingMirror).paid ? matchingMirror : booking
+}
+
+function publicUrl(token: string) {
+  return `${baseUrl}/booking-payment/${token}`
+}
+
+export const createBookingPaymentLink = functions.https.onCall(async (data, context) => {
+  const uid = context.auth?.uid
+  if (!uid) throw new functions.https.HttpsError('unauthenticated', 'Sign in to manage booking payments.')
+  const storeId = docId(data?.storeId)
+  const bookingId = docId(data?.bookingId)
+  const { store, booking, mirror, state } = refs(storeId, bookingId)
+  const [storeSnap, memberSnap] = await Promise.all([
+    store.get(),
+    defaultDb.collection('teamMembers').doc(uid).get(),
+  ])
+  const member = memberSnap.data()
+  const directAccess = member?.uid === uid && member.storeId === storeId
+  const parentAccess = member?.uid === uid && member.role === 'owner'
+    && Boolean(member.storeId) && member.storeId === storeSnap.get('parentStoreId')
+  if (!storeSnap.exists || (!directAccess && !parentAccess)) {
+    throw new functions.https.HttpsError('permission-denied', 'You do not have access to this booking.')
+  }
+
+  return defaultDb.runTransaction(async tx => {
+    const [bookingSnap, mirrorSnap, stateSnap] = await tx.getAll(booking, mirror, state)
+    const current = readBooking(bookingSnap, mirrorSnap, storeId)
+    const details = bookingDetails(current)
+    if (!details.payable) {
+      throw new functions.https.HttpsError('failed-precondition', 'Only unpaid bookings with a full balance can use a payment link.')
+    }
+
+    const recent = stateSnap.data()
+    if (recent && recent.expiresAtMs > Date.now() && recent.amount === details.amount && recent.currency === details.currency) {
+      return { url: publicUrl(recent.token), expiresAtMs: recent.expiresAtMs }
+    }
+
+    if (data?.lookupOnly === true) return { url: null, expiresAtMs: null }
+
+    const token = randomBytes(32).toString('hex')
+    const expiresAtMs = Date.now() + linkLifetimeMs
+    tx.set(defaultDb.collection('bookingPaymentLinks').doc(hash(token)), { storeId, bookingId, expiresAtMs })
+    tx.set(state, { token, expiresAtMs, amount: details.amount, currency: details.currency }, { merge: true })
+    return { url: publicUrl(token), expiresAtMs }
+  })
+})
+
+export const openBookingPaymentLink = functions.https.onCall(async (data, context) => {
+  const token = str(data?.token)
+  if (!/^[a-f0-9]{64}$/.test(token)) {
+    throw new functions.https.HttpsError('not-found', 'This payment link is invalid.')
+  }
+  const link = (await defaultDb.collection('bookingPaymentLinks').doc(hash(token)).get()).data()
+  if (!link || link.expiresAtMs <= Date.now()) {
+    throw new functions.https.HttpsError('not-found', 'This payment link has expired or is invalid. Ask the business for a new link.')
+  }
+
+  const { storeId, bookingId } = link
+  const { store, booking, mirror, state } = refs(storeId, bookingId)
+  const result = await defaultDb.runTransaction(async tx => {
+    const [storeSnap, bookingSnap, mirrorSnap, stateSnap] =
+      await tx.getAll(store, booking, mirror, state)
+    const current = readBooking(bookingSnap, mirrorSnap, storeId)
+    const details = bookingDetails(current)
+    if (!storeSnap.exists) throw new functions.https.HttpsError('not-found', 'This business is unavailable.')
+    const summary = {
+      ...details,
+      business: str(storeSnap.get('storeName') ?? storeSnap.get('name')) || 'Sedifex',
+      service: str(current.serviceName ?? current.itemName) || 'Service booking',
+      date: str(current.bookingDate),
+      time: str(current.bookingTime),
+      reference: str(current.reference) || bookingId,
+    }
+
+    const previous = stateSnap.data()
+    if (previous?.token !== token || (details.payable && (previous.amount !== details.amount || previous.currency !== details.currency))) {
+      throw new functions.https.HttpsError('failed-precondition', 'The booking details changed. Ask the business for the latest payment link.')
+    }
+    if (data?.start !== true || !details.payable) return { summary }
+
+    const reference = str(previous.checkoutReference) || `BP-${randomBytes(24).toString('hex')}`
+    const originalReference = str(current.paymentReference ?? current.paystackReference ?? record(current.payment).reference)
+    const references = [...new Set([reference, originalReference, `BOOKING-${bookingId}`])]
+      .filter(value => /^[A-Za-z0-9._=-]{1,220}$/.test(value))
+    const checkoutRecords = await tx.getAll(...references.flatMap(id => [
+      defaultDb.collection('checkoutIntents').doc(id),
+      store.collection('integrationOrders').doc(id),
+    ]))
+    const linkedCheckouts = checkoutRecords.map(snapshot => snapshot.data()).filter(candidate =>
+      candidate && candidate.storeId === storeId && (candidate.bookingId ?? candidate.booking_id) === bookingId)
+    if (linkedCheckouts.some(candidate => candidate?.paymentStatus === 'paid' || candidate?.payment_status === 'paid')) {
+      return { summary: { ...summary, paid: true, payable: false } }
+    }
+    for (const candidate of linkedCheckouts) {
+      if (!candidate) continue
+      const url = checkoutUrl(candidate.checkoutUrl ?? candidate.authorizationUrl)
+      if (!url) continue
+      const minor = Number(candidate.amountMinor ?? Math.round(Number(candidate.amount) * 100))
+      if (minor !== Math.round(details.amount * 100) || candidate.currency !== details.currency) {
+        throw new functions.https.HttpsError('failed-precondition', 'Ask the business to review the existing checkout amount.')
+      }
+      return { summary, url }
+    }
+    if (current.paymentUrl || current.checkoutUrl || record(current.payment).paymentUrl) {
+      throw new functions.https.HttpsError('failed-precondition', 'Ask the business to review the original checkout.')
+    }
+    if (previous?.checkoutStartedAtMs > Date.now() - 60_000) {
+      throw new functions.https.HttpsError('unavailable', 'Checkout is opening. Please try again in a moment.')
+    }
+
+    const customer = record(current.customer)
+    const email = str(customer.email ?? current.customerEmail ?? current.email)
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new functions.https.HttpsError('failed-precondition', 'Ask the business to add your email address to the booking.')
+    }
+    tx.set(state, {
+      checkoutReference: reference,
+      checkoutStartedAtMs: Date.now(),
+      checkoutAmountMinor: Math.round(details.amount * 100),
+      checkoutCurrency: details.currency,
+    }, { merge: true })
+    return {
+      summary,
+      checkout: {
+        req: context.rawRequest,
+        storeId,
+        bookingId,
+        bookingReference: summary.reference,
+        serviceId: str(current.serviceId),
+        serviceName: summary.service,
+        customer: { name: str(customer.name), email, phone: str(customer.phone) },
+        amount: details.amount,
+        currency: details.currency,
+        returnUrl: `${publicUrl(token)}?returning=1`,
+        sourceChannel: 'booking_payment_link',
+        paymentReference: reference,
+      },
+    }
+  })
+
+  if (!result.checkout) return { ...result.summary, checkoutUrl: result.url ?? null }
+  try {
+    const initialized = await initializeBookingCheckout(result.checkout)
+    const url = checkoutUrl(initialized.paymentUrl)
+    if (!url) throw new Error('invalid-provider-checkout-url')
+    return { ...result.summary, checkoutUrl: url }
+  } catch (error) {
+    functions.logger.error('Booking payment link checkout failed', { storeId, bookingId, error })
+    throw new functions.https.HttpsError('unavailable', 'Checkout could not be opened. Please try again shortly.')
+  }
+})

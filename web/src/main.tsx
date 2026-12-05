@@ -14,6 +14,7 @@ import QuickPayPrint from './pages/QuickPayPrint'
 import PublicQuickPayCheckout from './pages/PublicQuickPayCheckout'
 import PublicQuickPayReceipt from './pages/PublicQuickPayReceipt'
 import PublicCustomerPortal from './pages/PublicCustomerPortal'
+import PublicBookingPayment from './pages/PublicBookingPayment'
 import PublicWebsiteEngine from './pages/PublicWebsiteEngine'
 import PublicEventContractPage from './pages/PublicEventContract'
 import CloseDay from './pages/CloseDay'
@@ -109,6 +110,7 @@ const router = createBrowserRouter([
   { path: '/quick-pay/receipt/:storeId/:reference', element: <PublicQuickPayReceipt /> },
   { path: '/event-contract/:token', element: <PublicEventContractPage /> },
   { path: '/customer-portal/:token', element: <PublicCustomerPortal /> },
+  { path: '/booking-payment/:token', element: <PublicBookingPayment /> },
   { path: '/login', element: <Navigate to="/" replace /> },
   { path: '/s/:storeId', element: <PublicQuickPayCheckout /> },
   { path: '/sites/:slug/:pageSlug', element: <PublicWebsiteEngine /> },

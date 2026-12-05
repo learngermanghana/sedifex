@@ -65,6 +65,14 @@
   ],
   "headers": [
     {
+      "source": "/booking-payment/:path*",
+      "headers": [
+        { "key": "Referrer-Policy", "value": "no-referrer" },
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+        { "key": "Cache-Control", "value": "no-store" }
+      ]
+    },
+    {
       "source": "/.well-known/openai-apps-challenge",
       "headers": [
         {

@@ -200,7 +200,7 @@ function shouldInitializeBookingPayment(input: {
   return explicit === true && input.paymentAmount > 0 && Boolean(input.customerEmail)
 }
 
-function validHttpsUrl(value: unknown) {
+export function validHttpsUrl(value: unknown) {
   const candidate = clean(value, 2000)
   if (!candidate) return null
   try {
@@ -222,7 +222,7 @@ function bookingCheckoutEndpoint(req: functions.https.Request) {
   return host ? `https://${host}/integrationCheckoutCreate` : ''
 }
 
-async function initializeBookingCheckout(input: {
+export async function initializeBookingCheckout(input: {
   req: functions.https.Request
   storeId: string
   bookingId: string
@@ -234,6 +234,7 @@ async function initializeBookingCheckout(input: {
   currency: string
   returnUrl: string
   sourceChannel: string
+  paymentReference?: string
 }) {
   const endpoint = bookingCheckoutEndpoint(input.req)
   if (!endpoint) throw new Error('checkout-endpoint-unavailable')
@@ -248,7 +249,7 @@ async function initializeBookingCheckout(input: {
     body: JSON.stringify({
       storeId: input.storeId,
       bookingId: input.bookingId,
-      reference: input.bookingReference,
+      reference: input.paymentReference || input.bookingReference,
       amount: input.amount,
       currency: input.currency || 'GHS',
       customer: input.customer,
@@ -486,7 +487,12 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         sourceChannel,
         reason: abuseCheck.error,
       })
-      res.status(abuseCheck.status).json({ error: abuseCheck.error })
+      res.status(abuseCheck.status).json({
+        error: abuseCheck.error,
+        ...(abuseCheck.error === 'duplicate-booking-submission' ? {
+          message: 'A similar booking was recently submitted. Check for a confirmation or ask the business for a secure payment link before booking again.',
+        } : {}),
+      })
       return
     }
 

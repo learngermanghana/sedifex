@@ -373,6 +373,8 @@ service cloud.firestore {
         && topCollection != 'products'
         && topCollection != 'blogPosts'
         && topCollection != 'integrationBookings'
+        && topCollection != 'bookingPaymentLinks'
+        && topCollection != 'bookingPaymentLinkState'
         && !topCollection.matches('chatgpt_.*')
         && topCollection != 'eventContractLinks'
         && topCollection != 'eventClientLinks'

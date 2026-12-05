@@ -302,6 +302,20 @@ async function updateIntegrationOrderFromPaystackEvent(evtType: string, data: Pa
   const isFailure = evtType === 'charge.failed'
   if (!isSuccess && !isFailure) return false
 
+  const isBookingPaymentLink = /^BP-[a-f0-9]{48}$/.test(reference)
+  const linkedBookingId = toTrimmedString(metadata.bookingId)
+  if (isBookingPaymentLink) {
+    const stateId = crypto.createHash('sha256').update(JSON.stringify([storeId, linkedBookingId])).digest('hex')
+    const state = (await defaultDb.collection('bookingPaymentLinkState').doc(stateId).get()).data()
+    if (state?.checkoutReference !== reference || data.amount !== state.checkoutAmountMinor
+      || data.currency !== state.checkoutCurrency) {
+      functions.logger.error('Booking payment link event did not match its checkout', { storeId, reference })
+      return true
+    }
+    // A failed attempt can be retried at Paystack. Only success changes the booking.
+    if (!isSuccess) return true
+  }
+
   const amount = typeof data.amount === 'number' ? data.amount / 100 : null
   const fees = typeof data.fees === 'number' ? data.fees / 100 : null
   const now = admin.firestore.FieldValue.serverTimestamp()
@@ -515,12 +529,18 @@ async function updateIntegrationOrderFromPaystackEvent(evtType: string, data: Pa
       bookingUpdate.paymentFailedAt = now
     }
 
-    await defaultDb
-      .collection('stores')
-      .doc(storeId)
-      .collection('integrationBookings')
-      .doc(bookingId)
-      .set(bookingUpdate, { merge: true })
+    const bookingRef = defaultDb.collection('stores').doc(storeId).collection('integrationBookings').doc(bookingId)
+    if (isBookingPaymentLink) {
+      const mirrorRef = defaultDb.collection('integrationBookings').doc(bookingId)
+      await defaultDb.runTransaction(async tx => {
+        const [booking, mirror] = await tx.getAll(bookingRef, mirrorRef)
+        const matchingMirror = mirror.data()?.storeId === storeId
+        if (booking.exists) tx.set(bookingRef, bookingUpdate, { merge: true })
+        if (matchingMirror) tx.set(mirrorRef, bookingUpdate, { merge: true })
+      })
+    } else {
+      await bookingRef.set(bookingUpdate, { merge: true })
+    }
   }
 
   await defaultDb
