@@ -292,10 +292,10 @@ service cloud.firestore {
     match /storeSettings/{storeId} {
       allow read: if true;
       allow create: if isSignedIn() && !request.resource.data.keys().hasAny(merchantRoutingFields())
-        && (!request.resource.data.keys().hasAny(['websiteBuilder']) || hasStoreAccess(storeId));
+        && (!request.resource.data.keys().hasAny(['websiteBuilder', 'publicBooking']) || hasStoreAccess(storeId));
       allow update: if isSignedIn()
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(merchantRoutingFields())
-        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['websiteBuilder']) || hasStoreAccess(storeId));
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['websiteBuilder', 'publicBooking']) || hasStoreAccess(storeId));
       allow delete: if hasStoreAccess(storeId) && !resource.data.keys().hasAny(merchantRoutingFields());
     }
 
