@@ -29,6 +29,7 @@ export const AUTOMATION_EMAIL_EVENTS = [
   'booking.payment_submitted',
   'booking.payment_received',
   'booking.payment_confirmed',
+  'booking.payment_reminder',
   'booking.reminder_3d',
   'booking.reminder_2d',
   'booking.reminder_1d',

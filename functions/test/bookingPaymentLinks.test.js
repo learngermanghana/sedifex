@@ -56,7 +56,7 @@ async function run() {
 
   const originalPath = 'checkoutIntents/BOOKING-booking-a'
   const original = {
-    storeId: 'store-a', bookingId: 'booking-a', currency: 'GHS', amountMinor: 80000,
+    storeId: 'store-a', bookingId: 'booking-a', currency: 'GHS', amountMinor: 80000, paymentStatus: 'pending',
     checkoutUrl: 'https://checkout.paystack.com/original-test',
   }
   db.setRaw(originalPath, { ...original, amountMinor: 79000 })
@@ -71,8 +71,15 @@ async function run() {
   assert.equal(initialized.amount, 800)
   assert.match(initialized.paymentReference, /^BP-[a-f0-9]{48}$/)
 
+  db.setRaw(bookingPath, { ...db.getRaw(bookingPath), paymentStatus: 'partial', depositAmount: 300, amountOutstanding: 500 })
+  const partialLink = await createBookingPaymentLink.run(params, merchant)
+  const partialToken = new URL(partialLink.url).pathname.split('/').pop()
+  const partial = await openBookingPaymentLink.run({ token: partialToken }, {})
+  assert.equal(partial.outstanding, 500)
+  assert.equal(partial.payable, true)
+
   db.setRaw(bookingPath, { ...db.getRaw(bookingPath), paymentStatus: 'paid' })
-  const paid = await openBookingPaymentLink.run({ token, start: true }, {})
+  const paid = await openBookingPaymentLink.run({ token: partialToken, start: true }, {})
   assert.equal(paid.paid, true)
   assert.equal(paid.checkoutUrl, null)
 

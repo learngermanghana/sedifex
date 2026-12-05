@@ -687,7 +687,7 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
   const customer = getCustomer(body)
   const clientAmountMajor = getAmountMajor(body)
   const bookingId = getBookingId(body)
-  const reference = clean(body.payment_reference ?? body.reference, 220) || clean(body.client_order_id ?? body.clientOrderId, 220) || bookingId || `${storeId}_${Date.now()}`
+  let reference = clean(body.payment_reference ?? body.reference, 220) || clean(body.client_order_id ?? body.clientOrderId, 220) || bookingId || `${storeId}_${Date.now()}`
   const clientListedCurrency = (clean(body.currency, 20) || 'GHS').toUpperCase()
   const callbackUrl = clean(body.returnUrl, 700) || APP_BASE_URL.value() || undefined
   const sourceChannel = clean(body.sourceChannel ?? body.source_channel, 80) || 'integration_checkout'
@@ -723,7 +723,10 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
     const total = numberValue(booking?.paymentAmount ?? booking?.amount ?? payment.amount)
     const status = clean(booking?.paymentStatus ?? booking?.payment_status ?? payment.status, 80).toLowerCase()
     const appointment = clean(booking?.bookingStatus ?? booking?.status, 80).toLowerCase()
-    const balance = numberValue(booking?.amountOutstanding ?? payment.amountOutstanding) ?? total
+    const recordedDeposit = numberValue(booking?.amountReceived ?? booking?.amount_received ?? booking?.depositPaid ?? booking?.depositAmount ?? payment.depositAmount)
+    const isPartial = ['partial', 'partially_paid', 'payment_partial', 'deposit_paid', 'part_paid'].includes(status)
+    const balance = numberValue(booking?.amountOutstanding ?? booking?.amount_outstanding ?? payment.amountOutstanding)
+      ?? (isPartial && total !== null && recordedDeposit !== null ? total - recordedDeposit : total)
     const expectedCurrency = (clean(booking?.currency ?? getRecord(booking?.attributes).currency ?? payment.currency, 20) || 'GHS').toUpperCase()
     if (!booking || booking.paymentConfirmedAt || payment.confirmed === true
       || ['paid', 'success', 'confirmed', 'awaiting_verification', 'refunded'].includes(status)
@@ -974,17 +977,27 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
           && status === 'pending' && /^https:\/\/checkout\.paystack\.com\//.test(url)) {
           return { url, reference: existingReference }
         }
+        if (existingReference && ['failed', 'payment_failed'].includes(status)
+          && previousRouting.enabled === true && previousRouting.subaccount === subaccount
+          && (!previousReference || previousReference === existingReference)
+          && Number(prior.get('leaseUntilMs') ?? 0) <= Date.now()) {
+          tx.set(claimRef, {
+            storeId, bookingId, reference: existingReference, amountMinor: customerTotalMinor, currency, subaccount,
+            leaseUntilMs: Date.now() + 60000,
+          }, { merge: true })
+          return { verifyFirst: true, failedReference: existingReference }
+        }
         return { error: 'booking-checkout-requires-review' }
       }
       const now = Date.now()
       if (prior.exists) {
-        if (previousReference !== reference || prior.get('amountMinor') !== customerTotalMinor
+        if (!previousReference || prior.get('amountMinor') !== customerTotalMinor
           || prior.get('currency') !== currency || prior.get('subaccount') !== subaccount
           || Number(prior.get('leaseUntilMs')) > now) {
           return { error: 'booking-checkout-verification-required' }
         }
         tx.update(claimRef, { leaseUntilMs: now + 60000 })
-        return { verifyFirst: true }
+        return { verifyFirst: true, retryReference: previousReference }
       }
       tx.create(claimRef, {
         storeId, bookingId, reference, amountMinor: customerTotalMinor, currency, subaccount,
@@ -1000,11 +1013,28 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
     if (claim.verifyFirst) {
       const key = PAYSTACK_SECRET_KEY.value()?.trim()
       if (!key) return { status: 409, body: { ok: false, error: 'booking-checkout-verification-required' } }
-      const verification = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
+      const verifiedReference = claim.failedReference ?? claim.retryReference ?? reference
+      reference = verifiedReference
+      paystackPayload.reference = reference
+      storedMetadata.sedifexOrderId = reference
+      storedMetadata.clientOrderId = reference
+      const verification = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(verifiedReference)}`, {
         headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10000),
       })
       const result = await verification.json().catch(() => null)
-      if (verification.status !== 404 || result?.status !== false) {
+      if (claim.failedReference && verification.ok && result?.status === true
+        && result?.data?.status === 'failed' && result.data.reference === verifiedReference) {
+        const replacement = `BR-${createHash('sha256').update(JSON.stringify([storeId, bookingId, verifiedReference])).digest('hex').slice(0, 48)}`
+        await defaultDb.runTransaction(async tx => {
+          const current = await tx.get(claimRef)
+          if (current.get('reference') !== verifiedReference) throw new Error('booking-checkout-verification-required')
+          tx.update(claimRef, { reference: replacement, leaseUntilMs: Date.now() + 60000 })
+        })
+        reference = replacement
+        paystackPayload.reference = reference
+        storedMetadata.sedifexOrderId = reference
+        storedMetadata.clientOrderId = reference
+      } else if (claim.failedReference || verification.status !== 404 || result?.status !== false) {
         return { status: 409, body: { ok: false, error: 'booking-checkout-verification-required' } }
       }
     }

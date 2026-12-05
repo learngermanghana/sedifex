@@ -37,6 +37,7 @@ db.runTransaction = handler => {
     getAll: db.getAll,
     create: (ref, value) => db.setRaw(ref.path, value),
     update: (ref, value) => db.setRaw(ref.path, { ...db.getRaw(ref.path), ...value }),
+    set: (ref, value, options) => db.setRaw(ref.path, options?.merge ? { ...db.getRaw(ref.path), ...value } : value),
   }))
   tail = result.catch(() => {})
   return result
@@ -50,7 +51,11 @@ stub('../lib/currencyRates', { getUsdGhsRates: async () => ({ usdToGhs: 12, fetc
 process.env.PAYSTACK_SECRET_KEY = 'test-key'
 const sends = []
 let fail = false
+let verification = 'failed'
 global.fetch = async (url, options) => {
+  if (url.endsWith('/verify/IB-BOOKING-B')) return Response.json({
+    status: true, data: { reference: 'IB-BOOKING-B', status: verification },
+  })
   assert.equal(url, 'https://api.paystack.co/transaction/initialize')
   const input = JSON.parse(options.body)
   sends.push(input)
@@ -89,6 +94,25 @@ async function run() {
   await assert.rejects(createMerchantCheckout(failing), /Test provider failure/)
   assert.equal((await createMerchantCheckout({ ...failing, reference: 'replacement' })).body.error, 'booking-checkout-verification-required')
   assert.equal(sends.length, 2)
+  const claimRecord = db.listCollection('bookingCheckoutClaims').find(row => row.data.bookingId === 'booking-b')
+  const path = `bookingCheckoutClaims/${claimRecord.id}`
+  db.setRaw(path, { ...claimRecord.data, leaseUntilMs: 0 })
+  db.setRaw('checkoutIntents/IB-BOOKING-B', {
+    storeId: 'store-a', bookingId: 'booking-b', reference: 'IB-BOOKING-B', paymentStatus: 'failed',
+    paystackSplit: { enabled: true, subaccount: 'ACCT_store_a' }, amountMinor: 10200, currency: 'GHS',
+  })
+  verification = 'success'
+  assert.equal((await createMerchantCheckout(failing)).status, 409)
+  db.setRaw(path, { ...db.getRaw(path), leaseUntilMs: 0 })
+  verification = 'failed'
+  fail = false
+  const replacement = await createMerchantCheckout(failing)
+  assert.equal(replacement.status, 200)
+  assert.match(replacement.body.reference, /^BR-/)
+  const repeated = await createMerchantCheckout(failing)
+  assert.equal(repeated.body.reference, replacement.body.reference)
+  assert.equal(sends.length, 3)
+
 }
 run().then(() => console.log('merchant booking checkout behavior passed')).catch(error => {
   console.error(error)
