@@ -85,7 +85,7 @@ export const createBookingPaymentLink = functions.https.onCall(async (data, cont
   if (!uid) throw new functions.https.HttpsError('unauthenticated', 'Sign in to manage booking payments.')
   const storeId = docId(data?.storeId)
   const bookingId = docId(data?.bookingId)
-  const { store, booking, mirror, state } = refs(storeId, bookingId)
+  const { store } = refs(storeId, bookingId)
   const [storeSnap, memberSnap] = await Promise.all([
     store.get(),
     defaultDb.collection('teamMembers').doc(uid).get(),
@@ -98,20 +98,28 @@ export const createBookingPaymentLink = functions.https.onCall(async (data, cont
     throw new functions.https.HttpsError('permission-denied', 'You do not have access to this booking.')
   }
 
+  const link = await getOrCreateBookingPaymentLink(storeId, bookingId, data?.lookupOnly === true)
+  if (!link) {
+    throw new functions.https.HttpsError('failed-precondition', 'Only unpaid bookings with a full balance can use a payment link.')
+  }
+  return link
+})
+
+export async function getOrCreateBookingPaymentLink(storeId: string, bookingId: string, lookupOnly = false) {
+  const { booking, mirror, state } = refs(storeId, bookingId)
   return defaultDb.runTransaction(async tx => {
     const [bookingSnap, mirrorSnap, stateSnap] = await tx.getAll(booking, mirror, state)
+    if (!bookingSnap.exists && mirrorSnap.data()?.storeId !== storeId) return null
     const current = readBooking(bookingSnap, mirrorSnap, storeId)
     const details = bookingDetails(current)
-    if (!details.payable) {
-      throw new functions.https.HttpsError('failed-precondition', 'Only unpaid bookings with a full balance can use a payment link.')
-    }
+    if (!details.payable) return null
 
     const recent = stateSnap.data()
     if (recent && recent.expiresAtMs > Date.now() && recent.amount === details.amount && recent.currency === details.currency) {
       return { url: publicUrl(recent.token), expiresAtMs: recent.expiresAtMs }
     }
 
-    if (data?.lookupOnly === true) return { url: null, expiresAtMs: null }
+    if (lookupOnly) return { url: null, expiresAtMs: null }
 
     const token = randomBytes(32).toString('hex')
     const expiresAtMs = Date.now() + linkLifetimeMs
@@ -119,7 +127,7 @@ export const createBookingPaymentLink = functions.https.onCall(async (data, cont
     tx.set(state, { token, expiresAtMs, amount: details.amount, currency: details.currency }, { merge: true })
     return { url: publicUrl(token), expiresAtMs }
   })
-})
+}
 
 export const openBookingPaymentLink = functions.https.onCall(async (data, context) => {
   const token = str(data?.token)

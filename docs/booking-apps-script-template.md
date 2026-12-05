@@ -37,6 +37,19 @@ Sedifex sends transactional booking emails using the store's Automation Center r
 
 For an existing deployment, replace the Apps Script code with this version, redeploy the Web App, and remove the old scheduled email trigger from the Apps Script project. An older deployed script or trigger can continue sending through the business's Gmail account until it is updated or removed.
 
+## Dedicated Apps Script for booking emails
+
+Deploy [SedifexBookingMailer.gs](../apps-script/SedifexBookingMailer.gs) in a separate Apps Script project from the Sheet sync. It delivers booking emails from the deploying Google account and keeps a delivery log. Sedifex still decides which emails to send and issues the secure payment link. Eligible new unpaid bookings with a full balance receive a pay button even if checkout has not been initialized. The store receives the usual booking alert, and the existing payment-confirmed email follows verified payment.
+
+1. Create a private Google Sheet for the delivery log. Copy its spreadsheet ID.
+2. In the new Apps Script project, paste the mailer and set the Script Properties `BOOKING_EMAIL_LOG_SHEET_ID` and `BOOKING_EMAIL_SHARED_SECRET`. Use a randomly generated shared secret of at least 32 characters.
+3. Deploy as a Web App. Select **Execute as me** and access **Anyone** so Sedifex can send server-to-server requests. The script authenticates each request using the shared secret. Use the `/exec` URL.
+4. Configure the Firebase Functions parameters `SEDIFEX_BOOKING_EMAIL_WEBHOOK_URL` and `SEDIFEX_BOOKING_EMAIL_SHARED_SECRET` with that URL and the same secret. Deploy the updated Functions.
+5. In the store’s Automation Center, enable email and the booking-received event. If **Paid booking email only** is enabled, turn it off for stores that should receive unpaid booking emails. Confirm the customer has a valid email and the store alert addresses are set.
+6. Verify with a new unpaid test booking and confirm both recipients in the delivery log. A live charge is unnecessary to verify mail delivery or the pay button.
+
+The dedicated endpoint receives booking events only. When the booking-specific URL is empty, Sedifex uses its existing notification sender. Keep only one sender for each booking event. Previously delivered emails are not re-sent automatically. If a delivery remains marked `sending`, review the mailbox and Sedifex outbox before attempting a resend.
+
 ## Sedifex admin action meanings
 
 | Button in Sedifex | Business meaning | Payment meaning | Sync behavior |
