@@ -39,6 +39,7 @@ export default function App() {
     '/reset-password',
     '/verify-email',
     '/billing/verify',
+    '/inventory-management-software',
     '/inventory-system-ghana',
     '/inventory-management-software-ghana',
     '/event-management-software',
