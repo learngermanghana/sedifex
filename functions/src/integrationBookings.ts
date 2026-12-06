@@ -414,11 +414,12 @@ export function publicBookService(id: string, record: Record<string, unknown>, s
   const name = clean(record.name ?? record.serviceName, 220)
   const currency = (clean(record.currency, 20) || 'GHS').toUpperCase()
   const minor = record.priceMinor ?? record.amountMinor
-  const price = Math.round((minor != null ? toNumber(minor, -100) / 100 : toNumber(record.price ?? record.sellingPrice ?? record.salePrice ?? record.amount ?? record.fee, -1)) * 100) / 100
-  if (!name || price <= 0 || !['GHS', 'USD'].includes(currency)
-    ) return null
+  const quoteRequired = record.salesMode === 'request_quote' || record.serviceKind === 'quote_request'
+  const price = quoteRequired ? 0 : Math.round((minor != null ? toNumber(minor, -100) / 100 : toNumber(record.price ?? record.sellingPrice ?? record.salePrice ?? record.amount ?? record.fee, -1)) * 100) / 100
+  if (!name || price < 0 || !['GHS', 'USD'].includes(currency)) return null
   return { id, name, description: clean(record.description, 1200), price, currency,
     startAt: null, date: '', time: '', location: clean(record.location, 180), direct: true as const,
+    quoteRequired,
     requiresAppointment: record.requiresDateTime === true || record.enrollmentMode === 'scheduled',
     requiresNotes: record.requiresNotes === true || record.requiresDestinationOrTopic === true }
 }
@@ -650,7 +651,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       body = { serviceId: id, serviceName: service.name, quantity: 1, customer: submitted.customer,
         idempotencyKey: submitted.idempotencyKey, sourceChannel: 'client_website',
         bookingDate: clean(submitted.bookingDate, 40), bookingTime: clean(submitted.bookingTime, 40), notes: clean(submitted.notes, 2000),
-        paymentAmount: service.price, attributes: { currency: service.currency, publicBooking: true, appointmentRequested: true }, initializePayment: true }
+        paymentAmount: service.price, attributes: { currency: service.currency, publicBooking: true, appointmentRequested: Boolean(submitted.bookingDate), quoteRequired: service.quoteRequired }, initializePayment: service.price > 0 }
       const date = clean(submitted.bookingDate, 40), time = clean(submitted.bookingTime, 40)
       if ((service.requiresAppointment || date || time) && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time) || !Number.isFinite(Date.parse(date+'T'+time+':00Z')) || date < new Date().toISOString().slice(0,10))) { res.status(400).json({error:'invalid-appointment',message:'Choose a valid future appointment date and time.'}); return }
       if (service.requiresNotes && !clean(submitted.notes, 2000)) { res.status(400).json({error:'missing-service-details',message:'Please provide the requested service details.'}); return }
@@ -913,7 +914,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         ])
         const current = publicBookService(serviceId, product.data() ?? {}, storeId)
         if (!directoryEnabled(settings) || !store.exists || !current || !linked.empty
-          || current.price !== paymentAmount || current.currency !== checkoutCurrency) throw new Error('service-changed')
+          || current.price !== paymentAmount || current.currency !== checkoutCurrency || current.quoteRequired !== attributes.quoteRequired) throw new Error('service-changed')
       }
       if (slotRef) {
         const slot = (await tx.get(slotRef)).data()
