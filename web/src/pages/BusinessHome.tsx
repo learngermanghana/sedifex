@@ -30,7 +30,7 @@ export function AnnualUsdPrice() {
 }
 
 export function AnnualOffer({onSignup}: {onSignup: () => void}) {
-  return <section className="bh-section bh-pricing" id="pricing"><p className="bh-kicker">Simple, transparent pricing</p><h2>One platform. One price. One year.</h2><article className="bh-price"><p className="bh-kicker">Sedifex Business</p><AnnualUsdPrice/><ul>{annualFeatures.map(feature => <li key={feature}>✓ {feature}</li>)}</ul><button type="button" className="bh-primary" onClick={onSignup}>Get started</button><p>Payment processing, message credits and custom website development are separate.</p></article></section>
+  return <section className="bh-section bh-pricing" id="pricing"><p className="bh-kicker">Simple, transparent pricing</p><h2>One platform. One price. One year.</h2><article className="bh-price"><p className="bh-kicker">Sedifex Business</p><AnnualUsdPrice/><p>Start with a 7-day trial. Annual subscription required after the trial.</p><ul>{annualFeatures.map(feature => <li key={feature}>✓ {feature}</li>)}</ul><button type="button" className="bh-primary" onClick={onSignup}>Get started</button><p>Payment processing, message credits and custom website development are separate.</p></article></section>
 }
 
 export default function BusinessHome({onLogin,onSignup}: {onLogin: () => void; onSignup: () => void}) {
