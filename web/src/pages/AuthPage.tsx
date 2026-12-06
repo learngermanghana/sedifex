@@ -91,7 +91,7 @@ export default function AuthPage() {
   const isLoginFormValid = EMAIL_PATTERN.test(normalizedEmail) && normalizedPassword.length > 0
   const isSubmitDisabled = isLoading || (mode === 'login' ? !isLoginFormValid : !isSignupFormValid)
 
-  useEffect(() => { document.title = showHome ? 'Sedifex — Inventory, Bookings, Website Integration & Payments' : mode === 'login' ? 'Sedifex — Log in' : 'Sedifex — Sign up free' }, [mode, showHome])
+  useEffect(() => { document.title = showHome ? 'Sedifex | All-in-One Business Management Software' : mode === 'login' ? 'Sedifex — Log in' : 'Sedifex — Sign up free' }, [mode, showHome])
   useEffect(() => { if (status.message && (status.tone === 'success' || status.tone === 'error')) publish({ tone: status.tone, message: status.message }) }, [publish, status.message, status.tone])
 
   function handleModeChange(nextMode: AuthMode) {
@@ -174,7 +174,7 @@ export default function AuthPage() {
       <div className="app__layout">
         <div className="app__card">
           <Link to="/" onClick={() => setShowAuth(false)} className="form__link">← Sedifex home</Link>
-          <div className="app__brand"><span className="app__logo">Sx</span><div><h1 className="app__title">Sedifex</h1><p className="app__tagline">A business operating system for <span className="app__highlight">growing businesses in Africa and beyond.</span></p><p className="app__trial-note">Manage operations, publish connected websites, accept payments, and grow with automation tools — all from one workspace.</p></div></div>
+          <div className="app__brand"><span className="app__logo">Sx</span><div><h1 className="app__title">Sedifex</h1><p className="app__tagline">A business operating system for <span className="app__highlight">small and growing businesses.</span></p><p className="app__trial-note">Manage operations, publish connected websites, accept payments, and grow with automation tools — all from one workspace.</p></div></div>
           <a href="/help.html" className="form__link">Help with signup and setup</a>
           <div className="app__auth-heading"><h2>{formTitle}</h2><p>{formSubtitle}</p></div>
           <div className="app__mode-toggle" role="tablist" aria-label="Authentication mode"><button className={`app__mode-button${mode === 'login' ? ' is-active' : ''}`} role="tab" aria-selected={mode === 'login'} onClick={() => handleModeChange('login')} type="button" disabled={isLoading}>Log in</button><button className={`app__mode-button${mode === 'signup' ? ' is-active' : ''}`} role="tab" aria-selected={mode === 'signup'} onClick={() => handleModeChange('signup')} type="button" disabled={isLoading}>Sign up free</button></div>
