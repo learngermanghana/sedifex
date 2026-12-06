@@ -59,12 +59,14 @@ import DocumentsGenerator from './pages/DocumentsGenerator'
 import DocumentsBuilder from './pages/DocumentsBuilder'
 import ResetPassword from './pages/ResetPassword'
 import VerifyEmail from './pages/VerifyEmail'
+import InventoryManagementSoftware from './pages/InventoryManagementSoftware'
 import InventorySystemGhana from './pages/InventorySystemGhana'
 import InventoryManagementSoftwareGhana from './pages/InventoryManagementSoftwareGhana'
 import EventManagementSoftware from './pages/EventManagementSoftware'
 import WeddingPlanningSoftware from './pages/WeddingPlanningSoftware'
 import EventManagementSoftwareGhana from './pages/EventManagementSoftwareGhana'
 import PricingPage from './pages/PricingPage'
+import InternationalFeaturePage, { internationalPages } from './pages/InternationalFeaturePage'
 import DataTransfer from './pages/DataTransfer'
 import PromoSettings from './pages/PromoSettings'
 import GallerySettings from './pages/GallerySettings'
@@ -213,12 +215,14 @@ const router = createBrowserRouter(isBookingHost ? [
     { path: 'reset-password', element: <ResetPassword /> },
     { path: 'verify-email', element: <VerifyEmail /> },
     { path: 'billing/verify', element: <BillingVerifyPage /> },
+    { path: 'inventory-management-software', element: <InventoryManagementSoftware /> },
     { path: 'inventory-system-ghana', element: <InventorySystemGhana /> },
     { path: 'inventory-management-software-ghana', element: <InventoryManagementSoftwareGhana /> },
     { path: 'event-management-software', element: <EventManagementSoftware /> },
     { path: 'wedding-planning-software', element: <WeddingPlanningSoftware /> },
     { path: 'event-management-software-ghana', element: <EventManagementSoftwareGhana /> },
     { path: 'pricing', element: <PricingPage /> },
+    ...internationalPages.map(page => ({ path: page.slug, element: <InternationalFeaturePage slug={page.slug} /> })) ,
     { path: 'docs/integration-quickstart', element: <IntegrationQuickstartPage /> },
     { path: 'docs/student-registration-integration', element: <StudentRegistrationIntegrationPage /> },
     { path: 'docs/wordpress-install-guide', element: <WordpressInstallGuidePage /> },

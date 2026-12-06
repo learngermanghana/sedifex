@@ -1,5 +1,5 @@
 // functions/src/index.ts
-export { checkSignupUnlock, createCheckout, paystackWebhook } from './paystack'
+export { checkSignupUnlock, createCheckout, createPaystackCheckout, paystackWebhook } from './paystack'
 export { handlePaystackWebhook } from './marketplacePaystackWebhook'
 export {
   createPaystackMerchantSubaccount,
@@ -115,3 +115,6 @@ export { getBusinessSetupChecklist, setBusinessSetupStepSkipped } from './busine
 
 export { deliverChatgptBookingReminder } from './chatgptBookingReminder'
 
+
+export { initializeStore } from './pos/initializeStore'
+export { resolveStoreAccess } from './pos/resolveStoreAccess'

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react'
 import { startPaystackCheckout } from '../lib/paystackClient'
+import { AnnualUsdPrice } from '../pages/BusinessHome'
 import { usePwaContext } from '../context/PwaContext'
 
 type Props = {
@@ -31,63 +32,20 @@ type PlanOption = {
 
 const YEARLY_CONTRACT_MONTHS = 12
 
-const PLANS: PlanOption[] = [
-  {
-    id: 'starter',
-    label: 'Starter',
-    yearlyAmountGhs: null,
-    monthlyDisplay: 'Free',
-    staffUsers: '1 staff/user',
-    productLimit: '50 products/services',
-    workspaceRule: '1 free workspace',
-    badge: 'Current free entry plan',
-    description: 'For very small businesses testing Sedifex before upgrading.',
-    includes: ['Basic dashboard', 'Limited reports', 'Sedifex branding'],
-    limits: ['Up to 50 products/services', 'Up to 30 receipts/invoices per month', 'No custom domain', 'No API keys'],
-  },
-  {
-    id: 'business',
-    label: 'Business',
-    yearlyAmountGhs: 999,
-    monthlyDisplay: 'GHS 99/month equivalent',
-    staffUsers: '2 staff/users',
-    productLimit: 'Unlimited products/services under fair use',
-    workspaceRule: 'Extra workspace: GHS 49/month',
-    badge: 'Most popular',
-    description: 'For daily sales, inventory, receipts, bookings, and Quick Pay.',
-    includes: [
-      'Inventory / items',
-      'POS selling',
-      'Customers and bookings',
-      'Basic reports',
-      'Branded text messaging with purchased credits',
-    ],
-    limits: ['No custom domain', 'No Products API or Bookings API', 'Very large imports may need review'],
-    highlighted: true,
-  },
-  {
-    id: 'growth_website',
-    label: 'Growth Website',
-    yearlyAmountGhs: 1999,
-    monthlyDisplay: 'GHS 199/month equivalent',
-    staffUsers: '5 staff/users',
-    productLimit: 'Unlimited products/services under fair use',
-    workspaceRule: 'Extra workspace: GHS 99/month',
-    badge: 'Best for online growth',
-    description: 'For businesses connecting a separately built website to Sedifex.',
-    includes: [
-      'External website integrations',
-      'Bring your own website and custom domain',
-      'Next.js and WordPress integration guides',
-      'Products API and Bookings API',
-      'Website sales reports',
-      'Branded text messaging with purchased credits',
-    ],
-    limits: ['Website design and hosting are not included', 'Advanced custom integrations may require setup fee', 'Very high API usage may need review'],
-  },
-]
-
-const CHECKOUT_PLANS = PLANS.filter(plan => plan.yearlyAmountGhs !== null)
+const PLANS: PlanOption[] = [{
+  id: 'growth_website',
+  label: 'Sedifex Business',
+  yearlyAmountGhs: 1200,
+  monthlyDisplay: 'GHS 100/month equivalent',
+  staffUsers: '5 staff/users',
+  productLimit: 'Products/services under fair use',
+  workspaceRule: '1 owned workspace',
+  badge: 'Annual subscription',
+  description: 'Inventory, bookings, payments and connected website tools.',
+  includes: ['Inventory and POS','Customers and bookings','Quick Pay','Website integrations','Products API and Bookings API','Business reports'],
+  limits: ['Message credits, payment processing and custom development separate','High-volume usage may need review'],
+  highlighted: true,
+}]
 
 function normalizePlanId(value: string | null | undefined): string {
   return String(value || '').trim().toLowerCase().replace(/\s+/g, '_').replace(/-/g, '_')
@@ -115,10 +73,6 @@ function formatStatus(value: string | null | undefined): string {
   return value || 'Not set'
 }
 
-function formatGhs(value: number | null | undefined): string {
-  if (value === null || value === undefined) return 'Free'
-  return `GHS ${value.toLocaleString('en-US', { maximumFractionDigits: 0 })}`
-}
 
 function getNextYearDisplay(): string {
   const nextDate = new Date()
@@ -142,7 +96,8 @@ export const AccountBillingSection: React.FC<Props> = ({
   const currentPlanName = useMemo(() => formatPlanName(billingPlan), [billingPlan])
   const currentStatus = useMemo(() => formatStatus(contractStatus), [contractStatus])
   const normalizedContractStatus = normalizePlanId(contractStatus)
-  const hasPaidContract = normalizedContractStatus === 'active'
+  const contractEndMs = Date.parse(contractEndDate ?? '')
+  const hasPaidContract = normalizedContractStatus === 'active' && (!Number.isFinite(contractEndMs) || contractEndMs > Date.now())
   const isPendingContract = normalizedContractStatus === 'pending'
   const isFailedContract = normalizedContractStatus === 'failed'
   const nextContractEndDisplay = getNextYearDisplay()
@@ -261,7 +216,7 @@ export const AccountBillingSection: React.FC<Props> = ({
       <div className="account-overview__section-header">
         <h2>Contract &amp; billing</h2>
         <p className="account-overview__subtitle">
-          Choose a yearly plan. Paystack checkout charges one yearly payment, not a monthly recurring charge.
+          One annual subscription. Paystack charges in Ghana cedis. The US dollar amount is an estimate.
         </p>
       </div>
 
@@ -279,7 +234,7 @@ export const AccountBillingSection: React.FC<Props> = ({
             Your contract is active{currentPlanName ? ` on ${currentPlanName}` : ''}. It remains valid until <strong>{contractEndDate ?? '—'}</strong>.
           </p>
           <p className="text-sm text-gray-600">
-            Renewing or changing plan starts a new yearly Paystack checkout. Any remaining manual credit can be handled by your Sedifex account manager.
+            Your existing terms remain in effect until renewal. Contact support before paying early.
           </p>
         </div>
       ) : null}
@@ -293,7 +248,7 @@ export const AccountBillingSection: React.FC<Props> = ({
       )}
 
       <div className="account-overview__section-header" style={{ marginTop: 22 }}>
-        <h3>Available yearly plans</h3>
+        <h3>Annual subscription</h3>
         <p className="account-overview__hint">
           Monthly prices are shown only as an equivalent on the public pricing page. Checkout below is yearly upfront.
         </p>
@@ -312,12 +267,7 @@ export const AccountBillingSection: React.FC<Props> = ({
               <p className="account-overview__eyebrow">{plan.badge}</p>
               <h3>{plan.label}</h3>
               <p className="account-overview__hint">{plan.description}</p>
-              <p style={{ fontSize: 28, fontWeight: 900, margin: '14px 0 0' }}>
-                {formatGhs(plan.yearlyAmountGhs)}
-              </p>
-              <p className="account-overview__hint">
-                {plan.yearlyAmountGhs === null ? 'No payment needed' : `per year · ${plan.monthlyDisplay}`}
-              </p>
+              <AnnualUsdPrice />
               <div className="account-overview__grid" style={{ marginTop: 14 }}>
                 <div><dt>Staff</dt><dd>{plan.staffUsers}</dd></div>
                 <div><dt>Products</dt><dd>{plan.productLimit}</dd></div>
@@ -340,10 +290,10 @@ export const AccountBillingSection: React.FC<Props> = ({
                   type="button"
                   className="button button--primary"
                   onClick={() => void startCheckoutForPlan(plan)}
-                  disabled={Boolean(loadingPlanId)}
+                  disabled={Boolean(loadingPlanId) || hasPaidContract}
                   style={{ marginTop: 16 }}
                 >
-                  {isLoading ? 'Starting checkout…' : `Pay ${formatGhs(plan.yearlyAmountGhs)} yearly`}
+                  {isLoading ? 'Starting checkout…' : 'Continue to annual checkout (GHS)'}
                 </button>
               ) : (
                 <p className="account-overview__hint" style={{ marginTop: 16 }}>
@@ -357,7 +307,7 @@ export const AccountBillingSection: React.FC<Props> = ({
 
       <div className="account-overview__notice" role="note" style={{ marginTop: 20 }}>
         <p className="text-sm text-gray-700">
-          If paid now, your new contract end date will be around <strong>{nextContractEndDisplay}</strong>. Branded text messaging is available when message credits are purchased separately.
+          For a new contract, the estimated end date is <strong>{nextContractEndDisplay}</strong>. Branded text messaging is available when message credits are purchased separately.
         </p>
       </div>
     </section>

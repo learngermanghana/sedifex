@@ -72,6 +72,7 @@ const firestore = vi.hoisted(() => {
 vi.mock('./firebase', () => ({
   auth: mocks.auth,
   db: {},
+  functions: {},
 }))
 
 vi.mock('firebase/auth', () => ({
@@ -195,7 +196,7 @@ describe('App signup cleanup', () => {
     await waitFor(() => expect(screen.queryByText(/Checking your session/i)).not.toBeInTheDocument())
 
     await act(async () => {
-      await user.click(screen.getByRole('tab', { name: /Sign up/i }))
+      if (!screen.queryByRole('tab', { name: /Sign up/i })) await user.click(screen.getAllByRole('button', { name: /^Get started$/i })[0]); else await user.click(screen.getByRole('tab', { name: /Sign up/i }))
       await user.type(screen.getByLabelText(/Email/i), 'owner@example.com')
       await user.type(screen.getByLabelText(/Full name/i), 'Morgan Owner')
       await user.type(screen.getByLabelText(/^Password$/i), 'Password1!')
@@ -221,7 +222,7 @@ describe('App signup cleanup', () => {
     await waitFor(() => expect(screen.queryByText(/Checking your session/i)).not.toBeInTheDocument())
 
     await act(async () => {
-      await user.click(screen.getByRole('tab', { name: /Sign up/i }))
+      if (!screen.queryByRole('tab', { name: /Sign up/i })) await user.click(screen.getAllByRole('button', { name: /^Get started$/i })[0]); else await user.click(screen.getByRole('tab', { name: /Sign up/i }))
       await user.type(screen.getByLabelText(/Email/i), 'owner@example.com')
       await user.type(screen.getByLabelText(/Full name/i), 'Morgan Owner')
       await user.type(screen.getByLabelText(/^Password$/i), 'weak')
@@ -267,7 +268,7 @@ describe('App signup cleanup', () => {
     )
 
     await act(async () => {
-      await user.click(screen.getByRole('tab', { name: /Sign up/i }))
+      if (!screen.queryByRole('tab', { name: /Sign up/i })) await user.click(screen.getAllByRole('button', { name: /^Get started$/i })[0]); else await user.click(screen.getByRole('tab', { name: /Sign up/i }))
       await user.type(screen.getByLabelText(/Email/i), 'owner@example.com')
       await user.type(screen.getByLabelText(/Full name/i), 'Morgan Owner')
       await user.type(screen.getByLabelText(/^Password$/i), 'Password1!')
@@ -312,7 +313,7 @@ describe('App signup cleanup', () => {
     )
 
     await act(async () => {
-      await user.click(screen.getByRole('tab', { name: /Sign up/i }))
+      if (!screen.queryByRole('tab', { name: /Sign up/i })) await user.click(screen.getAllByRole('button', { name: /^Get started$/i })[0]); else await user.click(screen.getByRole('tab', { name: /Sign up/i }))
       await user.type(screen.getByLabelText(/Email/i), 'owner@example.com')
       await user.type(screen.getByLabelText(/Full name/i), 'Morgan Owner')
       await user.type(screen.getByLabelText(/^Password$/i), 'Password1!')
@@ -393,7 +394,7 @@ describe('App signup cleanup', () => {
     )
 
     await act(async () => {
-      await user.click(screen.getByRole('tab', { name: /Sign up/i }))
+      if (!screen.queryByRole('tab', { name: /Sign up/i })) await user.click(screen.getAllByRole('button', { name: /^Get started$/i })[0]); else await user.click(screen.getByRole('tab', { name: /Sign up/i }))
       await user.type(screen.getByLabelText(/Email/i), 'owner@example.com')
       await user.type(screen.getByLabelText(/Full name/i), 'Morgan Owner')
       await user.type(screen.getByLabelText(/^Password$/i), 'Password1!')
