@@ -1,6 +1,7 @@
 import * as functions from 'firebase-functions/v1'
 import { admin, defaultDb } from '../firestore'
 import { normalizePhoneE164 } from '../phone'
+import { getBillingConfig } from '../plans'
 
 function normalizeString(value: unknown): string | null {
   if (typeof value !== 'string') return null
@@ -54,6 +55,9 @@ export const initializeStore = functions.https.onCall(async (data, context) => {
       ? defaultDb.collection('teamMembers').doc(contact.firstSignupEmail.toString().toLowerCase())
       : null
 
+    const existingStore = await tx.get(storeRef)
+    const trialEndsAt = admin.firestore.Timestamp.fromMillis(Date.now() + getBillingConfig().trialDays * 86400000)
+    const newOwnerTrial = !existingStore.exists && signupRole === 'owner' && storeId === context.auth!.uid
     tx.set(
       storeRef,
       {
@@ -61,6 +65,7 @@ export const initializeStore = functions.https.onCall(async (data, context) => {
         workspaceSlug: storeId,
         updatedAt: now,
         signupContact,
+        ...(newOwnerTrial ? { contractStatus: 'trial', paymentStatus: 'trial', billingPlan: 'trial', billing: { status: 'trial', planKey: 'trial', trialEndsAt } } : {}),
       },
       { merge: true },
     )
