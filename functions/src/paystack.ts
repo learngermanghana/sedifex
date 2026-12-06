@@ -932,6 +932,8 @@ export const paystackWebhook = functions.https.onRequest(
             .set(
               {
                 contractStatus: 'active',
+                paymentStatus: 'active',
+                contractEnd: period.endTimestamp,
                 billingPlan: plan,
                 paymentProvider: 'paystack',
                 billing: {
