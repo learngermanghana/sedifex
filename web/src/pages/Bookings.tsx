@@ -20,7 +20,7 @@ import { db } from "../firebase";
 import { useActiveStore } from "../hooks/useActiveStore";
 import StatusBadge from "../components/StatusBadge";
 import "./Bookings.css";
-import BookingsAvailability from "./BookingsAvailability";
+import BookingPublicSettings from "./BookingPublicSettings";
 
 type BookingRecord = {
   sourceRecord: Record<string, unknown>;
@@ -625,8 +625,8 @@ export default function Bookings() {
           </div>}
         </header>
 
-        <nav className="booking-main-tabs" aria-label="Booking sections">{(["bookings","settings","share"] as const).map(value => <button type="button" key={value} aria-pressed={section === value} onClick={() => setSection(value)}>{value === "bookings" ? "Bookings" : value === "settings" ? "Settings" : "Share link"}</button>)}</nav>
-        {section === "settings" && <div className="booking-settings-panel"><details><summary>Public booking listing and scheduled events</summary><BookingsAvailability /></details></div>}
+        <nav className="booking-main-tabs" aria-label="Booking sections">{(["bookings","settings","share"] as const).map(value => <button type="button" key={value} aria-pressed={section === value} onClick={() => setSection(value)}>{value === "bookings" ? "Bookings" : value === "settings" ? "Settings" : "Share link"}</button>)}<Link to="/bookings/new" className="booking-manual-tab">Add booking</Link></nav>
+        {section === "settings" && <BookingPublicSettings />}
         {section === "share" && <section className="booking-share-panel"><h2>Your booking link</h2><p>Share this link so customers can select a service and book directly.</p><input aria-label="Your booking link" readOnly value={bookingUrl}/><div className="booking-share-actions"><button type="button" className="btn btn-secondary" disabled={!bookingUrl} onClick={async () => { try { await navigator.clipboard.writeText(bookingUrl); setCopyMessage("Link copied."); } catch { setCopyMessage("Select and copy the link manually."); } }}>Copy link</button>{bookingUrl && <><a className="btn btn-secondary" href={bookingUrl} target="_blank" rel="noreferrer">Preview page</a><a className="btn btn-secondary" href={"https://wa.me/?text=" + encodeURIComponent(bookingUrl)} target="_blank" rel="noreferrer">WhatsApp</a></>}</div><p role="status">{copyMessage}</p></section>}
         {section === "bookings" && <>
         <div className="booking-control-summary" aria-label="Summary of loaded bookings">
