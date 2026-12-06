@@ -7,7 +7,7 @@ const slotPath = 'stores/store-a/integrationAvailabilitySlots/slot-a'
 const directService = { storeId, name: 'Direct consultation', itemType: 'service', isPublished: true, status: 'published', publicBookingEnabled: true, isWebsiteVisible: false, price: 90, currency: 'GHS' }
 const db = new MockFirestore({
   'stores/store-a': { name: 'Sample Store' },
-  'products/direct': directService,
+  'products/direct': { ...directService, requiresDateTime: false },
   'products/private-service': { ...directService, publicBookingEnabled: false },
   'products/scheduled-service': { ...directService, requiresDateTime: true },
   'products/linked-service': directService,
@@ -222,7 +222,10 @@ async function run() {
   }
   const scheduled = { ...direct, serviceId: 'scheduled-service', idempotencyKey: randomUUID(), customer: { name: 'Scheduled customer', email: 'scheduled@example.test' } }
   assert.equal((await post(scheduled, true)).status, 400)
-  const appointment = await post({ ...scheduled, bookingDate: new Date(Date.now()+86400000*2).toISOString().slice(0,10), bookingTime: '10:30' }, true)
+  const date = new Date(Date.now()+86400000*2).toISOString().slice(0,10)
+  assert.equal((await post({ ...scheduled, bookingDate: date, bookingTime: '08:30' }, true)).status, 400)
+  assert.equal((await post({ ...scheduled, bookingDate: date, bookingTime: '10:15' }, true)).status, 400)
+  const appointment = await post({ ...scheduled, bookingDate: date, bookingTime: '10:30' }, true)
   assert.equal(appointment.status, 200)
   assert.equal(db.getRaw('stores/store-a/integrationBookings/' + appointment.data.bookingId).bookingTime, '10:30')
   assert.equal(db.getRaw(slotPath).seatsBooked, 2)
