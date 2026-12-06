@@ -20,6 +20,11 @@ describe('normalizeGhanaPhoneDigits', () => {
 })
 
 describe('normalizeGhanaPhoneE164', () => {
+  it('preserves explicit international country codes', () => {
+    expect(normalizeGhanaPhoneE164('+49 1234567')).toBe('+491234567')
+    expect(normalizeGhanaPhoneE164('0044 1234567890')).toBe('+441234567890')
+    expect(normalizeGhanaPhoneE164('+1 202 555 0123')).toBe('+12025550123')
+  })
   it('returns e164 with plus prefix', () => {
     expect(normalizeGhanaPhoneE164('0245022743')).toBe('+233245022743')
   })
