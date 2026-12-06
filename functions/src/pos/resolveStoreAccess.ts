@@ -66,7 +66,10 @@ export const resolveStoreAccess = functions.https.onCall(async (data, context) =
   const billing = storeData.billing ?? {}
   const trialEnd = typeof billing.trialEndsAt?.toMillis === 'function' ? billing.trialEndsAt.toMillis() : null
   const expiredTrial = billing.status === 'trial' && trialEnd !== null && trialEnd <= Date.now()
-  const billingSummary = { status: expiredTrial ? 'past_due' : billing.status === 'trial' ? 'trial' : 'active', paymentStatus: expiredTrial ? 'past_due' : billing.status === 'trial' ? 'trial' : 'active', trialEndsAt: trialEnd, trialDaysRemaining: trialEnd === null ? null : Math.max(0, Math.ceil((trialEnd - Date.now()) / 86400000)) }
+  const contractEnd = billing.currentPeriodEnd ?? storeData.contractEnd
+  const expiredPaid = billing.status === 'active' && typeof contractEnd?.toMillis === 'function' && contractEnd.toMillis() <= Date.now()
+  const status = expiredTrial || expiredPaid || billing.status === 'past_due' ? 'past_due' : billing.status === 'trial' ? 'trial' : 'active'
+  const billingSummary = { status, paymentStatus: status, trialEndsAt: trialEnd, trialDaysRemaining: trialEnd === null ? null : Math.max(0, Math.ceil((trialEnd - Date.now()) / 86400000)) }
   // For now, we just confirm access and return store info.
   // We can later add role checks or membership rules here.
   return {
