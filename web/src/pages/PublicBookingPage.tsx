@@ -9,6 +9,7 @@ type Slot = {
 }
 type Catalog = {
   storeId: string; name: string; logoUrl: string | null; offers: Slot[]; directServices?: Slot[]
+  availability?: { days: number[]; start: string; end: string; duration: number; windowDays: number }
   contactEmail: string; contactPhone: string; bookingPolicy: string
 }
 type BookingResult = {
@@ -105,8 +106,17 @@ export default function PublicBookingPage() {
   const selectedDirect = directServices.find(item => service === `direct:${item.id}`)
   const visibleSlots = catalog?.offers.filter(slot => `scheduled:${slot.name}` === service) || []
   const chosen = selectedDirect || visibleSlots.find(slot => slot.id === slotId)
-  const selectService = (value: string) => { userNavigated.current = true; setService(value); setSlotId(''); setBookingDate(''); setBookingTime(''); setNotes(''); setError(''); setStep(2) }
+  const selectService = (value: string) => { userNavigated.current = true; setService(value); setSlotId(''); setBookingDate(''); setBookingTime(''); setNotes(''); setError(''); const direct = directServices.find(item => value === 'direct:'+item.id); setStep(direct && direct.requiresAppointment === false && !direct.requiresNotes ? 3 : 2) }
   const changeStep = (value: 1 | 2) => { userNavigated.current = true; setError(''); setStep(value) }
+  const availability = catalog?.availability || { days: [0,1,2,3,4,5,6], start: '09:00', end: '17:00', duration: 30, windowDays: 30 }
+  const minutes = (s: string) => Number(s.slice(0,2))*60+Number(s.slice(3))
+  const timeOptions: string[] = []
+  if (bookingDate && availability.days.includes(new Date(bookingDate+'T00:00:00Z').getUTCDay())) {
+    for(let m=minutes(availability.start); m+availability.duration<=minutes(availability.end);m+=availability.duration){
+      const t=String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')
+      if(Date.parse(bookingDate+'T'+t+':00Z')>Date.now()) timeOptions.push(t)
+    }
+  }
   const isBookingHost = window.location.hostname === 'book.sedifex.com'
   const amount = (slot: Slot) => slot.quoteRequired ? 'Request a quote' : slot.price === 0 ? 'Free' : new Intl.NumberFormat('en', { style: 'currency', currency: slot.currency }).format(slot.price)
   const schedule = (slot: Slot) => slot.startAt
@@ -163,12 +173,12 @@ export default function PublicBookingPage() {
             <div ref={headingRef} tabIndex={-1} className="sbp-section-heading"><span>2</span><h2>Choose date and time</h2></div>
             <p className="sbp-selected-name">{selectedDirect?.name || service.replace('scheduled:', '')}</p>
             {!selectedDirect && service.startsWith('scheduled:') && <div className="sbp-slot-grid" role="group" aria-label="Available appointment times">{visibleSlots.map(slot => <button type="button" className="sbp-service-card" aria-pressed={slotId === slot.id} key={slot.id} onClick={() => setSlotId(slot.id)}><strong>{schedule(slot) || 'Available appointment'}</strong><span>{amount(slot)}</span>{slot.location && <small>{slot.location}</small>}</button>)}</div>}
-            {selectedDirect && <><p className="sbp-help">Request a preferred appointment time. The business will confirm availability.</p><div className="sbp-fields"><label>Preferred date {selectedDirect.requiresAppointment ? '' : '(optional)'}<input type="date" name="bookingDate" value={bookingDate} onChange={event => setBookingDate(event.target.value)} min={new Date().toISOString().slice(0,10)} required={selectedDirect.requiresAppointment} /></label><label>Preferred time {selectedDirect.requiresAppointment ? '' : '(optional)'}<input type="time" name="bookingTime" value={bookingTime} onChange={event => setBookingTime(event.target.value)} required={selectedDirect.requiresAppointment} /></label></div><label>Service details {selectedDirect.requiresNotes ? '' : '(optional)'}<textarea name="notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={2000} required={selectedDirect.requiresNotes} placeholder="Tell the business what you need" /></label></>}
+            {selectedDirect && <><p className="sbp-help">Request a preferred appointment time. The business will confirm availability.</p><div className="sbp-fields"><label>Preferred date {selectedDirect.requiresAppointment ? '' : '(optional)'}<input type="date" name="bookingDate" value={bookingDate} onChange={event => {setBookingDate(event.target.value);setBookingTime('')}} min={new Date().toISOString().slice(0,10)} max={new Date(Date.now()+availability.windowDays*86400000).toISOString().slice(0,10)} required={selectedDirect.requiresAppointment} /></label><label>Preferred time {selectedDirect.requiresAppointment ? '' : '(optional)'}<select name="bookingTime" value={bookingTime} onChange={event => setBookingTime(event.target.value)} required={selectedDirect.requiresAppointment}><option value="">Choose time</option>{timeOptions.map(t=><option key={t} value={t}>{t}</option>)}</select></label></div><label>Service details {selectedDirect.requiresNotes ? '' : '(optional)'}<textarea name="notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={2000} required={selectedDirect.requiresNotes} placeholder="Tell the business what you need" /></label></>}
             <button className="sbp-primary" type="submit" disabled={!chosen || Boolean(selectedDirect && (Boolean(bookingDate) !== Boolean(bookingTime)))}>Continue</button>
             </>}
             {step === 3 && <>
-            <button className="sbp-text-button sbp-edit" type="button" onClick={() => changeStep(2)} disabled={submitting}>← Change appointment</button>
-            {chosen && <div className="sbp-summary"><strong>{chosen.name}</strong><span>{chosen.direct ? [bookingDate, bookingTime].filter(Boolean).join(' · ') || 'No preferred time selected' : schedule(chosen)}{chosen.location && ` · ${chosen.location}`}</span>{chosen.description && <p>{chosen.description}</p>}<strong>{amount(chosen)}</strong></div>}
+            <button className="sbp-text-button sbp-edit" type="button" onClick={() => changeStep(selectedDirect && selectedDirect.requiresAppointment === false && !selectedDirect.requiresNotes ? 1 : 2)} disabled={submitting}>← Change selection</button>
+            {chosen && <div className="sbp-summary"><strong>{chosen.name}</strong><span>{chosen.direct ? [bookingDate, bookingTime].filter(Boolean).join(' · ') || 'No appointment required' : schedule(chosen)}{chosen.location && ` · ${chosen.location}`}</span>{chosen.description && <p>{chosen.description}</p>}<strong>{amount(chosen)}</strong></div>}
             <div ref={headingRef} tabIndex={-1} className="sbp-section-heading"><span>3</span><h2>Your details</h2></div>
             <label>Full name <input name="name" value={customer.name} onChange={event => setCustomer(previous => ({ ...previous, name: event.target.value }))} autoComplete="name" required maxLength={120} /></label>
             <div className="sbp-fields">
