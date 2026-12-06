@@ -50,6 +50,9 @@ export const resolveStoreAccess = functions.https.onCall(async (data, context) =
   }
 
   const storeData = storeSnap.data() || {}
+  const membershipMatches = memberData.uid === uid && memberData.storeId === resolvedStoreId
+  const isLinkedOwner = memberData.uid === uid && memberData.role === 'owner' && storeData.parentStoreId === memberData.storeId && typeof memberData.storeId === 'string'
+  if (!membershipMatches && !isLinkedOwner && storeData.ownerUid !== uid) throw new functions.https.HttpsError('permission-denied', 'Workspace membership required.')
 
   const workspaceSlug =
     typeof storeData.workspaceSlug === 'string' && storeData.workspaceSlug.trim()
@@ -57,7 +60,7 @@ export const resolveStoreAccess = functions.https.onCall(async (data, context) =
       : storeRef.id
 
   const role =
-    typeof memberData.role === 'string' && memberData.role.trim().toLowerCase() === 'owner'
+    storeData.ownerUid === uid || ((membershipMatches || isLinkedOwner) && memberData.role === 'owner')
       ? 'owner'
       : 'staff'
 
