@@ -96,7 +96,8 @@ export const AccountBillingSection: React.FC<Props> = ({
   const currentPlanName = useMemo(() => formatPlanName(billingPlan), [billingPlan])
   const currentStatus = useMemo(() => formatStatus(contractStatus), [contractStatus])
   const normalizedContractStatus = normalizePlanId(contractStatus)
-  const hasPaidContract = normalizedContractStatus === 'active'
+  const contractEndMs = Date.parse(contractEndDate ?? '')
+  const hasPaidContract = normalizedContractStatus === 'active' && (!Number.isFinite(contractEndMs) || contractEndMs > Date.now())
   const isPendingContract = normalizedContractStatus === 'pending'
   const isFailedContract = normalizedContractStatus === 'failed'
   const nextContractEndDisplay = getNextYearDisplay()
