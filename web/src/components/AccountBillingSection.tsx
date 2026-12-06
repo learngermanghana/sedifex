@@ -73,10 +73,6 @@ function formatStatus(value: string | null | undefined): string {
   return value || 'Not set'
 }
 
-function formatGhs(value: number | null | undefined): string {
-  if (value === null || value === undefined) return 'Free'
-  return `GHS ${value.toLocaleString('en-US', { maximumFractionDigits: 0 })}`
-}
 
 function getNextYearDisplay(): string {
   const nextDate = new Date()
@@ -270,13 +266,7 @@ export const AccountBillingSection: React.FC<Props> = ({
               <p className="account-overview__eyebrow">{plan.badge}</p>
               <h3>{plan.label}</h3>
               <p className="account-overview__hint">{plan.description}</p>
-              <p style={{ fontSize: 28, fontWeight: 900, margin: '14px 0 0' }}>
-                {formatGhs(plan.yearlyAmountGhs)}
-              </p>
               <AnnualUsdPrice />
-              <p className="account-overview__hint">
-                {plan.yearlyAmountGhs === null ? 'No payment needed' : `per year · ${plan.monthlyDisplay}`}
-              </p>
               <div className="account-overview__grid" style={{ marginTop: 14 }}>
                 <div><dt>Staff</dt><dd>{plan.staffUsers}</dd></div>
                 <div><dt>Products</dt><dd>{plan.productLimit}</dd></div>
@@ -302,7 +292,7 @@ export const AccountBillingSection: React.FC<Props> = ({
                   disabled={Boolean(loadingPlanId) || hasPaidContract}
                   style={{ marginTop: 16 }}
                 >
-                  {isLoading ? 'Starting checkout…' : `Pay ${formatGhs(plan.yearlyAmountGhs)} yearly`}
+                  {isLoading ? 'Starting checkout…' : 'Continue to annual checkout (GHS)'}
                 </button>
               ) : (
                 <p className="account-overview__hint" style={{ marginTop: 16 }}>
