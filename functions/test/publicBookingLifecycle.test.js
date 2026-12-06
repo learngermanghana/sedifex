@@ -108,7 +108,7 @@ async function checkAvailability() {
   }
   db.collection = name => {
     if (name === 'stores') return { doc: () => ({ collection: () => slotQuery() }) }
-    if (name === 'products') return { where: () => ({ limit: () => ({ get: async () => ({ docs: [] }) }) }) }
+    if (name === 'products') return { where: () => ({ where: () => ({ get: async () => ({ docs: [] }) }) }) }
     if (name === 'storeSettings') return { where: () => ({ limit: () => ({
       get: async () => ({ docs: [{ id: storeId, get: field => field === 'websiteBuilder.status' ? 'published' : { businessName: 'Sample Store' } }] }),
     }) }) }
@@ -217,9 +217,14 @@ async function run() {
   assert.equal(db.getRaw('stores/store-a/integrationBookings/' + serviceBooking.data.bookingId).slotId, null)
   assert.equal(db.getRaw('stores/store-a/integrationBookings/' + serviceBooking.data.bookingId).paymentAmount, 90)
   assert.equal((await post(direct, true)).data.reference, serviceBooking.data.reference)
-  for (const serviceId of ['private-service', 'scheduled-service', 'linked-service', 'missing']) {
+  for (const serviceId of ['private-service', 'linked-service', 'missing']) {
     assert.equal((await post({ ...direct, serviceId, idempotencyKey: randomUUID() }, true)).status, 409)
   }
+  const scheduled = { ...direct, serviceId: 'scheduled-service', idempotencyKey: randomUUID(), customer: { name: 'Scheduled customer', email: 'scheduled@example.test' } }
+  assert.equal((await post(scheduled, true)).status, 400)
+  const appointment = await post({ ...scheduled, bookingDate: new Date(Date.now()+86400000*2).toISOString().slice(0,10), bookingTime: '10:30' }, true)
+  assert.equal(appointment.status, 200)
+  assert.equal(db.getRaw('stores/store-a/integrationBookings/' + appointment.data.bookingId).bookingTime, '10:30')
   assert.equal(db.getRaw(slotPath).seatsBooked, 2)
 }
 run().then(() => console.log('public booking, duplicate prevention and recovery passed')).catch(error => {
