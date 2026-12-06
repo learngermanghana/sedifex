@@ -59,6 +59,7 @@ import DocumentsGenerator from './pages/DocumentsGenerator'
 import DocumentsBuilder from './pages/DocumentsBuilder'
 import ResetPassword from './pages/ResetPassword'
 import VerifyEmail from './pages/VerifyEmail'
+import InventoryManagementSoftware from './pages/InventoryManagementSoftware'
 import InventorySystemGhana from './pages/InventorySystemGhana'
 import InventoryManagementSoftwareGhana from './pages/InventoryManagementSoftwareGhana'
 import EventManagementSoftware from './pages/EventManagementSoftware'
@@ -213,6 +214,7 @@ const router = createBrowserRouter(isBookingHost ? [
     { path: 'reset-password', element: <ResetPassword /> },
     { path: 'verify-email', element: <VerifyEmail /> },
     { path: 'billing/verify', element: <BillingVerifyPage /> },
+    { path: 'inventory-management-software', element: <InventoryManagementSoftware /> },
     { path: 'inventory-system-ghana', element: <InventorySystemGhana /> },
     { path: 'inventory-management-software-ghana', element: <InventoryManagementSoftwareGhana /> },
     { path: 'event-management-software', element: <EventManagementSoftware /> },
