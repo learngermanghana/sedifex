@@ -416,11 +416,11 @@ export function publicBookService(id: string, record: Record<string, unknown>, s
   const minor = record.priceMinor ?? record.amountMinor
   const price = Math.round((minor != null ? toNumber(minor, -100) / 100 : toNumber(record.price ?? record.sellingPrice ?? record.salePrice ?? record.amount ?? record.fee, -1)) * 100) / 100
   if (!name || price <= 0 || !['GHS', 'USD'].includes(currency)
-    || record.salesMode === 'request_quote' || record.serviceKind === 'quote_request'
-    || record.serviceKind === 'tour_package' || record.enrollmentMode === 'scheduled'
-    || record.requiresDateTime === true || record.requiresNotes === true || record.requiresDestinationOrTopic === true) return null
+    ) return null
   return { id, name, description: clean(record.description, 1200), price, currency,
-    startAt: null, date: '', time: '', location: clean(record.location, 180), direct: true as const }
+    startAt: null, date: '', time: '', location: clean(record.location, 180), direct: true as const,
+    requiresAppointment: record.requiresDateTime === true || record.enrollmentMode === 'scheduled',
+    requiresNotes: record.requiresNotes === true || record.requiresDestinationOrTopic === true }
 }
 function serviceSlots(storeId: string, serviceId: string) {
   return defaultDb.collection('stores').doc(storeId).collection('integrationAvailabilitySlots')
@@ -548,7 +548,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
     const offers = []
     for (const source of queries) {
       let cursor: FirebaseFirestore.QueryDocumentSnapshot | undefined
-      while (offers.length < 40) {
+      while (true) {
         const page = await (cursor ? source.startAfter(cursor) : source).limit(40).get()
         for (const doc of page.docs) {
           const slot = doc.data()
@@ -564,13 +564,12 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
             date: date || clean(slot.displayDateText, 80), time: clean(slot.displayTimeText, 80),
             location: clean(slot.location, 180),
           })
-          if (offers.length === 40) break
         }
         if (page.size < 40) break
         cursor = page.docs[page.size - 1]
       }
     }
-    const serviceDocs = await defaultDb.collection('products').where('storeId', '==', id).limit(100).get()
+    const serviceDocs = await defaultDb.collection('products').where('storeId', '==', id).where('itemType', '==', 'service').get()
     const directOffers = await Promise.all(serviceDocs.docs.map(async doc => {
       const service = publicBookService(doc.id, doc.data(), id)
       if (!service) return null
@@ -650,7 +649,11 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       }
       body = { serviceId: id, serviceName: service.name, quantity: 1, customer: submitted.customer,
         idempotencyKey: submitted.idempotencyKey, sourceChannel: 'client_website',
-        paymentAmount: service.price, attributes: { currency: service.currency, publicBooking: true }, initializePayment: true }
+        bookingDate: clean(submitted.bookingDate, 40), bookingTime: clean(submitted.bookingTime, 40), notes: clean(submitted.notes, 2000),
+        paymentAmount: service.price, attributes: { currency: service.currency, publicBooking: true, appointmentRequested: true }, initializePayment: true }
+      const date = clean(submitted.bookingDate, 40), time = clean(submitted.bookingTime, 40)
+      if ((service.requiresAppointment || date || time) && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time) || !Number.isFinite(Date.parse(date+'T'+time+':00Z')) || date < new Date().toISOString().slice(0,10))) { res.status(400).json({error:'invalid-appointment',message:'Choose a valid future appointment date and time.'}); return }
+      if (service.requiresNotes && !clean(submitted.notes, 2000)) { res.status(400).json({error:'missing-service-details',message:'Please provide the requested service details.'}); return }
     }
     if (publicSlotRequest) {
       const slotId = clean(submitted.slotId, 180)
