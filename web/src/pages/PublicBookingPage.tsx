@@ -5,7 +5,7 @@ import './PublicBookingPage.css'
 
 type Slot = {
   id: string; name: string; description: string; price: number; currency: string
-  startAt: number | null; date: string; time: string; location: string; direct?: boolean
+  startAt: number | null; date: string; time: string; location: string; direct?: boolean; requiresAppointment?: boolean; requiresNotes?: boolean; quoteRequired?: boolean
 }
 type Catalog = {
   storeId: string; name: string; logoUrl: string | null; offers: Slot[]; directServices?: Slot[]
@@ -58,7 +58,10 @@ export default function PublicBookingPage() {
     }
     if (!chosen) return
     const direct = chosen.direct === true
-    const signature = JSON.stringify({ storeId: catalog.storeId, slotId, service, direct, customer })
+    const bookingDate = String(form.get('bookingDate') || '')
+    const bookingTime = String(form.get('bookingTime') || '')
+    const notes = String(form.get('notes') || '').trim()
+    const signature = JSON.stringify({ storeId: catalog.storeId, slotId, service, direct, customer, bookingDate, bookingTime, notes })
     if (pendingRequest.current?.signature !== signature) pendingRequest.current = { signature, key: crypto.randomUUID() }
     submittingRef.current = true
     setSubmitting(true)
@@ -67,7 +70,7 @@ export default function PublicBookingPage() {
       const response = await fetch(`${endpoint}?${direct ? 'publicService' : 'publicSlot'}=1&storeId=${encodeURIComponent(catalog.storeId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...(direct ? { serviceId: chosen.id } : { slotId }), customer, idempotencyKey: pendingRequest.current.key }),
+        body: JSON.stringify({ ...(direct ? { serviceId: chosen.id, bookingDate, bookingTime, notes } : { slotId }), customer, idempotencyKey: pendingRequest.current.key }),
       })
       const result = await response.json() as BookingResult
       if (!response.ok || !result.ok) throw new Error(result.message || 'The booking could not be saved. Check availability or contact the business.')
@@ -88,13 +91,14 @@ export default function PublicBookingPage() {
   const visibleSlots = catalog?.offers.filter(slot => `scheduled:${slot.name}` === service) || []
   const chosen = selectedDirect || visibleSlots.find(slot => slot.id === slotId)
   const isBookingHost = window.location.hostname === 'book.sedifex.com'
-  const amount = (slot: Slot) => new Intl.NumberFormat('en-GH', { style: 'currency', currency: slot.currency }).format(slot.price)
+  const amount = (slot: Slot) => slot.quoteRequired ? 'Request a quote' : slot.price === 0 ? 'Free' : new Intl.NumberFormat('en', { style: 'currency', currency: slot.currency }).format(slot.price)
   const schedule = (slot: Slot) => slot.startAt
     ? new Date(slot.startAt).toLocaleString('en-GH', { timeZone: 'Africa/Accra', dateStyle: 'medium', timeStyle: 'short' })
     : [slot.date, slot.time].filter(Boolean).join(' · ')
   const email = catalog?.contactEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(catalog.contactEmail) ? catalog.contactEmail : ''
   const phone = catalog?.contactPhone && /^\+?[\d ()-]{7,25}$/.test(catalog.contactPhone) ? catalog.contactPhone.replace(/[^\d+]/g, '') : ''
   const backUrl = isBookingHost ? '/' : 'https://book.sedifex.com/'
+  const shareBooking = async () => { try { if (navigator.share) await navigator.share({ title: catalog?.name || 'Book a service', url: window.location.href }); else await navigator.clipboard.writeText(window.location.href) } catch { /* user cancelled or sharing unavailable */ } }
   const contact = <div className="sbp-contact">
     {email && <a className="sbp-secondary" href={`mailto:${email}`}>Email the business</a>}
     {phone && <a className="sbp-secondary" href={`tel:${phone}`}>Call the business</a>}
@@ -103,7 +107,7 @@ export default function PublicBookingPage() {
     <main className="sbp-root">
       <header className="sbp-header">
         <a className="sbp-brand" href={backUrl}>Sedifex <span>Book</span></a>
-        <a className="sbp-back" href={backUrl}>← Find another business</a>
+        <div className="sbp-header-actions"><a className="sbp-back" href={backUrl}>← Find another business</a><button type="button" className="sbp-secondary" onClick={() => void shareBooking()}>Share booking link</button></div>
       </header>
       <div className="sbp-hero">
         <div className="sbp-avatar">
@@ -112,7 +116,7 @@ export default function PublicBookingPage() {
         <div>
           <p className="sbp-eyebrow">SERVICE BOOKING</p>
           <h1>{catalog ? catalog.name : 'Book a service'}</h1>
-          <p>{catalog ? 'Choose a service and select a time only when needed.' : 'Find and book your service.'}</p>
+          <p>{catalog ? 'Choose a service, select an appointment and complete your booking.' : 'Find and book your service.'}</p>
         </div>
       </div>
       <section className="sbp-panel" aria-label="Booking details">
@@ -130,19 +134,15 @@ export default function PublicBookingPage() {
         {catalog && !saved && hasOffers && (
           <form className="sbp-form" onSubmit={event => void submit(event)}>
             <div className="sbp-section-heading"><span>1</span><h2>Choose a service</h2></div>
-            <label>Service <select value={service} onChange={event => { setService(event.target.value); setSlotId('') }} required>
-              <option value="">Choose a service</option>
-              {directServices.map(item => <option key={`direct:${item.id}`} value={`direct:${item.id}`}>{item.name} · {amount(item)}</option>)}
-              {services.map(name => <option key={`scheduled:${name}`} value={`scheduled:${name}`}>{name} — choose a time</option>)}
-            </select></label>
-            {!selectedDirect && service.startsWith('scheduled:') && <label>Appointment <select disabled={!service} value={slotId} onChange={event => setSlotId(event.target.value)} required>
-              <option value="">Select a time</option>
-              {visibleSlots.map(slot => <option key={slot.id} value={slot.id}>
-                {[schedule(slot), slot.location, amount(slot)].filter(Boolean).join(' · ')}
-              </option>)}
-            </select></label>}
-            {chosen && <div className="sbp-summary"><strong>{chosen.name}</strong><span>{chosen.direct ? 'No appointment time required' : schedule(chosen)}{chosen.location && ` · ${chosen.location}`}</span>{chosen.description && <p>{chosen.description}</p>}<strong>{amount(chosen)}</strong></div>}
-            <div className="sbp-section-heading"><span>2</span><h2>Your details</h2></div>
+            <div className="sbp-service-grid" role="group" aria-label="Available services">
+              {directServices.map(item => <button type="button" className="sbp-service-card" aria-pressed={service === `direct:${item.id}`} key={item.id} onClick={() => { setService(`direct:${item.id}`); setSlotId('') }}><strong>{item.name}</strong><span>{amount(item)}</span>{item.description && <small>{item.description}</small>}</button>)}
+              {services.map(name => <button type="button" className="sbp-service-card" aria-pressed={service === `scheduled:${name}`} key={name} onClick={() => { setService(`scheduled:${name}`); setSlotId('') }}><strong>{name}</strong><span>Choose an available time</span></button>)}
+            </div>
+            {service && <div className="sbp-section-heading"><span>2</span><h2>Appointment</h2></div>}
+            {!selectedDirect && service.startsWith('scheduled:') && <div className="sbp-slot-grid" role="group" aria-label="Available appointment times">{visibleSlots.map(slot => <button type="button" className="sbp-service-card" aria-pressed={slotId === slot.id} key={slot.id} onClick={() => setSlotId(slot.id)}><strong>{schedule(slot) || 'Available appointment'}</strong><span>{amount(slot)}</span>{slot.location && <small>{slot.location}</small>}</button>)}</div>}
+            {selectedDirect && <><p className="sbp-help">Request a preferred appointment time. The business will confirm availability.</p><div className="sbp-fields"><label>Preferred date {selectedDirect.requiresAppointment ? '' : '(optional)'}<input type="date" name="bookingDate" min={new Date().toISOString().slice(0,10)} required={selectedDirect.requiresAppointment} /></label><label>Preferred time {selectedDirect.requiresAppointment ? '' : '(optional)'}<input type="time" name="bookingTime" required={selectedDirect.requiresAppointment} /></label></div><label>Service details {selectedDirect.requiresNotes ? '' : '(optional)'}<textarea name="notes" maxLength={2000} required={selectedDirect.requiresNotes} placeholder="Tell the business what you need" /></label></>}
+            {chosen && <div className="sbp-summary"><strong>{chosen.name}</strong><span>{chosen.direct ? 'Appointment request subject to confirmation' : schedule(chosen)}{chosen.location && ` · ${chosen.location}`}</span>{chosen.description && <p>{chosen.description}</p>}<strong>{amount(chosen)}</strong></div>}
+            <div className="sbp-section-heading"><span>3</span><h2>Your details</h2></div>
             <label>Full name <input name="name" autoComplete="name" required maxLength={120} /></label>
             <div className="sbp-fields">
               <label>Email <input name="email" type="email" autoComplete="email" required maxLength={240} /></label>
@@ -150,7 +150,7 @@ export default function PublicBookingPage() {
             </div>
             {catalog.bookingPolicy && <p className="sbp-policy">{catalog.bookingPolicy}</p>}
             <button className="sbp-primary" type="submit" disabled={submitting || !chosen}>
-              {submitting ? 'Saving booking…' : 'Book and continue to payment'}
+              {submitting ? 'Saving booking…' : chosen?.quoteRequired ? 'Request a quote' : chosen?.price === 0 ? 'Confirm booking request' : 'Book and continue to payment'}
             </button>
             <p className="sbp-help">Your booking and payment are subject to confirmation.</p>
           </form>
@@ -160,7 +160,7 @@ export default function PublicBookingPage() {
             <span className="sbp-calendar" aria-hidden="true">✓</span>
             <h2>Booking saved</h2>
             <p>Reference <strong>{saved.reference}</strong></p>
-            <p>{saved.message || 'Payment and appointment confirmation are still pending.'}</p>
+            <p>{saved.message || 'The business will confirm your request. If payment is required, follow the payment instructions.'}</p>
             {(saved.recoveryUrl || saved.checkoutUrl) && <a className="sbp-primary" href={saved.recoveryUrl || saved.checkoutUrl}>Continue to payment</a>}
           </div>
         )}

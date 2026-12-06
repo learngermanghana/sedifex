@@ -36,6 +36,10 @@ export default function BookingDirectory() {
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
   }, [attempt, cursor])
+  // Search across all pages, not just the first loaded batch. Keep paging only while searching.
+  useEffect(() => {
+    if (query.trim() && next && !loading && !error) setCursor(next)
+  }, [query, next, loading, error])
   const matches = useMemo(() => {
     const search = query.trim().toLocaleLowerCase()
     return businesses.filter(business => (business.name + ' ' + business.slug.replace(/-/g, ' ') + ' ' + (business.category || '')).toLocaleLowerCase().includes(search))
@@ -48,24 +52,24 @@ export default function BookingDirectory() {
       </header>
       <section className="sb-hero">
         <p className="sb-eyebrow">BOOK WITH A BUSINESS</p>
-        <h1>Find a service.<br />Book online.</h1>
-        <p>Choose a business and a service. Select a time only if the service requires one.</p>
+        <h1>Book with your business.</h1>
+        <p>Find the business you know, choose a service, select an appointment and complete payment when required.</p>
         <label htmlFor="sb-search">Find a business</label>
         <input id="sb-search" type="search" placeholder="Search by business name or category" value={query} onChange={event => setQuery(event.target.value)} />
-        <div className="sb-steps"><span>1. Find a business</span><span>2. Choose a service</span><span>3. Book and pay</span></div>
+        <div className="sb-steps"><span>1. Find a business</span><span>2. Service & time</span><span>3. Book and pay</span></div>
       </section>
       <section className="sb-list" aria-labelledby="sb-results">
-        <h2 id="sb-results">{query.trim() ? 'Search results' : 'Explore businesses'}</h2>
-        {loading && <p role="status">Loading businesses…</p>}
+        <div className="sb-results-heading"><h2 id="sb-results">{query.trim() ? 'Search results' : 'Explore businesses'}</h2>{query.trim() && <button type="button" onClick={() => setQuery('')}>Clear search</button>}</div>
+        {loading && <p role="status">{query.trim() ? 'Searching businesses…' : 'Loading businesses…'}</p>}
         {error && <div role="alert"><p>We could not load businesses. Please try again.</p><button type="button" onClick={() => setAttempt(value => value + 1)}>Try again</button></div>}
         {!loading && !error && <p role="status">{matches.length ? matches.length + (matches.length === 1 ? ' business' : ' businesses') : 'No matching businesses found.'}</p>}
-        {!loading && !error && <div className="sb-grid">
+        {!error && <div className="sb-grid">
           {matches.map(business => <Link className="sb-business" key={business.slug} to={'/book/' + encodeURIComponent(business.slug)}>
             <span className="sb-avatar">{business.logoUrl ? <SafeFirebaseImage src={business.logoUrl} alt="" /> : business.name.charAt(0).toUpperCase()}</span>
-            <span><strong>{business.name}</strong><small>{business.category || 'View services'}</small></span><span aria-hidden="true" className="sb-arrow">→</span>
+            <span className="sb-business-info"><strong>{business.name}</strong><small>{business.category || 'Services & appointments'}</small></span><span className="sb-book-action">Book now <span aria-hidden="true">→</span></span>
           </Link>)}
         </div>}
-        {next && !loading && !error && <p><button type="button" onClick={() => setCursor(next)}>Load more businesses</button>{query.trim() && ' · Search covers loaded businesses; load more to search additional stores.'}</p>}
+        {next && !loading && !error && <p><button type="button" onClick={() => setCursor(next)}>Load more businesses</button></p>}
       </section>
       <footer className="sb-footer">Powered by Sedifex · <a href="https://sedifex.com/legal/privacy">Privacy</a> · <a href="https://sedifex.com/legal/terms">Terms</a></footer>
     </main>
