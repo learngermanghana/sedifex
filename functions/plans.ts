@@ -118,6 +118,6 @@ export async function upsertPlanCatalog() {
  */
 export function getBillingConfig() {
   return {
-    trialDays: 14, // 14-day trial; adjust if you like
+    trialDays: 7,
   }
 }
