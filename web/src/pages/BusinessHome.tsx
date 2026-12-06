@@ -20,7 +20,7 @@ export function AnnualUsdPrice() {
   const [rate, setRate] = useState<number | null>(null)
   useEffect(() => {
     let active = true
-    httpsCallable<unknown, { ghsToUsd: number }>(functions, 'getCurrencyRates')({}).then(result => {
+    Promise.resolve().then(() => httpsCallable<unknown, { ghsToUsd: number }>(functions, 'getCurrencyRates')({})).then(result => {
       const value = Number(result.data.ghsToUsd)
       if (active && Number.isFinite(value) && value > 0) setRate(value)
     }).catch(() => {})
@@ -35,7 +35,7 @@ export function AnnualOffer({onSignup}: {onSignup: () => void}) {
 
 export default function BusinessHome({onLogin,onSignup}: {onLogin: () => void; onSignup: () => void}) {
   const [index,setIndex] = useState(0)
-  const [paused,setPaused] = useState(() => typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+  const [paused,setPaused] = useState(() => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [hover,setHover] = useState(false)
   useEffect(() => { if(paused || hover) return; const timer = window.setInterval(() => setIndex(i => (i+1)%slides.length),6000); return () => window.clearInterval(timer) },[paused,hover])
   const slide = slides[index]
