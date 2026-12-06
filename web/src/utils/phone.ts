@@ -5,6 +5,12 @@ export function normalizeGhanaPhoneDigits(input: string): string {
   let digits = trimmed.replace(/\D/g, '')
   if (!digits) return ''
 
+  // Explicit international prefixes must not be interpreted as local Ghana numbers.
+  if (trimmed.startsWith('+') || trimmed.startsWith('00')) {
+    const international = trimmed.startsWith('00') ? digits.slice(2) : digits
+    return international.startsWith('2330') ? '233' + international.slice(4) : international
+  }
+
   if (digits.startsWith('00')) {
     digits = digits.replace(/^00+/, '')
   }
