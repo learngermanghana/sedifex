@@ -66,6 +66,7 @@ import EventManagementSoftware from './pages/EventManagementSoftware'
 import WeddingPlanningSoftware from './pages/WeddingPlanningSoftware'
 import EventManagementSoftwareGhana from './pages/EventManagementSoftwareGhana'
 import PricingPage from './pages/PricingPage'
+import InternationalFeaturePage, { internationalPages } from './pages/InternationalFeaturePage'
 import DataTransfer from './pages/DataTransfer'
 import PromoSettings from './pages/PromoSettings'
 import GallerySettings from './pages/GallerySettings'
@@ -221,6 +222,7 @@ const router = createBrowserRouter(isBookingHost ? [
     { path: 'wedding-planning-software', element: <WeddingPlanningSoftware /> },
     { path: 'event-management-software-ghana', element: <EventManagementSoftwareGhana /> },
     { path: 'pricing', element: <PricingPage /> },
+    ...internationalPages.map(page => ({ path: page.slug, element: <InternationalFeaturePage slug={page.slug} /> })) ,
     { path: 'docs/integration-quickstart', element: <IntegrationQuickstartPage /> },
     { path: 'docs/student-registration-integration', element: <StudentRegistrationIntegrationPage /> },
     { path: 'docs/wordpress-install-guide', element: <WordpressInstallGuidePage /> },
