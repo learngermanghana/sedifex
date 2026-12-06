@@ -18,6 +18,7 @@ const TRACKING_PARAMS = new Set([
   'mc_eid',
   'ref',
   'source',
+  'auth',
 ])
 const PATH_CANONICAL_OVERRIDES: Record<string, string> = {
   '/legal/privacy': '/privacy',
