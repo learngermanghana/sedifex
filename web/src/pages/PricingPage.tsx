@@ -6,7 +6,7 @@ import './BusinessHome.css'
 export default function PricingPage() {
   const navigate = useNavigate()
   useEffect(() => {
-    document.title = 'Sedifex Pricing | GH₵1,200 per year'
+    document.title = 'Sedifex Pricing | One Annual Business Software Subscription'
     const meta = document.querySelector('meta[name="description"]')
     meta?.setAttribute('content', 'Sedifex Business: one annual offer for inventory, bookings, payments and website integration.')
   }, [])
