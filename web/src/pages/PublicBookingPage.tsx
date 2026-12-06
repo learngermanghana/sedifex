@@ -28,6 +28,10 @@ export default function PublicBookingPage() {
   const [bookingDate, setBookingDate] = useState('')
   const [bookingTime, setBookingTime] = useState('')
   const [notes, setNotes] = useState('')
+  const [customer, setCustomer] = useState({ name: '', email: '', phone: '' })
+  const headingRef = useRef<HTMLDivElement>(null)
+  const userNavigated = useRef(false)
+  useEffect(() => { if (userNavigated.current) { headingRef.current?.focus(); headingRef.current?.scrollIntoView?.({ block: 'start' }) } }, [step])
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState<BookingResult | null>(null)
@@ -45,6 +49,8 @@ export default function PublicBookingPage() {
     setBookingTime('')
     setNotes('')
     pendingRequest.current = null
+    setCustomer({ name: '', email: '', phone: '' })
+    userNavigated.current = false
     setError('')
     fetch(`${endpoint}?publicCatalog=1&slug=${encodeURIComponent(slug)}`, { signal: controller.signal })
       .then(async response => {
@@ -59,7 +65,7 @@ export default function PublicBookingPage() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!catalog || submittingRef.current) return
-    if (step === 2) { setStep(3); return }
+    if (step === 2) { if (!chosen || (selectedDirect && Boolean(bookingDate) !== Boolean(bookingTime))) return; userNavigated.current = true; setStep(3); return }
     if (step !== 3) return
     const form = new FormData(event.currentTarget)
     const customer = {
@@ -99,8 +105,8 @@ export default function PublicBookingPage() {
   const selectedDirect = directServices.find(item => service === `direct:${item.id}`)
   const visibleSlots = catalog?.offers.filter(slot => `scheduled:${slot.name}` === service) || []
   const chosen = selectedDirect || visibleSlots.find(slot => slot.id === slotId)
-  const selectService = (value: string) => { setService(value); setSlotId(''); setBookingDate(''); setBookingTime(''); setNotes(''); setError(''); setStep(2) }
-  const changeStep = (value: 1 | 2) => { setError(''); setStep(value) }
+  const selectService = (value: string) => { userNavigated.current = true; setService(value); setSlotId(''); setBookingDate(''); setBookingTime(''); setNotes(''); setError(''); setStep(2) }
+  const changeStep = (value: 1 | 2) => { userNavigated.current = true; setError(''); setStep(value) }
   const isBookingHost = window.location.hostname === 'book.sedifex.com'
   const amount = (slot: Slot) => slot.quoteRequired ? 'Request a quote' : slot.price === 0 ? 'Free' : new Intl.NumberFormat('en', { style: 'currency', currency: slot.currency }).format(slot.price)
   const schedule = (slot: Slot) => slot.startAt
@@ -146,7 +152,7 @@ export default function PublicBookingPage() {
           <form className="sbp-form" onSubmit={event => void submit(event)}>
             <nav className="sbp-progress" aria-label="Booking progress">{(['Service','Appointment','Your details'] as const).map((label,index) => <span key={label} aria-current={step === index+1 ? 'step' : undefined} className={step >= index+1 ? 'sbp-progress-active' : ''}>{index+1}. {label}</span>)}</nav>
             {step === 1 && <>
-            <div className="sbp-section-heading"><span>1</span><h2>Choose a service</h2></div>
+            <div ref={headingRef} tabIndex={-1} className="sbp-section-heading"><span>1</span><h2>Choose a service</h2></div>
             <div className="sbp-service-grid" role="group" aria-label="Available services">
               {directServices.map(item => <button type="button" className="sbp-service-card" aria-pressed={service === `direct:${item.id}`} key={item.id} onClick={() => selectService(`direct:${item.id}`)}><strong>{item.name}</strong><span>{amount(item)}</span>{item.description && <small>{item.description}</small>}</button>)}
               {services.map(name => <button type="button" className="sbp-service-card" aria-pressed={service === `scheduled:${name}`} key={name} onClick={() => selectService(`scheduled:${name}`)}><strong>{name}</strong><span>Choose an available time</span></button>)}
@@ -154,7 +160,7 @@ export default function PublicBookingPage() {
             </>}
             {step === 2 && <>
             <button className="sbp-text-button sbp-edit" type="button" onClick={() => changeStep(1)}>← Change service</button>
-            <div className="sbp-section-heading"><span>2</span><h2>Choose date and time</h2></div>
+            <div ref={headingRef} tabIndex={-1} className="sbp-section-heading"><span>2</span><h2>Choose date and time</h2></div>
             <p className="sbp-selected-name">{selectedDirect?.name || service.replace('scheduled:', '')}</p>
             {!selectedDirect && service.startsWith('scheduled:') && <div className="sbp-slot-grid" role="group" aria-label="Available appointment times">{visibleSlots.map(slot => <button type="button" className="sbp-service-card" aria-pressed={slotId === slot.id} key={slot.id} onClick={() => setSlotId(slot.id)}><strong>{schedule(slot) || 'Available appointment'}</strong><span>{amount(slot)}</span>{slot.location && <small>{slot.location}</small>}</button>)}</div>}
             {selectedDirect && <><p className="sbp-help">Request a preferred appointment time. The business will confirm availability.</p><div className="sbp-fields"><label>Preferred date {selectedDirect.requiresAppointment ? '' : '(optional)'}<input type="date" name="bookingDate" value={bookingDate} onChange={event => setBookingDate(event.target.value)} min={new Date().toISOString().slice(0,10)} required={selectedDirect.requiresAppointment} /></label><label>Preferred time {selectedDirect.requiresAppointment ? '' : '(optional)'}<input type="time" name="bookingTime" value={bookingTime} onChange={event => setBookingTime(event.target.value)} required={selectedDirect.requiresAppointment} /></label></div><label>Service details {selectedDirect.requiresNotes ? '' : '(optional)'}<textarea name="notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={2000} required={selectedDirect.requiresNotes} placeholder="Tell the business what you need" /></label></>}
@@ -163,11 +169,11 @@ export default function PublicBookingPage() {
             {step === 3 && <>
             <button className="sbp-text-button sbp-edit" type="button" onClick={() => changeStep(2)} disabled={submitting}>← Change appointment</button>
             {chosen && <div className="sbp-summary"><strong>{chosen.name}</strong><span>{chosen.direct ? [bookingDate, bookingTime].filter(Boolean).join(' · ') || 'No preferred time selected' : schedule(chosen)}{chosen.location && ` · ${chosen.location}`}</span>{chosen.description && <p>{chosen.description}</p>}<strong>{amount(chosen)}</strong></div>}
-            <div className="sbp-section-heading"><span>3</span><h2>Your details</h2></div>
-            <label>Full name <input name="name" autoComplete="name" required maxLength={120} /></label>
+            <div ref={headingRef} tabIndex={-1} className="sbp-section-heading"><span>3</span><h2>Your details</h2></div>
+            <label>Full name <input name="name" value={customer.name} onChange={event => setCustomer(previous => ({ ...previous, name: event.target.value }))} autoComplete="name" required maxLength={120} /></label>
             <div className="sbp-fields">
-              <label>Email <input name="email" type="email" autoComplete="email" required maxLength={240} /></label>
-              <label>Phone (optional) <input name="phone" type="tel" autoComplete="tel" maxLength={40} /></label>
+              <label>Email <input name="email" value={customer.email} onChange={event => setCustomer(previous => ({ ...previous, email: event.target.value }))} type="email" autoComplete="email" required maxLength={240} /></label>
+              <label>Phone (optional) <input name="phone" value={customer.phone} onChange={event => setCustomer(previous => ({ ...previous, phone: event.target.value }))} type="tel" autoComplete="tel" maxLength={40} /></label>
             </div>
             {catalog.bookingPolicy && <p className="sbp-policy">{catalog.bookingPolicy}</p>}
             <button className="sbp-primary" type="submit" disabled={submitting || !chosen}>
