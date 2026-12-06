@@ -100,8 +100,10 @@ export default function App() {
               ? error.message
               : 'Your Sedifex workspace is unavailable.'
           setStoreAccessError(message)
-          localStorage.removeItem('storeId')
-          localStorage.removeItem('workspaceSlug')
+          if (!message.includes('trial or subscription has expired')) {
+            localStorage.removeItem('storeId')
+            localStorage.removeItem('workspaceSlug')
+          }
         }
       }
 
@@ -162,25 +164,10 @@ export default function App() {
             </p>
           )}
           <div className="flex gap-3 mt-4">
-            <Link className="button button--primary" to="/account">
+            <Link className="button button--primary" to="/account?tab=billing">
               Go to billing
             </Link>
-            <a
-              className="button button--ghost"
-              href="https://paystack.shop/pay/pa5tmww0ml"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Pay yearly
-            </a>
-            <a
-              className="button button--ghost"
-              href="https://paystack.shop/pay/opd2z7tow6"
-              target="_blank"
-              rel="noreferrer"
-            >
-              Pay monthly
-            </a>
+
           </div>
         </div>
       </main>
