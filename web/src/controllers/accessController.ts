@@ -82,6 +82,7 @@ export async function bootstrapStoreContext(): Promise<void> {
     const result = await resolveStoreAccess()
     localStorage.setItem('storeId', result.storeId)
     localStorage.setItem('workspaceSlug', result.workspaceSlug)
+    if (result.billing?.status === 'past_due') throw new Error('Your Sedifex trial or subscription has expired. Open billing to activate your annual subscription.')
     console.log('Store restored:', result.storeId)
   } catch (err) {
     console.error('Failed to resolve store access:', err)
