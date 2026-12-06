@@ -183,7 +183,7 @@ export default function Bookings() {
   const [search, setSearch] = useState("");
   const [copyMessage, setCopyMessage] = useState("");
   const [deletingIds, setDeletingIds] = useState<string[]>([]);
-  const [activeTab, setActiveTab] = useState<BookingView>("needs_attention");
+  const [activeTab, setActiveTab] = useState<BookingView>("all");
 
   const hydrateBooking = useCallback(
     (
@@ -550,7 +550,7 @@ export default function Bookings() {
     confirmed: active.filter(booking => booking.bookingStatus === "confirmed").length,
     all: active.length,
     unpaid: active.filter(booking => !["cancelled", "completed"].includes(booking.bookingStatus)
-      && recordAmounts(booking.sourceRecord).outstanding > 0).length,
+      && (recordAmounts(booking.sourceRecord).outstanding ?? (paymentPresentation(booking.sourceRecord).state === 'pending' ? recordAmounts(booking.sourceRecord).total ?? 0 : 0)) > 0).length,
     issues: active.filter(paymentIssues).length,
     upcoming: active.filter(booking => booking.bookingStatus === "confirmed" && Boolean(booking.bookingDate && booking.bookingDate >= today)).length,
     completed: active.filter(booking => booking.bookingStatus === "completed").length,
@@ -584,7 +584,7 @@ export default function Bookings() {
     setSearch('');
   };
 
-  const mayDelete = (booking: BookingRecord) => booking.sourcePath !== "order" && !booking.paymentReference && !booking.duplicateMerged && ["payment_pending", "pending", "unpaid", "failed"].includes(booking.paymentStatus) && recordAmounts(booking.sourceRecord).received === 0 && !booking.sourceRecord.paymentConfirmedAt && !booking.sourceRecord.payment_confirmed_at;
+  const mayDelete = (booking: BookingRecord) => booking.sourcePath !== "order" && !booking.paymentReference && !booking.duplicateMerged && ["payment_pending", "pending", "unpaid", "failed"].includes(booking.paymentStatus) && (recordAmounts(booking.sourceRecord).received ?? 0) === 0 && !booking.sourceRecord.payment && !booking.sourceRecord.paymentInitializationStatus && !booking.sourceRecord.paymentConfirmedAt && !booking.sourceRecord.payment_confirmed_at;
   const handleDeleteBooking = async (booking: BookingRecord) => {
     if (!storeId || !mayDelete(booking) || !window.confirm("Permanently delete this unpaid booking? This cannot be undone.")) return;
     setDeletingIds(current => [...current, booking.id]);
@@ -598,7 +598,7 @@ export default function Bookings() {
           const data = snapshot.data();
           if (snapshot.ref.path === refs[1].path && data.storeId !== storeId) throw new Error("Booking ownership could not be verified.");
           const status = paymentPresentation(data).state;
-          if (!["pending", "unpaid", "failed", "payment_pending"].includes(status) || recordAmounts(data).received !== 0 || data.paymentReference || data.payment_reference || data.paymentConfirmedAt || data.payment_confirmed_at || data.payment || data.paymentInitializationStatus) throw new Error("Payment history exists or cannot be verified. Cancel the booking instead.");
+          if (!["pending", "unpaid", "failed", "payment_pending"].includes(status) || (recordAmounts(data).received ?? 0) !== 0 || data.paymentReference || data.payment_reference || data.paymentConfirmedAt || data.payment_confirmed_at || data.payment || data.paymentInitializationStatus) throw new Error("Payment history exists or cannot be verified. Cancel the booking instead.");
         }
         snapshots.forEach(snapshot => { if (snapshot.exists()) transaction.delete(snapshot.ref); });
       });
@@ -619,14 +619,14 @@ export default function Bookings() {
               Manage appointments and receive bookings online.
             </p>
           </div>
-          <div className="bookings-page__header-actions">
+          {section === "bookings" && <div className="bookings-page__header-actions">
             <button type="button" className="btn btn-secondary booking-refresh" disabled={loading} onClick={() => void loadBookings()}><BookingIcon name="refresh" /> {loading ? "Refreshing…" : "Refresh"}</button>
             <Link to="/bookings/new" className="button button--primary booking-add">+ Add booking</Link>
-          </div>
+          </div>}
         </header>
 
         <nav className="booking-main-tabs" aria-label="Booking sections">{(["bookings","settings","share"] as const).map(value => <button type="button" key={value} aria-pressed={section === value} onClick={() => setSection(value)}>{value === "bookings" ? "Bookings" : value === "settings" ? "Settings" : "Share link"}</button>)}</nav>
-        {section === "settings" && <BookingsAvailability />}
+        {section === "settings" && <div className="booking-settings-panel"><details><summary>Public booking listing and scheduled events</summary><BookingsAvailability /></details></div>}
         {section === "share" && <section className="booking-share-panel"><h2>Your booking link</h2><p>Share this link so customers can select a service and book directly.</p><input aria-label="Your booking link" readOnly value={bookingUrl}/><div className="booking-share-actions"><button type="button" className="btn btn-secondary" disabled={!bookingUrl} onClick={async () => { try { await navigator.clipboard.writeText(bookingUrl); setCopyMessage("Link copied."); } catch { setCopyMessage("Select and copy the link manually."); } }}>Copy link</button>{bookingUrl && <><a className="btn btn-secondary" href={bookingUrl} target="_blank" rel="noreferrer">Preview page</a><a className="btn btn-secondary" href={"https://wa.me/?text=" + encodeURIComponent(bookingUrl)} target="_blank" rel="noreferrer">WhatsApp</a></>}</div><p role="status">{copyMessage}</p></section>}
         {section === "bookings" && <>
         <div className="booking-control-summary" aria-label="Summary of loaded bookings">
@@ -728,11 +728,7 @@ export default function Bookings() {
                             Service ID: {b.serviceId}
                           </small>
                         ) : null}
-                        {b.duplicateMerged ? (
-                          <span className="bookings-badge">
-                            Duplicate records merged
-                          </span>
-                        ) : null}
+
                       </td>
                       <td>
                         {b.customerId ? (
@@ -750,7 +746,7 @@ export default function Bookings() {
                         <strong>{b.bookingDate || "Date not set"}</strong>
                         <small>{b.bookingTime || "Time not set"}</small>
                         <small>{b.preferredBranch || "Main branch"}</small>
-                        <small>{b.assignedStaffName || "Unassigned"}</small>
+                        {b.assignedStaffName && <small>{b.assignedStaffName}</small>}
                       </td>
 
                       <td>
