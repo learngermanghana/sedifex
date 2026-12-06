@@ -1,12 +1,10 @@
-import { httpsCallable } from 'firebase/functions'
-import { functions } from '../firebase'
 import { hasAttendanceConfirmation } from '../lib/bookingAttendance';
-import { bookingPresentation, paymentPresentation, payoutPresentation, recordAmounts, formatRecordAmount } from '../lib/recordStatus';
+import { bookingPresentation, paymentPresentation, recordAmounts, formatRecordAmount } from '../lib/recordStatus';
 import { useStorePreferenceSync } from '../hooks/useStorePreferenceSync';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   collection,
-  deleteDoc,
+  runTransaction,
   doc,
   getDocs,
   limit,
@@ -22,6 +20,7 @@ import { db } from "../firebase";
 import { useActiveStore } from "../hooks/useActiveStore";
 import StatusBadge from "../components/StatusBadge";
 import "./Bookings.css";
+import BookingsAvailability from "./BookingsAvailability";
 
 type BookingRecord = {
   sourceRecord: Record<string, unknown>;
@@ -180,9 +179,11 @@ export default function Bookings() {
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [section, setSection] = useState<"bookings" | "settings" | "share">("bookings");
+  const [search, setSearch] = useState("");
+  const [copyMessage, setCopyMessage] = useState("");
   const [deletingIds, setDeletingIds] = useState<string[]>([]);
-  const [activeTab, setActiveTab] = useState<BookingView>("needs_attention");
+  const [activeTab, setActiveTab] = useState<BookingView>("all");
 
   const hydrateBooking = useCallback(
     (
@@ -501,7 +502,7 @@ export default function Bookings() {
 
   useEffect(() => {
     setBookings([]);
-    setSelectedIds([]);
+
     setFilters({ from: "", to: "", branch: "", staff: "", service: "", payment: "", status: "", source: "" });
     void loadBookings();
   }, [loadBookings]);
@@ -529,10 +530,6 @@ export default function Bookings() {
     return recordAmounts({ ...booking.sourceRecord, paymentAmount: booking.paymentAmount });
   }
 
-  function bookingPayout(booking: BookingRecord) {
-    return payoutPresentation(booking.sourceRecord).label;
-  }
-
   const needsAttention = useCallback((booking: BookingRecord) => {
     if (["cancelled", "deleted", "completed"].includes(booking.bookingStatus || booking.status)) return false;
     const directPaymentNeedsReview =
@@ -542,33 +539,6 @@ export default function Bookings() {
       booking.paymentStatus === "paid" && booking.bookingStatus !== "confirmed";
     return directPaymentNeedsReview || paidNeedsConfirmation || ["pending", "pending_approval"].includes(booking.bookingStatus);
   }, []);
-
-  const [issue, setIssue] = useState('')
-  const [emailFailures, setEmailFailures] = useState<string[] | null>(null)
-  const [emailIssueError, setEmailIssueError] = useState('')
-  const [checkingEmail, setCheckingEmail] = useState(false)
-
-  useEffect(() => {
-    setIssue('')
-    setEmailFailures(null)
-    setEmailIssueError('')
-    setCheckingEmail(false)
-  }, [storeId])
-
-  async function checkEmailFailures() {
-    if (!storeId || checkingEmail) return
-    setCheckingEmail(true)
-    setEmailIssueError('')
-    try {
-      const load = httpsCallable<{ storeId: string; action: 'emailIssues' }, { bookingIds: string[] }>(functions, 'manageBookingCollaboration')
-      const { data } = await load({ storeId, action: 'emailIssues' })
-      if (activeStore.current === storeId) setEmailFailures(data.bookingIds)
-    } catch {
-      if (activeStore.current === storeId) setEmailIssueError('Unable to check recent email deliveries.')
-    } finally {
-      if (activeStore.current === storeId) setCheckingEmail(false)
-    }
-  }
 
   const today = new Date().toLocaleDateString("en-CA", { timeZone: "Africa/Accra" })
   const active = bookings.filter(booking => booking.status !== "deleted")
@@ -580,7 +550,7 @@ export default function Bookings() {
     confirmed: active.filter(booking => booking.bookingStatus === "confirmed").length,
     all: active.length,
     unpaid: active.filter(booking => !["cancelled", "completed"].includes(booking.bookingStatus)
-      && recordAmounts(booking.sourceRecord).outstanding > 0).length,
+      && (recordAmounts(booking.sourceRecord).outstanding ?? (paymentPresentation(booking.sourceRecord).state === 'pending' ? recordAmounts(booking.sourceRecord).total ?? 0 : 0)) > 0).length,
     issues: active.filter(paymentIssues).length,
     upcoming: active.filter(booking => booking.bookingStatus === "confirmed" && Boolean(booking.bookingDate && booking.bookingDate >= today)).length,
     completed: active.filter(booking => booking.bookingStatus === "completed").length,
@@ -594,22 +564,8 @@ export default function Bookings() {
     { key: "status", label: "Booking status", values: active.map(booking => bookingPresentation(booking.sourceRecord).label) },
     { key: "source", label: "Source", values: active.map(booking => booking.sourceLabel) },
   ] as const
-  const openBooking = (booking: BookingRecord) => !['cancelled', 'canceled', 'completed'].includes(booking.bookingStatus)
-  const issues = [
-    { key: 'payments', label: 'Failed payments', match: (b: BookingRecord) => openBooking(b) && paymentIssues(b) && paymentPresentation(b.sourceRecord).state !== 'awaiting_verification' },
-    { key: 'balances', label: 'Outstanding balances', match: (b: BookingRecord) => openBooking(b) && (bookingAmounts(b).outstanding ?? 0) > 0 },
-    { key: 'reschedules', label: 'Reschedule requests', match: (b: BookingRecord) => {
-      const request = b.sourceRecord.customerPortalRequest as { type?: string; status?: string } | undefined
-      return openBooking(b) && request?.type === 'reschedule' && request.status === 'pending'
-    } },
-    { key: 'unassigned', label: 'Unassigned bookings', match: (b: BookingRecord) => openBooking(b) && !b.sourceRecord.assignedStaffUid },
-    { key: 'email', label: 'Failed email deliveries', match: (b: BookingRecord) => Boolean(emailFailures?.includes(b.bookingId || b.id)) },
-    { key: 'verification', label: 'Payments requiring verification', match: (b: BookingRecord) => ['awaiting_verification'].includes(paymentPresentation(b.sourceRecord).state)
-      || (b.paymentStatus === 'paid' && !b.sourceRecord.paymentConfirmedAt && !b.sourceRecord.payment_confirmed_at) },
-  ]
-  const activeIssue = issues.find(item => item.key === issue)
   const visible = active.filter(booking => {
-    if (activeIssue && !activeIssue.match(booking)) return false
+    if (search.trim() && ![booking.serviceName, booking.customerName, booking.customerEmail, booking.customerPhone, booking.reference].some(value => value?.toLowerCase().includes(search.trim().toLowerCase()))) return false
     if (activeTab === "needs_attention" && !needsAttention(booking) && !paymentIssues(booking)) return false
     if (activeTab === "confirmed" && booking.bookingStatus !== "confirmed") return false
     const date = booking.bookingDate || ""
@@ -622,147 +578,65 @@ export default function Bookings() {
       && (!filters.source || booking.sourceLabel === filters.source)
   })
 
-  const hasFilters = Object.values(filters).some(Boolean) || Boolean(issue);
+  const hasFilters = Object.values(filters).some(Boolean) || Boolean(search.trim());
   const clearFilters = () => {
     setFilters({ from: "", to: "", branch: "", staff: "", service: "", payment: "", status: "", source: "" });
-    setIssue('');
+    setSearch('');
   };
 
-  const deleteBookingRecords = useCallback(
-    async (booking: BookingRecord) => {
-      if (!storeId) return;
-      const collectionName =
-        booking.sourcePath === "order"
-          ? "integrationOrders"
-          : "integrationBookings";
-      await Promise.all([
-        deleteDoc(doc(db, "stores", storeId, collectionName, booking.id)),
-        deleteDoc(doc(db, collectionName, booking.id)),
-      ]);
-    },
-    [storeId],
-  );
-
-  const handleDeleteBooking = useCallback(
-    async (booking: BookingRecord) => {
-      const label = booking.serviceName || booking.reference || "this booking";
-      if (!window.confirm(`Delete ${label}? This cannot be undone.`)) return;
-
-      setDeletingIds((current) => [...new Set([...current, booking.id])]);
-      setErrorMessage(null);
-      setSuccessMessage(null);
-      try {
-        await deleteBookingRecords(booking);
-        setBookings((current) =>
-          current.filter((item) => item.id !== booking.id),
-        );
-        setSelectedIds((current) => current.filter((id) => id !== booking.id));
-        setSuccessMessage("Booking deleted successfully.");
-      } catch (error) {
-        console.error(error);
-        setErrorMessage("Unable to delete booking right now. Please try again.");
-      } finally {
-        setDeletingIds((current) => current.filter((id) => id !== booking.id));
-      }
-    },
-    [deleteBookingRecords],
-  );
-
-  const handleBulkDelete = useCallback(async () => {
-    const selected = bookings.filter((booking) =>
-      selectedIds.includes(booking.id),
-    );
-    if (!selected.length) return;
-    if (
-      !window.confirm(
-        `Delete ${selected.length} selected booking${
-          selected.length === 1 ? "" : "s"
-        }? This cannot be undone.`,
-      )
-    ) {
-      return;
-    }
-
-    setDeletingIds((current) => [
-      ...new Set([...current, ...selected.map((booking) => booking.id)]),
-    ]);
+  const mayDelete = (booking: BookingRecord) => booking.sourcePath !== "order" && !booking.paymentReference && !booking.duplicateMerged && ["payment_pending", "pending", "unpaid", "failed"].includes(booking.paymentStatus) && (recordAmounts(booking.sourceRecord).received ?? 0) === 0 && !booking.sourceRecord.payment && !booking.sourceRecord.paymentInitializationStatus && !booking.sourceRecord.paymentConfirmedAt && !booking.sourceRecord.payment_confirmed_at;
+  const handleDeleteBooking = async (booking: BookingRecord) => {
+    if (!storeId || !mayDelete(booking) || !window.confirm("Permanently delete this unpaid booking? This cannot be undone.")) return;
+    setDeletingIds(current => [...current, booking.id]);
     setErrorMessage(null);
-    setSuccessMessage(null);
     try {
-      await Promise.all(
-        selected.map((booking) => deleteBookingRecords(booking)),
-      );
-      setBookings((current) =>
-        current.filter((booking) => !selectedIds.includes(booking.id)),
-      );
-      setSelectedIds([]);
-      setSuccessMessage(
-        `${selected.length} booking${
-          selected.length === 1 ? "" : "s"
-        } deleted successfully.`,
-      );
-    } catch (error) {
-      console.error(error);
-      setErrorMessage(
-        "Unable to delete selected bookings right now. Please try again.",
-      );
-    } finally {
-      setDeletingIds((current) =>
-        current.filter((id) => !selected.some((booking) => booking.id === id)),
-      );
-    }
-  }, [bookings, deleteBookingRecords, selectedIds]);
-
+      const refs = [doc(db, "stores", storeId, "integrationBookings", booking.id), doc(db, "integrationBookings", booking.id)];
+      await runTransaction(db, async transaction => {
+        const snapshots = await Promise.all(refs.map(ref => transaction.get(ref)));
+        for (const snapshot of snapshots) {
+          if (!snapshot.exists()) continue;
+          const data = snapshot.data();
+          if (snapshot.ref.path === refs[1].path && data.storeId !== storeId) throw new Error("Booking ownership could not be verified.");
+          const status = paymentPresentation(data).state;
+          if (!["pending", "unpaid", "failed", "payment_pending"].includes(status) || (recordAmounts(data).received ?? 0) !== 0 || data.paymentReference || data.payment_reference || data.paymentConfirmedAt || data.payment_confirmed_at || data.payment || data.paymentInitializationStatus) throw new Error("Payment history exists or cannot be verified. Cancel the booking instead.");
+        }
+        snapshots.forEach(snapshot => { if (snapshot.exists()) transaction.delete(snapshot.ref); });
+      });
+      setBookings(current => current.filter(item => item.id !== booking.id));
+      setSuccessMessage("Booking deleted.");
+    } catch { setErrorMessage("Unable to safely delete this booking. Open the booking to cancel it instead."); }
+    finally { setDeletingIds(current => current.filter(id => id !== booking.id)); }
+  };
+  const bookingUrl = storeId ? "https://book.sedifex.com/book/~" + encodeURIComponent(storeId) : "";
+  const actions = (b: BookingRecord) => <details className="booking-row-menu"><summary aria-label={"Actions for " + b.serviceName}>⋯</summary><div className="booking-row-menu-items"><Link to={`/bookings/${b.id}`} state={{ returnTo: location.pathname + location.search, returnScroll: window.scrollY }}>View / manage booking</Link>{mayDelete(b) && <button type="button" className="booking-delete-action" disabled={deletingIds.includes(b.id)} onClick={() => void handleDeleteBooking(b)}>Delete booking</button>}</div></details>;
   return (
     <main className="page bookings-page">
       <section className="bookings-board">
         <header className="bookings-page__header">
           <div className="stack gap-2">
-            <h1>Booking Control Centre</h1>
+            <h1>Bookings</h1>
             <p className="bookings-page__intro">
-              Focus first on bookings that need confirmation or payment review.
+              Manage appointments and receive bookings online.
             </p>
           </div>
-          <div className="bookings-page__header-actions">
+          {section === "bookings" && <div className="bookings-page__header-actions">
             <button type="button" className="btn btn-secondary booking-refresh" disabled={loading} onClick={() => void loadBookings()}><BookingIcon name="refresh" /> {loading ? "Refreshing…" : "Refresh"}</button>
             <Link to="/bookings/new" className="button button--primary booking-add">+ Add booking</Link>
-          </div>
+          </div>}
         </header>
 
-        <section className="booking-action-panel" aria-label="Action required">
-          <div className="booking-action-heading">
-            <span className="booking-warning-icon"><BookingIcon name="warning" /></span>
-            <div><h2>Action Required</h2><p>Counts cover the loaded bookings. Email failures use the latest 75 delivery records for this store.</p></div>
-          </div>
-          <div className="booking-issue-grid">
-            {issues.map(item => (
-              <button key={item.key} type="button" className="booking-issue-card" aria-pressed={issue === item.key}
-                onClick={() => {
-                  setActiveTab('all')
-                  setIssue(previous => previous === item.key ? '' : item.key)
-                  if (item.key === 'email' && emailFailures === null) void checkEmailFailures()
-                }}>
-                <span className="booking-issue-top"><BookingIcon name={item.key} /><strong>{loading ? '—' : item.key === 'email' && emailFailures === null ? '—' : active.filter(item.match).length}</strong></span>
-                <span>{item.label}</span>
-              </button>
-            ))}
-          </div>
-          <div className="booking-action-tools">
-            <button type="button" disabled={!issue} onClick={() => setIssue('')}>Clear issue filter</button>
-            <button type="button" disabled={checkingEmail} onClick={() => void checkEmailFailures()}><BookingIcon name="refresh" /> {emailFailures === null ? 'Check email failures' : 'Refresh email failures'} {emailFailures !== null && <span className="booking-email-count">{emailFailures.length}</span>}</button>
-          </div>
-          {checkingEmail && <p role="status">Checking email deliveries…</p>}
-          {emailIssueError && <p role="alert">{emailIssueError}</p>}
-        </section>
+        <nav className="booking-main-tabs" aria-label="Booking sections">{(["bookings","settings","share"] as const).map(value => <button type="button" key={value} aria-pressed={section === value} onClick={() => setSection(value)}>{value === "bookings" ? "Bookings" : value === "settings" ? "Settings" : "Share link"}</button>)}</nav>
+        {section === "settings" && <div className="booking-settings-panel"><details><summary>Public booking listing and scheduled events</summary><BookingsAvailability /></details></div>}
+        {section === "share" && <section className="booking-share-panel"><h2>Your booking link</h2><p>Share this link so customers can select a service and book directly.</p><input aria-label="Your booking link" readOnly value={bookingUrl}/><div className="booking-share-actions"><button type="button" className="btn btn-secondary" disabled={!bookingUrl} onClick={async () => { try { await navigator.clipboard.writeText(bookingUrl); setCopyMessage("Link copied."); } catch { setCopyMessage("Select and copy the link manually."); } }}>Copy link</button>{bookingUrl && <><a className="btn btn-secondary" href={bookingUrl} target="_blank" rel="noreferrer">Preview page</a><a className="btn btn-secondary" href={"https://wa.me/?text=" + encodeURIComponent(bookingUrl)} target="_blank" rel="noreferrer">WhatsApp</a></>}</div><p role="status">{copyMessage}</p></section>}
+        {section === "bookings" && <>
         <div className="booking-control-summary" aria-label="Summary of loaded bookings">
           {[
-            ["Loaded bookings", summary.all], ["Awaiting payment", summary.unpaid], ["Payment issues", summary.issues],
-            ["Confirmed", summary.confirmed], ["Upcoming", summary.upcoming], ["Completed", summary.completed],
-            ["Cancelled", summary.cancelled],
+            ["Upcoming", summary.upcoming], ["Pending confirmation / review", summary.needsAttention], ["Confirmed", summary.confirmed], ["Unpaid", summary.unpaid],
           ].map(([label, count]) => <div key={label}><span>{label}</span><strong>{loading ? "—" : count}</strong></div>)}
         </div>
         <section className="booking-list-panel" aria-label="Booking list">
-        <div className="booking-control-filters" aria-label="Filter loaded bookings">
+        <input className="booking-search" aria-label="Search bookings" placeholder="Search customer, service or reference" value={search} onChange={event => setSearch(event.target.value)} />
+        <details className="booking-filter-disclosure"><summary>Filters</summary><div className="booking-control-filters" aria-label="Filter loaded bookings">
           <label>From <input type="date" value={filters.from} onChange={event => setFilters(previous => ({ ...previous, from: event.target.value }))} /></label>
           <label>To <input type="date" value={filters.to} onChange={event => setFilters(previous => ({ ...previous, to: event.target.value }))} /></label>
           {filterOptions.map(({ key, label, values }) => (
@@ -775,6 +649,7 @@ export default function Bookings() {
           ))}
         </div>
 
+        </details>
         {hasFilters && <div className="booking-filter-tools"><button type="button" onClick={clearFilters}>Clear filters</button><span>{visible.length} matching loaded bookings</span></div>}
         <div className="bookings-page__tabs" role="tablist" aria-label="Booking views">
           <button
@@ -806,39 +681,6 @@ export default function Bookings() {
           </button>
         </div>
 
-        <div className="booking-payment-note"><strong>Paid through Sedifex</strong> shows Paystack-confirmed bookings. Use <strong>Direct payment — needs approval</strong> for store MoMo or bank payments that staff still need to verify.</div>
-        {!loading && !errorMessage ? (
-          <div className="bookings-page__bulk-actions">
-            <span>{selectedIds.length} selected</span>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() =>
-                setSelectedIds(visible.map((booking) => booking.id))
-              }
-              disabled={!visible.length}
-            >
-              Select visible
-            </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => setSelectedIds([])}
-              disabled={!selectedIds.length}
-            >
-              Clear selection
-            </button>
-            <button
-              type="button"
-              className="btn btn-danger"
-              onClick={() => void handleBulkDelete()}
-              disabled={!selectedIds.length || deletingIds.length > 0}
-            >
-              {deletingIds.length > 0 ? "Deleting…" : "Delete selected"}
-            </button>
-          </div>
-        ) : null}
-
         {successMessage ? (
           <p className="form__success">{successMessage}</p>
         ) : null}
@@ -861,37 +703,11 @@ export default function Bookings() {
             <table className="table bookings-table">
               <thead>
                 <tr>
-                  <th className="bookings-table__select">
-                    <input
-                      type="checkbox"
-                      aria-label="Select all visible bookings"
-                      checked={
-                        visible.length > 0 &&
-                        visible.every((booking) =>
-                          selectedIds.includes(booking.id),
-                        )
-                      }
-                      onChange={(event) =>
-                        setSelectedIds(
-                          event.target.checked
-                            ? Array.from(
-                                new Set([
-                                  ...selectedIds,
-                                  ...visible.map((booking) => booking.id),
-                                ]),
-                              )
-                            : selectedIds.filter(
-                                (id) =>
-                                  !visible.some((booking) => booking.id === id),
-                              ),
-                        )
-                      }
-                    />
-                  </th>
+
                   <th>Booking</th>
                   <th>Customer</th>
                   <th>Schedule</th>
-                  <th>Source</th>
+
                   <th>Payment</th>
                   <th>Status</th>
                   <th>Actions</th>
@@ -901,20 +717,7 @@ export default function Bookings() {
                 {visible.map((b) => {
                   return (
                     <tr key={b.id}>
-                      <td className="bookings-table__select">
-                        <input
-                          type="checkbox"
-                          aria-label={`Select ${b.serviceName}`}
-                          checked={selectedIds.includes(b.id)}
-                          onChange={(event) =>
-                            setSelectedIds((current) =>
-                              event.target.checked
-                                ? Array.from(new Set([...current, b.id]))
-                                : current.filter((id) => id !== b.id),
-                            )
-                          }
-                        />
-                      </td>
+
                       <td>
                         <strong>{b.serviceName}</strong>
                         <small>
@@ -925,11 +728,7 @@ export default function Bookings() {
                             Service ID: {b.serviceId}
                           </small>
                         ) : null}
-                        {b.duplicateMerged ? (
-                          <span className="bookings-badge">
-                            Duplicate records merged
-                          </span>
-                        ) : null}
+
                       </td>
                       <td>
                         {b.customerId ? (
@@ -947,23 +746,14 @@ export default function Bookings() {
                         <strong>{b.bookingDate || "Date not set"}</strong>
                         <small>{b.bookingTime || "Time not set"}</small>
                         <small>{b.preferredBranch || "Main branch"}</small>
-                        <small>{b.assignedStaffName || "Unassigned"}</small>
+                        {b.assignedStaffName && <small>{b.assignedStaffName}</small>}
                       </td>
-                      <td>
-                        <span className="bookings-badge">{b.sourceLabel}</span>
-                        <small>
-                          {b.sourcePath === "order"
-                            ? "Payment order"
-                            : b.sourcePath === "root"
-                              ? "Root booking"
-                              : "Store booking"}
-                        </small>
-                      </td>
+
                       <td>
                         <strong>{formatRecordAmount(bookingAmounts(b).total, bookingAmounts(b).currency)}</strong>
                         <StatusBadge status={b.paymentStatus} kind="payment" />
                         <small>Received: {formatRecordAmount(bookingAmounts(b).received, bookingAmounts(b).currency)} · Balance: {formatRecordAmount(bookingAmounts(b).outstanding, bookingAmounts(b).currency)}</small>
-                        <small>Payout: {bookingPayout(b)}</small>
+                        
                         <small>{b.paymentMethod || b.paymentCollectionMode || "Method not set"}</small>
                       </td>
                       <td>
@@ -975,34 +765,10 @@ export default function Bookings() {
                             ? "Paid - waiting for store confirmation"
                             : ""}
                         </small>
-                        <small>
-                          {b.syncStatus === "pending"
-                            ? "Sync pending"
-                            : b.syncStatus === "synced"
-                              ? "Synced"
-                              : ""}
-                        </small>
+
                       </td>
                       <td>
-                        <div className="bookings-page__row-actions">
-                          <Link
-                            className="btn btn-secondary"
-                            to={`/bookings/${b.id}`}
-                            state={{ returnTo: `${location.pathname}${location.search}`, returnScroll: window.scrollY }}
-                          >
-                            Open
-                          </Link>
-                          <button
-                            type="button"
-                            className="btn btn-danger"
-                            onClick={() => void handleDeleteBooking(b)}
-                            disabled={deletingIds.includes(b.id)}
-                          >
-                            {deletingIds.includes(b.id)
-                              ? "Deleting…"
-                              : "Delete"}
-                          </button>
-                        </div>
+                        {actions(b)}
                       </td>
                     </tr>
                   );
@@ -1026,39 +792,10 @@ export default function Bookings() {
                     {hasAttendanceConfirmation(b.sourceRecord || {}) && <small>Customer attendance confirmed</small>}
                     <StatusBadge status={b.paymentStatus} kind="payment" />
                         <small>Received: {formatRecordAmount(bookingAmounts(b).received, bookingAmounts(b).currency)} · Balance: {formatRecordAmount(bookingAmounts(b).outstanding, bookingAmounts(b).currency)}</small>
-                        <small>Payout: {bookingPayout(b)}</small>
+                        
                   </div>
-                  <label className="bookings-card__select">
-                    <input
-                      type="checkbox"
-                      checked={selectedIds.includes(b.id)}
-                      onChange={(event) =>
-                        setSelectedIds((current) =>
-                          event.target.checked
-                            ? Array.from(new Set([...current, b.id]))
-                            : current.filter((id) => id !== b.id),
-                        )
-                      }
-                    />
-                    Select
-                  </label>
-                  <div className="bookings-page__row-actions">
-                    <Link
-                      className="btn btn-secondary"
-                      to={`/bookings/${b.id}`}
-                            state={{ returnTo: `${location.pathname}${location.search}`, returnScroll: window.scrollY }}
-                    >
-                      Open
-                    </Link>
-                    <button
-                      type="button"
-                      className="btn btn-danger"
-                      onClick={() => void handleDeleteBooking(b)}
-                      disabled={deletingIds.includes(b.id)}
-                    >
-                      {deletingIds.includes(b.id) ? "Deleting…" : "Delete"}
-                    </button>
-                  </div>
+
+                  {actions(b)}
                 </article>
               ))}
             </div>
@@ -1068,6 +805,7 @@ export default function Bookings() {
           <div className="booking-load-more"><button type="button" className="btn btn-secondary" disabled={loading} onClick={() => void loadBookings(true)}>Load older bookings</button></div>
         )}
         </section>
+        </>}
       </section>
     </main>
   );
