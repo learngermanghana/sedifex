@@ -370,6 +370,24 @@ async function findCustomerDoc(storeId: string, phone: string, email: string) {
 
 // Published websites and explicitly public appointment slots are existing
 // publication signals. A merchant can override both with publicBooking.enabled.
+function weeklyAvailability(settings: FirebaseFirestore.DocumentSnapshot) {
+  const raw = asObject(asObject(settings.get('publicBooking')).availability)
+  const minutes = (value: unknown) => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? Number(value.slice(0,2))*60+Number(value.slice(3)) : -1
+  const start = minutes(raw.start), end = minutes(raw.end)
+  return { days: Array.isArray(raw.days) ? raw.days.filter(d => Number.isInteger(d) && d >= 0 && d <= 6) : [0,1,2,3,4,5,6],
+    start: start >= 0 && end > start ? String(raw.start) : '09:00', end: start >= 0 && end > start ? String(raw.end) : '17:00',
+    duration: [15,30,45,60,90,120].includes(Number(raw.duration)) ? Number(raw.duration) : 30,
+    windowDays: [7,14,30,60,90].includes(Number(raw.windowDays)) ? Number(raw.windowDays) : 30 }
+}
+function validWeeklyTime(settings: FirebaseFirestore.DocumentSnapshot, date: string, time: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return false
+  const when = new Date(date+'T'+time+':00Z'), now = Date.now()
+  if (!Number.isFinite(when.getTime()) || when.toISOString().slice(0,10) !== date || when.getTime() <= now) return false
+  const a = weeklyAvailability(settings), max = new Date(now+a.windowDays*86400000).toISOString().slice(0,10)
+  const mins = (s: string) => Number(s.slice(0,2))*60+Number(s.slice(3))
+  const offset = mins(time)-mins(a.start)
+  return date <= max && a.days.includes(when.getUTCDay()) && offset >= 0 && offset % a.duration === 0 && mins(time)+a.duration <= mins(a.end)
+}
 function directoryEnabled(settings: FirebaseFirestore.DocumentSnapshot) {
   return asObject(settings.get('publicBooking')).enabled !== false
 }
@@ -420,7 +438,7 @@ export function publicBookService(id: string, record: Record<string, unknown>, s
   return { id, name, description: clean(record.description, 1200), price, currency,
     startAt: null, date: '', time: '', location: clean(record.location, 180), direct: true as const,
     quoteRequired,
-    requiresAppointment: record.requiresDateTime === true || record.enrollmentMode === 'scheduled',
+    requiresAppointment: record.requiresDateTime !== false || record.enrollmentMode === 'scheduled',
     requiresNotes: record.requiresNotes === true || record.requiresDestinationOrTopic === true }
 }
 function serviceSlots(storeId: string, serviceId: string) {
@@ -589,7 +607,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       logoUrl: business?.logoUrl || null,
       contactEmail: clean((published ? settings.email : null) || profile.email, 240),
       contactPhone: clean((published ? settings.phone : null) || profile.phone, 80),
-      bookingPolicy: clean(published ? settings.bookingPolicy : '', 1200), offers, directServices,
+      bookingPolicy: clean(published ? settings.bookingPolicy : '', 1200), availability: weeklyAvailability(website), offers, directServices,
     })
     return
   }
@@ -653,7 +671,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         bookingDate: clean(submitted.bookingDate, 40), bookingTime: clean(submitted.bookingTime, 40), notes: clean(submitted.notes, 2000),
         paymentAmount: service.price, attributes: { currency: service.currency, publicBooking: true, appointmentRequested: Boolean(submitted.bookingDate), quoteRequired: service.quoteRequired }, initializePayment: service.price > 0 }
       const date = clean(submitted.bookingDate, 40), time = clean(submitted.bookingTime, 40)
-      if ((service.requiresAppointment || date || time) && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time) || !Number.isFinite(Date.parse(date+'T'+time+':00Z')) || date < new Date().toISOString().slice(0,10))) { res.status(400).json({error:'invalid-appointment',message:'Choose a valid future appointment date and time.'}); return }
+      if ((service.requiresAppointment || date || time) && !validWeeklyTime(settings, date, time)) { res.status(400).json({error:'invalid-appointment',message:'Choose an appointment within the business’s available hours.'}); return }
       if (service.requiresNotes && !clean(submitted.notes, 2000)) { res.status(400).json({error:'missing-service-details',message:'Please provide the requested service details.'}); return }
     }
     if (publicSlotRequest) {
@@ -914,7 +932,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         ])
         const current = publicBookService(serviceId, product.data() ?? {}, storeId)
         if (!directoryEnabled(settings) || !store.exists || !current || !linked.empty
-          || current.price !== paymentAmount || current.currency !== checkoutCurrency || current.quoteRequired !== attributes.quoteRequired) throw new Error('service-changed')
+          || current.price !== paymentAmount || current.currency !== checkoutCurrency || current.quoteRequired !== attributes.quoteRequired || ((current.requiresAppointment || bookingDate || bookingTime) && !validWeeklyTime(settings, bookingDate, bookingTime))) throw new Error('service-changed')
       }
       if (slotRef) {
         const slot = (await tx.get(slotRef)).data()
