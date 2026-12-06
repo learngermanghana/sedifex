@@ -339,9 +339,9 @@ export default function InventoryManagementSoftware() {
 
       <section className="seo-page__cta-section">
         <div>
-          <h2>Ready to upgrade your inventory system in Ghana?</h2>
+          <h2>Ready to upgrade your inventory system?</h2>
           <p>
-            Join teams across Ghana who trust Sedifex to keep inventory accurate, sales
+            Use Sedifex to keep inventory accurate, sales
             flowing, and profits visible.
           </p>
         </div>
@@ -361,9 +361,9 @@ export default function InventoryManagementSoftware() {
         </div>
         <div className="seo-page__faq">
           <article>
-            <h3>What is the best inventory system in Ghana?</h3>
+            <h3>What is Sedifex inventory software?</h3>
             <p>
-              Sedifex is a modern inventory system in Ghana designed for shops, pharmacies,
+              Sedifex is inventory management software designed for shops, pharmacies,
               supermarkets, and small businesses to manage stock, sales, receipts, and
               customer communication.
             </p>
@@ -372,7 +372,7 @@ export default function InventoryManagementSoftware() {
             <h3>Can Sedifex be used on phones and tablets?</h3>
             <p>
               Yes. Sedifex works on computers, tablets, and smartphones, allowing businesses
-              in Ghana to manage inventory and sales from any device.
+              to manage inventory and sales from any device.
             </p>
           </article>
           <article>
@@ -383,10 +383,10 @@ export default function InventoryManagementSoftware() {
             </p>
           </article>
           <article>
-            <h3>Is Sedifex suitable for small businesses in Ghana?</h3>
+            <h3>Is Sedifex suitable for small businesses?</h3>
             <p>
               Yes. Sedifex was built specifically to make inventory and sales management
-              affordable and practical for small and growing businesses in Ghana.
+              affordable and practical for small and growing businesses.
             </p>
           </article>
         </div>
