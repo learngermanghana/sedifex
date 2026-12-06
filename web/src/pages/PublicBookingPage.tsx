@@ -24,6 +24,10 @@ export default function PublicBookingPage() {
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [slotId, setSlotId] = useState('')
   const [service, setService] = useState('')
+  const [step, setStep] = useState<1 | 2 | 3>(1)
+  const [bookingDate, setBookingDate] = useState('')
+  const [bookingTime, setBookingTime] = useState('')
+  const [notes, setNotes] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState<BookingResult | null>(null)
@@ -36,6 +40,11 @@ export default function PublicBookingPage() {
     setSlotId('')
     setService('')
     setSaved(null)
+    setStep(1)
+    setBookingDate('')
+    setBookingTime('')
+    setNotes('')
+    pendingRequest.current = null
     setError('')
     fetch(`${endpoint}?publicCatalog=1&slug=${encodeURIComponent(slug)}`, { signal: controller.signal })
       .then(async response => {
@@ -50,6 +59,8 @@ export default function PublicBookingPage() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!catalog || submittingRef.current) return
+    if (step === 2) { setStep(3); return }
+    if (step !== 3) return
     const form = new FormData(event.currentTarget)
     const customer = {
       name: String(form.get('name')).trim(),
@@ -58,9 +69,7 @@ export default function PublicBookingPage() {
     }
     if (!chosen) return
     const direct = chosen.direct === true
-    const bookingDate = String(form.get('bookingDate') || '')
-    const bookingTime = String(form.get('bookingTime') || '')
-    const notes = String(form.get('notes') || '').trim()
+
     const signature = JSON.stringify({ storeId: catalog.storeId, slotId, service, direct, customer, bookingDate, bookingTime, notes })
     if (pendingRequest.current?.signature !== signature) pendingRequest.current = { signature, key: crypto.randomUUID() }
     submittingRef.current = true
@@ -90,6 +99,8 @@ export default function PublicBookingPage() {
   const selectedDirect = directServices.find(item => service === `direct:${item.id}`)
   const visibleSlots = catalog?.offers.filter(slot => `scheduled:${slot.name}` === service) || []
   const chosen = selectedDirect || visibleSlots.find(slot => slot.id === slotId)
+  const selectService = (value: string) => { setService(value); setSlotId(''); setBookingDate(''); setBookingTime(''); setNotes(''); setError(''); setStep(2) }
+  const changeStep = (value: 1 | 2) => { setError(''); setStep(value) }
   const isBookingHost = window.location.hostname === 'book.sedifex.com'
   const amount = (slot: Slot) => slot.quoteRequired ? 'Request a quote' : slot.price === 0 ? 'Free' : new Intl.NumberFormat('en', { style: 'currency', currency: slot.currency }).format(slot.price)
   const schedule = (slot: Slot) => slot.startAt
@@ -133,15 +144,25 @@ export default function PublicBookingPage() {
         )}
         {catalog && !saved && hasOffers && (
           <form className="sbp-form" onSubmit={event => void submit(event)}>
+            <nav className="sbp-progress" aria-label="Booking progress">{(['Service','Appointment','Your details'] as const).map((label,index) => <span key={label} aria-current={step === index+1 ? 'step' : undefined} className={step >= index+1 ? 'sbp-progress-active' : ''}>{index+1}. {label}</span>)}</nav>
+            {step === 1 && <>
             <div className="sbp-section-heading"><span>1</span><h2>Choose a service</h2></div>
             <div className="sbp-service-grid" role="group" aria-label="Available services">
-              {directServices.map(item => <button type="button" className="sbp-service-card" aria-pressed={service === `direct:${item.id}`} key={item.id} onClick={() => { setService(`direct:${item.id}`); setSlotId('') }}><strong>{item.name}</strong><span>{amount(item)}</span>{item.description && <small>{item.description}</small>}</button>)}
-              {services.map(name => <button type="button" className="sbp-service-card" aria-pressed={service === `scheduled:${name}`} key={name} onClick={() => { setService(`scheduled:${name}`); setSlotId('') }}><strong>{name}</strong><span>Choose an available time</span></button>)}
+              {directServices.map(item => <button type="button" className="sbp-service-card" aria-pressed={service === `direct:${item.id}`} key={item.id} onClick={() => selectService(`direct:${item.id}`)}><strong>{item.name}</strong><span>{amount(item)}</span>{item.description && <small>{item.description}</small>}</button>)}
+              {services.map(name => <button type="button" className="sbp-service-card" aria-pressed={service === `scheduled:${name}`} key={name} onClick={() => selectService(`scheduled:${name}`)}><strong>{name}</strong><span>Choose an available time</span></button>)}
             </div>
-            {service && <div className="sbp-section-heading"><span>2</span><h2>Appointment</h2></div>}
+            </>}
+            {step === 2 && <>
+            <button className="sbp-text-button sbp-edit" type="button" onClick={() => changeStep(1)}>← Change service</button>
+            <div className="sbp-section-heading"><span>2</span><h2>Choose date and time</h2></div>
+            <p className="sbp-selected-name">{selectedDirect?.name || service.replace('scheduled:', '')}</p>
             {!selectedDirect && service.startsWith('scheduled:') && <div className="sbp-slot-grid" role="group" aria-label="Available appointment times">{visibleSlots.map(slot => <button type="button" className="sbp-service-card" aria-pressed={slotId === slot.id} key={slot.id} onClick={() => setSlotId(slot.id)}><strong>{schedule(slot) || 'Available appointment'}</strong><span>{amount(slot)}</span>{slot.location && <small>{slot.location}</small>}</button>)}</div>}
-            {selectedDirect && <><p className="sbp-help">Request a preferred appointment time. The business will confirm availability.</p><div className="sbp-fields"><label>Preferred date {selectedDirect.requiresAppointment ? '' : '(optional)'}<input type="date" name="bookingDate" min={new Date().toISOString().slice(0,10)} required={selectedDirect.requiresAppointment} /></label><label>Preferred time {selectedDirect.requiresAppointment ? '' : '(optional)'}<input type="time" name="bookingTime" required={selectedDirect.requiresAppointment} /></label></div><label>Service details {selectedDirect.requiresNotes ? '' : '(optional)'}<textarea name="notes" maxLength={2000} required={selectedDirect.requiresNotes} placeholder="Tell the business what you need" /></label></>}
-            {chosen && <div className="sbp-summary"><strong>{chosen.name}</strong><span>{chosen.direct ? 'Appointment request subject to confirmation' : schedule(chosen)}{chosen.location && ` · ${chosen.location}`}</span>{chosen.description && <p>{chosen.description}</p>}<strong>{amount(chosen)}</strong></div>}
+            {selectedDirect && <><p className="sbp-help">Request a preferred appointment time. The business will confirm availability.</p><div className="sbp-fields"><label>Preferred date {selectedDirect.requiresAppointment ? '' : '(optional)'}<input type="date" name="bookingDate" value={bookingDate} onChange={event => setBookingDate(event.target.value)} min={new Date().toISOString().slice(0,10)} required={selectedDirect.requiresAppointment} /></label><label>Preferred time {selectedDirect.requiresAppointment ? '' : '(optional)'}<input type="time" name="bookingTime" value={bookingTime} onChange={event => setBookingTime(event.target.value)} required={selectedDirect.requiresAppointment} /></label></div><label>Service details {selectedDirect.requiresNotes ? '' : '(optional)'}<textarea name="notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={2000} required={selectedDirect.requiresNotes} placeholder="Tell the business what you need" /></label></>}
+            <button className="sbp-primary" type="submit" disabled={!chosen || Boolean(selectedDirect && (Boolean(bookingDate) !== Boolean(bookingTime)))}>Continue</button>
+            </>}
+            {step === 3 && <>
+            <button className="sbp-text-button sbp-edit" type="button" onClick={() => changeStep(2)} disabled={submitting}>← Change appointment</button>
+            {chosen && <div className="sbp-summary"><strong>{chosen.name}</strong><span>{chosen.direct ? [bookingDate, bookingTime].filter(Boolean).join(' · ') || 'No preferred time selected' : schedule(chosen)}{chosen.location && ` · ${chosen.location}`}</span>{chosen.description && <p>{chosen.description}</p>}<strong>{amount(chosen)}</strong></div>}
             <div className="sbp-section-heading"><span>3</span><h2>Your details</h2></div>
             <label>Full name <input name="name" autoComplete="name" required maxLength={120} /></label>
             <div className="sbp-fields">
@@ -153,6 +174,7 @@ export default function PublicBookingPage() {
               {submitting ? 'Saving booking…' : chosen?.quoteRequired ? 'Request a quote' : chosen?.price === 0 ? 'Confirm booking request' : 'Book and continue to payment'}
             </button>
             <p className="sbp-help">Your booking and payment are subject to confirmation.</p>
+            </>}
           </form>
         )}
         {saved && (
