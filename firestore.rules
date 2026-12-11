@@ -229,7 +229,18 @@ service cloud.firestore {
 
     match /integrationOrders/{docId} {
       allow create: if isIntegrationOrderCreate();
-      allow read, update, delete: if isSignedIn();
+      allow read: if resource.data.storeId is string && hasStoreAccess(resource.data.storeId);
+      allow update: if resource.data.storeId is string
+        && hasStoreAccess(resource.data.storeId)
+        && request.resource.data.storeId == resource.data.storeId;
+      allow delete: if resource.data.storeId is string && isStoreOwner(resource.data.storeId);
+    }
+
+    match /stores/{storeId}/integrationOrders/{orderId} {
+      allow read: if hasStoreAccess(storeId);
+      allow create: if hasStoreAccess(storeId) && request.resource.data.storeId == storeId;
+      allow update: if hasStoreAccess(storeId) && request.resource.data.storeId == storeId;
+      allow delete: if isStoreOwner(storeId);
     }
 
     match /checkoutRequests/{docId} {
@@ -390,6 +401,7 @@ service cloud.firestore {
     match /stores/{storeId}/{subCollection}/{document=**} {
       allow read, write: if isSignedIn()
         && subCollection != 'integrationBookings'
+        && subCollection != 'integrationOrders'
         && subCollection != 'integrationAvailabilitySlots'
         && subCollection != 'events'
         && subCollection != 'eventActivity'
@@ -413,6 +425,7 @@ service cloud.firestore {
         && topCollection != 'products'
         && topCollection != 'blogPosts'
         && topCollection != 'integrationBookings'
+        && topCollection != 'integrationOrders'
         && topCollection != 'bookingPaymentLinks'
         && topCollection != 'bookingAbuseGuards'
         && topCollection != 'bookingAbuseDuplicates'
