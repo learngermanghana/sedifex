@@ -3149,7 +3149,8 @@ export default function AccountOverview({
       {!isPromotionsView && activeTab === 'data-controls' && (
       <section aria-labelledby="account-overview-deletion">
         <div className="account-overview__section-header">
-          <h2 id="account-overview-deletion">Delete account</h2>
+          <h2 id="account-overview-deletion">Data &amp; privacy</h2>
+          {isOwner && <Link to="/account/privacy" className="button button--ghost">Privacy &amp; Data Management</Link>}
           <p className="account-overview__subtitle">
             Delete your workspace data instantly when you no longer want to keep it.
           </p>
