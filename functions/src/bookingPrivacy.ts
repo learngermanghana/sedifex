@@ -23,7 +23,7 @@ export const previewBookingPrivacy = functions.https.onCall(async (raw: unknown,
   if (!identifier(args.storeId)) throw new functions.https.HttpsError('invalid-argument', 'Store required.')
   const storeId = args.storeId
   const uid = await requireOwner(storeId, context)
-  const audit = db.collection('stores').doc(storeId).collection('privacyPreviewAudit')
+  const audit = db.collection('chatgpt_privacy_audit').doc(storeId).collection('runs')
   if (args.action === 'history') {
     const history = await audit.orderBy('createdAt', 'desc').limit(10).get()
     return { history: history.docs.map(doc => {
