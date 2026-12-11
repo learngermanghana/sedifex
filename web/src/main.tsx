@@ -48,6 +48,7 @@ import SettlementReport from './pages/reports/SettlementReport'
 import Logi from './pages/Logi'
 import Onboarding from './pages/Onboarding'
 import CleanAccountOverview from './pages/CleanAccountOverview'
+import BookingPrivacyPage from './pages/BookingPrivacyPage'
 import PaymentSettlement from './pages/PaymentSettlement'
 import BulkMessaging from './pages/BulkMessaging'
 import BulkEmail from './pages/BulkEmail'
@@ -195,6 +196,7 @@ const router = createBrowserRouter(isBookingHost ? [
       { path: 'staff', element: <StaffManagement /> },
       { path: 'account', element: <CleanAccountOverview /> },
       { path: 'account/overview', element: <CleanAccountOverview /> },
+      { path: 'account/privacy', element: <BookingPrivacyPage /> },
       { path: 'public-page', element: <Navigate to="/account" replace /> },
       { path: 'website-builder', element: <Navigate to="/settings/integrations/website" replace /> },
       { path: 'promo', element: <PromoSettings /> },
