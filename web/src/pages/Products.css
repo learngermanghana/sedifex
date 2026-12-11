@@ -626,11 +626,6 @@
   resize: vertical;
 }
 
-.field__hint {
-  font-size: 12px;
-  color: #6b7280;
-}
-
 /* -------- Buttons / statuses ---------- */
 
 .products-page__submit {

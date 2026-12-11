@@ -24,12 +24,12 @@
   font-size: clamp(24px, 3vw, 30px);
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: #1e293b;
+  color: var(--light-text);
 }
 
 .page__subtitle {
   margin: 4px 0 0;
-  color: #64748b;
+  color: var(--light-text-muted);
   font-size: 15px;
   max-width: 56ch;
 }
@@ -41,7 +41,8 @@
 }
 
 .card {
-  background: #ffffff;
+  background: var(--light-surface);
+  color: var(--light-text);
   border-radius: 20px;
   border: 1px solid #e2e8f0;
   box-shadow: 0 24px 60px -40px rgba(15, 23, 42, 0.45);
@@ -58,12 +59,12 @@
   margin: 0;
   font-size: 18px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--light-text);
 }
 
 .card__subtitle {
   margin: 0;
-  color: #64748b;
+  color: var(--light-text-muted);
   font-size: 14px;
 }
 
@@ -75,12 +76,13 @@
 .field__label {
   font-size: 13px;
   font-weight: 600;
-  color: #475569;
+  color: var(--light-text-secondary);
 }
 
 .field__hint {
   font-size: 13px;
-  color: #94a3b8;
+  line-height: 1.5;
+  color: var(--light-text-muted);
 }
 
 .button {
@@ -169,6 +171,8 @@
 
 .table {
   width: 100%;
+  font-size: 14px;
+  line-height: 1.5;
   border-collapse: collapse;
   min-width: 640px;
 }
@@ -176,9 +180,9 @@
 .table thead {
   background: #f1f5f9;
   text-transform: uppercase;
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  color: #64748b;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  color: var(--light-text-muted);
 }
 
 .table th,
@@ -285,7 +289,7 @@
 .empty-state {
   padding: 48px 24px;
   text-align: center;
-  color: #64748b;
+  color: var(--light-text-muted);
   display: grid;
   gap: 12px;
 }
@@ -294,7 +298,7 @@
   margin: 0;
   font-size: 18px;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--light-text);
 }
 
 .feedback {
@@ -313,7 +317,8 @@
 }
 
 .modal {
-  background: #ffffff;
+  background: var(--light-surface);
+  color: var(--light-text);
   border-radius: 20px;
   width: min(480px, 100%);
   padding: 24px;
@@ -331,7 +336,7 @@
 
 .modal__message {
   margin: 0;
-  color: #4b5563;
+  color: var(--light-text-muted);
   font-size: 14px;
 }
 
@@ -351,9 +356,7 @@
   }
 }
 
-/* Expenses page contrast adjustments */
-.expenses-page .page__subtitle,
-.expenses-page .card__subtitle,
-.expenses-page .form__hint {
-  color: #334155;
+
+.workspace-muted {
+  color: var(--light-text-muted);
 }

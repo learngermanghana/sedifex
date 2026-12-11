@@ -75,7 +75,7 @@
 }
 
 .support-launcher__hint {
-  color: #94a3b8;
+  color: var(--light-text-muted);
   font-size: 13px;
 }
 

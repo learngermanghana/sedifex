@@ -154,7 +154,7 @@
 }
 
 .store-sms-notifications__copy small {
-  color: #94a3b8;
+  color: var(--light-text-muted);
   font-size: 11px;
 }
 

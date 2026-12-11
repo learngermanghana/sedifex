@@ -12,7 +12,7 @@
 
 .data-table__column-hint {
   font-size: 13px;
-  color: #64748b;
+  color: var(--light-text-muted);
   background: #f8fafc;
   border: 1px dashed #e2e8f0;
   padding: 10px 12px;
@@ -24,11 +24,12 @@
   align-items: center;
   gap: 6px;
   font-size: 14px;
-  color: #0f172a;
+  color: var(--light-text);
 }
 
 .data-table__table-wrapper {
-  background: #ffffff;
+  background: var(--light-surface);
+  color: var(--light-text);
   border: 1px solid #e2e8f0;
   border-radius: 18px;
   box-shadow: 0 24px 60px -42px rgba(15, 23, 42, 0.4);
@@ -92,7 +93,7 @@
 .data-table__empty {
   padding: 24px;
   text-align: center;
-  color: #475569;
+  color: var(--light-text-muted);
 }
 
 .data-table__pagination {
@@ -100,7 +101,7 @@
   justify-content: space-between;
   align-items: center;
   gap: 10px;
-  color: #334155;
+  color: var(--light-text-secondary);
 }
 
 .data-table__pagination-controls {
@@ -111,7 +112,7 @@
 
 .data-table__page-indicator {
   font-weight: 600;
-  color: #0f172a;
+  color: var(--light-text);
 }
 
 .data-table__virtual-outer {

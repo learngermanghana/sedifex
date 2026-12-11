@@ -115,7 +115,7 @@
   font-size: 13px;
   text-transform: uppercase;
   letter-spacing: 0.12em;
-  color: #94a3b8;
+  color: var(--light-text-muted);
 }
 
 .bulk-messaging-page__summary-value {
@@ -312,7 +312,8 @@
 }
 
 .bulk-messaging-page__textarea::placeholder {
-  color: #94a3b8;
+  color: var(--light-text-muted);
+  -webkit-text-fill-color: currentColor;
 }
 
 .bulk-messaging-page__hint {
@@ -530,7 +531,7 @@
 }
 
 .bulk-messaging-page__buy-credits-price small {
-  color: #94a3b8;
+  color: var(--light-text-muted);
   font-size: 10px;
   font-weight: 600;
 }
@@ -551,14 +552,14 @@
 
 .bulk-messaging-page__buy-credits-option:disabled .bulk-messaging-page__buy-credits-cta {
   background: #f1f5f9;
-  color: #94a3b8;
+  color: #64748b;
 }
 
 .bulk-messaging-page__buy-credits-note {
   margin: 0;
   font-size: 12px;
   line-height: 1.5;
-  color: #94a3b8;
+  color: var(--light-text-muted);
 }
 
 @media (max-width: 960px) {
