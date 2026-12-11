@@ -1,11 +1,6 @@
 import './LegalPage.css'
 
 export default function PrivacyPage() {
-  const today = new Date().toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
 
   return (
     <main className="legal-page">
@@ -16,7 +11,7 @@ export default function PrivacyPage() {
 
       <h1 className="mb-2 text-3xl font-bold text-slate-900">Privacy Policy</h1>
 
-      <p className="mb-8 text-sm text-slate-500">Last updated: {today}</p>
+      <p className="mb-8 text-sm text-slate-500">Last updated: 11 December 2026</p>
 
       <p className="text-sm text-slate-500">
         This Privacy Policy explains how <strong>Sedifex — Inventory &amp; POS</strong>
@@ -27,9 +22,7 @@ export default function PrivacyPage() {
       </p>
 
       <p className="mt-4 rounded-md bg-slate-50 p-3 text-xs text-slate-500">
-        This document is provided for information purposes only and does not
-        constitute legal advice. As your business grows or your use of Sedifex
-        becomes more complex, you should consult a qualified lawyer.
+        This policy also covers the Sedifex Business integration in ChatGPT and customer bookings made through Sedifex or participating businesses.
       </p>
 
       {/* ------------------------- SECTION 1 ------------------------- */}
@@ -39,7 +32,7 @@ export default function PrivacyPage() {
           This policy covers merchants, store owners, team members and any users
           who create or access a Sedifex workspace, as well as visitors to our
           websites (including subdomains such as <code>stores.sedifex.com</code>{" "}
-          and <code>blog.sedifex.com</code>).
+          and <code>blog.sedifex.com</code>), booking customers (including on <code>book.sedifex.com</code> and participating business websites), and customers and merchants using Sedifex Business in ChatGPT.
         </p>
       </section>
 
@@ -56,6 +49,22 @@ export default function PrivacyPage() {
           <li>
             <strong>Business information</strong> – store profile, opening hours,
             products, sales activity and team accounts.
+          </li>
+          <li>
+            <strong>Booking customer information</strong> – name, email address, phone number,
+            selected business and service, booking reference, date, time and timezone,
+            quantity, booking and payment status, optional notes and cancellation or
+            rescheduling requests. We receive this information from customers, merchants,
+            connected booking websites and the Sedifex Business integration in ChatGPT.
+            Notes are optional; provide only information needed for the appointment.
+            Do not include passwords, card details, medical information or other sensitive
+            personal information in notes.
+          </li>
+          <li>
+            <strong>ChatGPT connection information</strong> – account identifiers,
+            authorized OAuth scopes, authorization session and token records, booking
+            ownership links, request identifiers and information used to prevent
+            duplicate requests and abuse.
           </li>
           <li>
             <strong>Payment information</strong> – handled by third-party
@@ -85,6 +94,16 @@ export default function PrivacyPage() {
         <ul>
           <li>Provide, maintain and improve the Sedifex platform.</li>
           <li>Manage workspaces, accounts and permissions.</li>
+          <li>
+            Use booking customer contact details to create and identify appointments,
+            send confirmations, reminders and updates, manage cancellations and
+            rescheduling, and resolve booking or payment issues. Optional notes
+            communicate relevant appointment requirements to the selected business.
+          </li>
+          <li>
+            Authenticate ChatGPT users, enforce store and booking access permissions,
+            prevent duplicate actions and protect the integration from misuse.
+          </li>
           <li>Process subscription payments and send billing notices.</li>
           <li>Secure the platform and detect abuse.</li>
           <li>Send product updates and support communications.</li>
@@ -129,6 +148,37 @@ export default function PrivacyPage() {
             <strong>Team members you invite</strong> – according to permissions.
           </li>
           <li>
+            <strong>Booking merchants and authorized staff</strong> – the business
+            receiving or managing a booking can access its customers’ names, email
+            addresses, phone numbers, appointment details and optional notes in
+            Sedifex according to workspace permissions. These details are not published
+            in the public booking directory or intended for unrelated merchants.
+          </li>
+          <li>
+            <strong>Booking service providers</strong> – cloud hosting and database
+            providers, payment processors, email or SMS delivery services and merchant-
+            configured integrations (such as Google Sheets through Apps Script) may
+            receive booking information needed for the enabled service and may hold
+            copies. Authorized Sedifex support and administration personnel may access
+            information as needed for support, security or operation of the service.
+          </li>
+          <li>
+            <strong>OpenAI / ChatGPT</strong> – when you connect Sedifex Business
+            and request a tool action, information needed for that action is exchanged
+            with ChatGPT. The <code>list_store_bookings</code> tool returns booking
+            customers’ names, email addresses and phone numbers to authenticated
+            merchants who own the selected store, along with appointment and
+            payment-status information. It requires the merchant-bookings:read
+            permission. The <code>get_store_booking</code> tool also returns contact
+            details for an individual booking in the merchant’s own store. Booking
+            creation sends the customer’s supplied contact details and optional notes
+            to Sedifex. Customer booking access through ChatGPT is limited to the
+            connected customer’s own ChatGPT-created bookings. OpenAI processes
+            information exchanged with ChatGPT under its own
+            {' '}<a href="https://openai.com/policies/privacy-policy/">privacy policy</a>{' '}
+            and applicable account settings.
+          </li>
+          <li>
             <strong>Legal authorities</strong> – where required by law.</li>
           <li>
             <strong>Business transfers</strong> – during mergers or acquisitions.
@@ -142,11 +192,34 @@ export default function PrivacyPage() {
         <ul>
           <li>We store data in secure cloud infrastructure.</li>
           <li>
-            Data is kept while your account is active or as required by law.
+            Account and business records are retained while the account is active
+            and afterwards where necessary for outstanding obligations, disputes or
+            legal requirements.
           </li>
           <li>
-            Upon deletion requests, we remove or anonymise data except where legally
-            required to retain it.
+            Booking customers’ names, email addresses, phone numbers, optional notes
+            and appointment details are retained from booking creation through
+            completion or cancellation and remain in booking history until the
+            relevant records are deleted or a verified deletion request is fulfilled.
+            Completion or cancellation does not automatically erase these records.
+            There is currently no fixed automatic expiry period for booking contact
+            details or notes; without deletion they may remain in booking history
+            indefinitely. Records needed for outstanding payments, disputes or legal
+            recordkeeping may be retained until the applicable obligation ends.
+          </li>
+          <li>
+            ChatGPT access tokens expire after 15 minutes and authorization sessions
+            have a maximum duration of 30 days. Expiration or revocation ends
+            authorization, not the booking history. Credential expiry is distinct
+            from physical deletion of connection, booking identity and request
+            records, which currently have no guaranteed fixed automatic deletion interval.
+          </li>
+          <li>
+            On a verified deletion request, we review relevant booking records
+            (including store records and central copies), contact details and notes,
+            and remove or anonymise information that no longer needs to be retained.
+            Copies held by merchants, their configured integrations or independent
+            service providers may require a separate request to those recipients.
           </li>
         </ul>
       </section>
@@ -173,6 +246,26 @@ export default function PrivacyPage() {
         <p>You may:</p>
         <ul>
           <li>Update account info inside the app.</li>
+          <li>
+            Request access to, correction or deletion of booking contact details
+            and optional notes by contacting the booking business or
+            {' '}<a href="mailto:info@sedifex.com">info@sedifex.com</a>.
+            Include your booking reference and business name if available, but
+            do not send passwords or card details. We may verify your identity
+            and coordinate with the merchant before acting on the request.
+          </li>
+          <li>
+            Leave optional booking notes blank. Merchants can review their bookings
+            and delete eligible records in the dashboard, subject to payment and
+            recordkeeping restrictions.
+          </li>
+          <li>
+            Disconnect Sedifex Business in ChatGPT to stop future access through
+            that connection. You may also request revocation of the Sedifex
+            authorization through support. Disconnecting does not delete existing
+            bookings or information already exchanged with ChatGPT; use the relevant
+            deletion controls or contact the relevant provider for those records.
+          </li>
           <li>Unsubscribe from marketing emails.</li>
           <li>
             Contact us to request correction or deletion of data you cannot manage
