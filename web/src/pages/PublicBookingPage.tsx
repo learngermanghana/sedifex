@@ -25,6 +25,7 @@ export default function PublicBookingPage() {
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [slotId, setSlotId] = useState('')
   const [service, setService] = useState('')
+  const [serviceQuery, setServiceQuery] = useState('')
   const [step, setStep] = useState<1 | 2 | 3>(1)
   const [bookingDate, setBookingDate] = useState('')
   const [bookingTime, setBookingTime] = useState('')
@@ -44,6 +45,7 @@ export default function PublicBookingPage() {
     setCatalog(null)
     setSlotId('')
     setService('')
+    setServiceQuery('')
     setSaved(null)
     setStep(1)
     setBookingDate('')
@@ -103,6 +105,12 @@ export default function PublicBookingPage() {
   const services = Array.from(new Set(catalog?.offers.map(slot => slot.name) || []))
   const directServices = catalog?.directServices || []
   const hasOffers = Boolean(catalog?.offers.length || directServices.length)
+  const query = serviceQuery.trim().toLowerCase()
+  const matchesQuery = (text: string) => text.toLowerCase().includes(query)
+  const matchingDirectServices = directServices.filter(item =>
+    matchesQuery(item.name) || matchesQuery(item.description || ''),
+  )
+  const matchingScheduledServices = services.filter(matchesQuery)
   const selectedDirect = directServices.find(item => service === `direct:${item.id}`)
   const visibleSlots = catalog?.offers.filter(slot => `scheduled:${slot.name}` === service) || []
   const chosen = selectedDirect || visibleSlots.find(slot => slot.id === slotId)
@@ -131,7 +139,7 @@ export default function PublicBookingPage() {
     {phone && <a className="sbp-secondary" href={`tel:${phone}`}>Call the business</a>}
   </div>
   return (
-    <main className="sbp-root">
+    <main className="public-light-page sbp-root">
       <header className="sbp-header">
         <a className="sbp-brand" href={backUrl}>Sedifex <span>Book</span></a>
         <div className="sbp-header-actions"><a className="sbp-back" href={backUrl}>← Find another business</a><button type="button" className="sbp-secondary" onClick={() => void shareBooking()}>Share booking link</button></div>
@@ -142,7 +150,7 @@ export default function PublicBookingPage() {
         </div>
         <div>
           <p className="sbp-eyebrow">SERVICE BOOKING</p>
-          <h1>{catalog ? catalog.name : 'Book a service'}</h1>
+          <h1 className="sbp-business-name">{catalog ? catalog.name : 'Book a service'}</h1>
           <p>{catalog ? 'Choose a service, select an appointment and complete your booking.' : 'Find and book your service.'}</p>
         </div>
       </div>
@@ -162,11 +170,25 @@ export default function PublicBookingPage() {
           <form className="sbp-form" onSubmit={event => void submit(event)}>
             <nav className="sbp-progress" aria-label="Booking progress">{(['Service','Appointment','Your details'] as const).map((label,index) => <span key={label} aria-current={step === index+1 ? 'step' : undefined} className={step >= index+1 ? 'sbp-progress-active' : ''}>{index+1}. {label}</span>)}</nav>
             {step === 1 && <>
-            <div ref={headingRef} tabIndex={-1} className="sbp-section-heading"><span>1</span><h2>Choose a service</h2></div>
-            <div className="sbp-service-grid" role="group" aria-label="Available services">
-              {directServices.map(item => <button type="button" className="sbp-service-card" aria-pressed={service === `direct:${item.id}`} key={item.id} onClick={() => selectService(`direct:${item.id}`)}><strong>{item.name}</strong><span>{amount(item)}</span>{item.description && <small>{item.description}</small>}</button>)}
-              {services.map(name => <button type="button" className="sbp-service-card" aria-pressed={service === `scheduled:${name}`} key={name} onClick={() => selectService(`scheduled:${name}`)}><strong>{name}</strong><span>Choose an available time</span></button>)}
-            </div>
+              <div ref={headingRef} tabIndex={-1} className="sbp-section-heading"><span>1</span><h2>Choose a service</h2></div>
+              <label>
+                Search services
+                <input
+                  className="sbp-search"
+                  type="search"
+                  value={serviceQuery}
+                  onChange={event => setServiceQuery(event.target.value)}
+                  placeholder="Search by service name"
+                />
+              </label>
+              {matchingDirectServices.length === 0 && matchingScheduledServices.length === 0 ? (
+                <p className="sbp-search-empty" role="status">No services match your search.</p>
+              ) : (
+                <div className="sbp-service-grid" role="group" aria-label="Available services">
+                  {matchingDirectServices.map(item => <button type="button" className="sbp-service-card" aria-pressed={service === `direct:${item.id}`} key={item.id} onClick={() => selectService(`direct:${item.id}`)}><strong>{item.name}</strong><span>{amount(item)}</span>{item.description && <small>{item.description}</small>}</button>)}
+                  {matchingScheduledServices.map(name => <button type="button" className="sbp-service-card" aria-pressed={service === `scheduled:${name}`} key={name} onClick={() => selectService(`scheduled:${name}`)}><strong>{name}</strong><span>Choose an available time</span></button>)}
+                </div>
+              )}
             </>}
             {step === 2 && <>
             <button className="sbp-text-button sbp-edit" type="button" onClick={() => changeStep(1)}>← Change service</button>

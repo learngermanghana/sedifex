@@ -9,6 +9,15 @@
   width: min(100%, 76ch);
 }
 
+.legal-page__secondary {
+  color: var(--public-light-muted);
+}
+
+.legal-page__content a {
+  color: #5b21b6;
+  text-decoration: underline;
+}
+
 @media (max-width: 640px) {
   .legal-page {
     padding: 1.5rem 1rem 2.5rem;

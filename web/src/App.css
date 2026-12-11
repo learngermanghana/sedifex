@@ -42,6 +42,17 @@ body {
   color: var(--color-text-primary);
 }
 
+
+.public-light-page {
+  --public-light-text: #0f172a;
+  --public-light-muted: #475569;
+  --public-light-surface: #ffffff;
+  min-height: 100dvh;
+  color-scheme: light;
+  background-color: var(--public-light-surface);
+  color: var(--public-light-text);
+}
+
 .app {
   position: relative;
   flex: 1;

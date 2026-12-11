@@ -8,21 +8,21 @@ export default function TermsPage() {
   })
 
   return (
-    <main className="legal-page">
+    <main className="public-light-page legal-page">
       <article className="legal-page__content prose prose-slate mx-auto max-w-3xl px-4 py-12">
         <p className="text-sm font-semibold uppercase tracking-wide text-violet-600">Legal</p>
 
-        <h1 className="mb-2 text-3xl font-bold text-slate-900">Terms of Service</h1>
+        <h1 className="mb-2 text-3xl font-bold">Terms of Service</h1>
 
-        <p className="mb-8 text-sm text-slate-500">Last updated: {today}</p>
+        <p className="mb-8 text-sm legal-page__secondary">Last updated: {today}</p>
 
-        <p className="text-sm text-slate-500">
+        <p className="text-sm legal-page__secondary">
           These Terms of Service (&quot;Terms&quot;) govern your use of <strong>Sedifex — Inventory &amp; POS</strong>,
           Sedifex checkout links, public business pages, website integrations, and related services
           operated by <strong>Learn Language Education Academy</strong>.
         </p>
 
-        <p className="mt-4 rounded-md bg-slate-50 p-3 text-xs text-slate-500">
+        <p className="mt-4 rounded-md bg-slate-50 p-3 text-xs legal-page__secondary">
           This document is provided for general information and does not constitute legal advice.
           If your business has specific compliance requirements, consult a qualified legal adviser.
         </p>
