@@ -25,6 +25,18 @@ const denied = async (p: Promise<unknown>) => expect(p).rejects.toMatchObject({ 
       }
       await denied(getDoc(doc(owner.db, 'chatgpt_booking_accounts', owner.uid, 'bookings', 'forged')))
       await denied(setDoc(doc(owner.db, 'chatgpt_booking_accounts', owner.uid, 'bookings', 'forged'), { storeId, uid: owner.uid }))
+      const audit = doc(owner.db, 'chatgpt_privacy_audit', storeId, 'runs', 'forged')
+      await denied(getDoc(audit)); await denied(setDoc(audit, { scanned: 10 }))
+      for (const path of [['integrationOrders', 'root-order-' + owner.uid], ['stores', storeId, 'integrationOrders', 'nested-order-' + owner.uid]]) {
+        const ref = doc(owner.db, path[0], ...path.slice(1)), external = doc(outsider.db, path[0], ...path.slice(1))
+        await setDoc(ref, { storeId, reference: 'test-order', customer: { name: 'Test' }, recordType: 'service_booking' })
+        await getDoc(ref)
+        await denied(getDoc(external))
+        await denied(updateDoc(external, { status: 'cancelled' }))
+        await denied(deleteDoc(external))
+        await denied(updateDoc(ref, { storeId: outsider.uid }))
+        await deleteDoc(ref)
+      }
       const blog = doc(owner.db, 'blogPosts', 'blog-' + owner.uid)
       await setDoc(blog, { storeId, title: 'Test', status: 'draft' })
       await denied(getDoc(doc(outsider.db, 'blogPosts', blog.id)))
