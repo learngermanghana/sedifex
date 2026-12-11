@@ -1,3 +1,5 @@
+import './LegalPage.css'
+
 export default function RefundPage() {
   const today = new Date().toLocaleDateString(undefined, {
     year: "numeric",
@@ -6,18 +8,19 @@ export default function RefundPage() {
   });
 
   return (
-    <main className="prose prose-slate mx-auto max-w-3xl px-4 py-12">
+    <main className="public-light-page legal-page">
+      <article className="legal-page__content prose prose-slate mx-auto max-w-3xl px-4 py-12">
       <p className="text-sm font-semibold uppercase tracking-wide text-violet-600">
         Legal
       </p>
 
-      <h1 className="mb-2 text-3xl font-bold text-slate-900">
+      <h1 className="mb-2 text-3xl font-bold">
         Subscription, Payment &amp; Refund Policy
       </h1>
 
-      <p className="mb-8 text-sm text-slate-500">Last updated: {today}</p>
+      <p className="mb-8 text-sm legal-page__secondary">Last updated: {today}</p>
 
-      <p className="text-sm text-slate-500">
+      <p className="text-sm legal-page__secondary">
         This Subscription, Payment &amp; Refund Policy explains how billing,
         renewals, Sedifex payment processing and refunds work for your use of{" "}
         <strong>Sedifex</strong>, the POS, inventory, booking, website
@@ -25,7 +28,7 @@ export default function RefundPage() {
         <strong>Learn Language Education Academy</strong>.
       </p>
 
-      <p className="mt-4 rounded-md bg-slate-50 p-3 text-xs text-slate-500">
+      <p className="mt-4 rounded-md bg-slate-50 p-3 text-xs legal-page__secondary">
         This policy is intended as a clear explanation of how payments work for
         Sedifex. It may not cover every situation under local law in every
         country. If you need specific legal advice, please consult a qualified
@@ -279,6 +282,7 @@ export default function RefundPage() {
           </li>
         </ul>
       </section>
+      </article>
     </main>
   );
 }

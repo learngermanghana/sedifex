@@ -1,3 +1,5 @@
+import './LegalPage.css'
+
 export default function ReturnPolicyPage() {
   const today = new Date().toLocaleDateString(undefined, {
     year: 'numeric',
@@ -6,12 +8,13 @@ export default function ReturnPolicyPage() {
   })
 
   return (
-    <main className="prose prose-slate mx-auto max-w-3xl px-4 py-12">
+    <main className="public-light-page legal-page">
+      <article className="legal-page__content prose prose-slate mx-auto max-w-3xl px-4 py-12">
       <p className="text-sm font-semibold uppercase tracking-wide text-violet-600">Policy</p>
 
-      <h1 className="mb-2 text-3xl font-bold text-slate-900">Sedifex Return &amp; Exchange Policy</h1>
+      <h1 className="mb-2 text-3xl font-bold">Sedifex Return &amp; Exchange Policy</h1>
 
-      <p className="mb-8 text-sm text-slate-500">Last updated: {today}</p>
+      <p className="mb-8 text-sm legal-page__secondary">Last updated: {today}</p>
 
       <p>
         This page is a return-policy template for stores that use <strong>Sedifex</strong>. Sedifex
@@ -54,6 +57,7 @@ export default function ReturnPolicyPage() {
           using the details on their Sedifex public store page.
         </p>
       </section>
+      </article>
     </main>
   )
 }

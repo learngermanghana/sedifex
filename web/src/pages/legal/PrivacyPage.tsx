@@ -3,17 +3,17 @@ import './LegalPage.css'
 export default function PrivacyPage() {
 
   return (
-    <main className="legal-page">
+    <main className="public-light-page legal-page">
       <article className="legal-page__content prose prose-slate mx-auto max-w-3xl px-4 py-12">
       <p className="text-sm font-semibold uppercase tracking-wide text-violet-600">
         Legal
       </p>
 
-      <h1 className="mb-2 text-3xl font-bold text-slate-900">Privacy Policy</h1>
+      <h1 className="mb-2 text-3xl font-bold">Privacy Policy</h1>
 
-      <p className="mb-8 text-sm text-slate-500">Last updated: 11 December 2026</p>
+      <p className="mb-8 text-sm legal-page__secondary">Last updated: 11 December 2026</p>
 
-      <p className="text-sm text-slate-500">
+      <p className="text-sm legal-page__secondary">
         This Privacy Policy explains how <strong>Sedifex — Inventory &amp; POS</strong>
         ("Sedifex", "we", "us", or "our") collects, uses and protects information
         in connection with the Sedifex app and related services available at
@@ -21,7 +21,7 @@ export default function PrivacyPage() {
         <strong> Learn Language Education Academy</strong>.
       </p>
 
-      <p className="mt-4 rounded-md bg-slate-50 p-3 text-xs text-slate-500">
+      <p className="mt-4 rounded-md bg-slate-50 p-3 text-xs legal-page__secondary">
         This policy also covers the Sedifex Business integration in ChatGPT and customer bookings made through Sedifex or participating businesses.
       </p>
 

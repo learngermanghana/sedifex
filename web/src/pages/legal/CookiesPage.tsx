@@ -1,3 +1,5 @@
+import './LegalPage.css'
+
 export default function CookiesPage() {
   const today = new Date().toLocaleDateString(undefined, {
     year: "numeric",
@@ -6,23 +8,24 @@ export default function CookiesPage() {
   });
 
   return (
-    <main className="prose prose-slate mx-auto max-w-3xl px-4 py-12">
+    <main className="public-light-page legal-page">
+      <article className="legal-page__content prose prose-slate mx-auto max-w-3xl px-4 py-12">
       <p className="text-sm font-semibold uppercase tracking-wide text-violet-600">
         Legal
       </p>
 
-      <h1 className="mb-2 text-3xl font-bold text-slate-900">Cookies Policy</h1>
+      <h1 className="mb-2 text-3xl font-bold">Cookies Policy</h1>
 
-      <p className="mb-8 text-sm text-slate-500">Last updated: {today}</p>
+      <p className="mb-8 text-sm legal-page__secondary">Last updated: {today}</p>
 
-      <p className="text-sm text-slate-500">
+      <p className="text-sm legal-page__secondary">
         This Cookies Policy explains how <strong>Sedifex</strong> (“Sedifex”,
         “we”, “us”, or “our”) uses cookies and similar technologies on our
         websites and apps, including <code>www.sedifex.com</code> and{" "}
         <code>stores.sedifex.com</code>.
       </p>
 
-      <p className="mt-4 rounded-md bg-slate-50 p-3 text-xs text-slate-500">
+      <p className="mt-4 rounded-md bg-slate-50 p-3 text-xs legal-page__secondary">
         This document is for general information only and does not constitute
         legal advice. As your business or legal requirements change, you should
         review this policy with a qualified lawyer.
@@ -189,6 +192,7 @@ export default function CookiesPage() {
           </li>
         </ul>
       </section>
+      </article>
     </main>
   );
 }
