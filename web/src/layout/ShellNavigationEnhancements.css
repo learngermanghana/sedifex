@@ -232,7 +232,7 @@
 
 /* Workspace context and navigation hierarchy. */
 .shell__nav-workspace { display: grid; gap: 5px; padding: 14px; border: 1px solid #e2e8f0; border-radius: 12px; background: #f8fafc; margin-bottom: 14px; min-width: 0; }
-.shell__nav-workspace > span { color: #64748b; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.shell__nav-workspace > span { color: var(--light-text-muted); font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .shell__nav-workspace strong { color: #0f172a; font-size: 15px; overflow-wrap: anywhere; }
 .shell__workspace-plan { display: block; color: #64748b; font-size: 11px; font-weight: 500; margin-top: 3px; }
 .shell__nav-search-tools { display: grid; gap: 8px; margin-bottom: 12px; }

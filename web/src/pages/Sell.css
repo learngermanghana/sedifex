@@ -845,7 +845,7 @@
 
 .sell-page__qr-empty,
 .sell-page__display-qr--empty {
-  color: #94a3b8;
+  color: var(--light-text-muted);
   font-size: 12px;
 }
 

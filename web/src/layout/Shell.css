@@ -1,8 +1,14 @@
 .shell {
+  --form-text: var(--light-text);
+  --form-muted: var(--light-text-muted);
+  --form-link: var(--light-link);
+  --form-surface: var(--light-surface);
+  --form-disabled-surface: #f1f5f9;
+  color-scheme: light;
   font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   background: #f8fafc;
   min-height: 100vh;
-  color: #0f172a;
+  color: var(--light-text);
 }
 
 body.shell--menu-open {
@@ -119,7 +125,7 @@ body.shell--menu-open {
 }
 
 .shell__billing-message {
-  color: #334155;
+  color: var(--light-text-secondary);
 }
 
 .shell__billing-actions {
@@ -143,7 +149,7 @@ body.shell--menu-open {
 
 .shell__tagline {
   font-size: 13px;
-  color: #64748b;
+  color: var(--light-text-muted);
   font-weight: 500;
 }
 
@@ -205,7 +211,7 @@ body.shell--menu-open {
   border: 0;
   background: transparent;
   padding: 2px 4px;
-  color: #64748b;
+  color: var(--light-text-muted);
   font: inherit;
   font-size: 11px;
   font-weight: 800;
@@ -268,19 +274,19 @@ body.shell--menu-open {
 }
 
 .shell__workspace-label {
-  color: #64748b;
+  color: var(--light-text-muted);
   font-weight: 700;
   letter-spacing: 0.01em;
 }
 
 .shell__workspace-name {
-  color: #0f172a;
+  color: var(--light-text);
 }
 
 .shell__workspace-switch-hint {
   margin: 0;
   font-size: 12px;
-  color: #64748b;
+  color: var(--light-text-muted);
 }
 
 .shell__nav-link {
@@ -293,7 +299,7 @@ body.shell--menu-open {
   text-decoration: none;
   font-size: 14px;
   font-weight: 500;
-  color: #334155;
+  color: var(--light-text-secondary);
   background: transparent;
   border: 1px solid transparent;
   box-shadow: none;
@@ -318,7 +324,7 @@ body.shell--menu-open {
 
 .shell__nav-link--sub {
   background: #f8fafc;
-  color: #334155;
+  color: var(--light-text-secondary);
   border-color: #e2e8f0;
   margin-left: 4px;
   font-size: 13px;
@@ -369,7 +375,7 @@ body.shell--menu-open {
 
 .shell__create-menu-label {
   padding: 6px 8px 4px;
-  color: #64748b;
+  color: var(--light-text-muted);
   font-size: 11px;
   font-weight: 800;
   letter-spacing: .06em;
@@ -379,7 +385,7 @@ body.shell--menu-open {
 .shell__create-menu-link {
   border-radius: 9px;
   padding: 9px 10px;
-  color: #0f172a;
+  color: var(--light-text);
   text-decoration: none;
   font-size: 13px;
   font-weight: 750;
@@ -429,7 +435,7 @@ body.shell--menu-open {
   border-radius: 999px;
   padding: 6px 10px;
   background: #ffffff;
-  color: #0f172a;
+  color: var(--light-text);
   font-size: 13px;
   font-weight: 600;
 }
@@ -513,7 +519,7 @@ body.shell--menu-open {
 .shell select,
 .shell textarea {
   font: inherit;
-  color: #0f172a;
+  color: var(--light-text);
   padding: 10px 12px;
   border-radius: 12px;
   border: 1px solid #cbd5f5;
@@ -521,9 +527,9 @@ body.shell--menu-open {
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-
-.shell label {
-  color: #0f172a;
+.shell :where(input, textarea)::placeholder {
+  color: var(--light-text-muted);
+  opacity: 1;
 }
 
 .shell input:focus,
@@ -537,7 +543,7 @@ body.shell--menu-open {
 .shell fieldset:disabled input,
 .shell fieldset:disabled select,
 .shell fieldset:disabled textarea {
-  color: #334155;
+  color: var(--light-text-secondary);
 }
 
 .shell button {

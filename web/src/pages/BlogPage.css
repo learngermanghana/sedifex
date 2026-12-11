@@ -74,7 +74,7 @@
 .blog-post-item__title { margin: 0; font-size: 16px; }
 .blog-post-item__meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: #64748b; font-size: 12px; }
 .blog-post-item__actions { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
-.blog-post-item__slug { color: #94a3b8; }
+.blog-post-item__slug { color: var(--light-text-muted); }
 
 .blog-status-badge {
   font-size: 11px;

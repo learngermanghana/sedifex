@@ -5,6 +5,11 @@
   line-height: 1.5;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
+  --light-text: #0f172a;
+  --light-text-secondary: #334155;
+  --light-text-muted: #475569;
+  --light-surface: #ffffff;
+  --light-link: #4338ca;
   --color-text-primary: #e2e8f0;
   --color-text-secondary: #cbd5f5;
   --color-text-muted: #94a3b8;
@@ -44,9 +49,9 @@ body {
 
 
 .public-light-page {
-  --public-light-text: #0f172a;
-  --public-light-muted: #475569;
-  --public-light-surface: #ffffff;
+  --public-light-text: var(--light-text);
+  --public-light-muted: var(--light-text-muted);
+  --public-light-surface: var(--light-surface);
   min-height: 100dvh;
   color-scheme: light;
   background-color: var(--public-light-surface);
@@ -345,12 +350,13 @@ body {
 }
 
 .form__hint {
-  color: var(--color-text-muted);
+  color: var(--form-muted, var(--color-text-muted));
   font-size: 14px;
+  line-height: 1.5;
 }
 
 .form__link {
-  color: var(--color-accent-start);
+  color: var(--form-link, var(--color-accent-start));
   font-weight: 800;
   text-decoration: none;
 }
@@ -361,7 +367,7 @@ body {
   list-style: none;
   display: grid;
   gap: 6px;
-  color: var(--color-text-muted);
+  color: var(--form-muted, var(--color-text-muted));
   font-size: 13px;
 }
 
@@ -391,7 +397,6 @@ body {
 
 label {
   font-weight: 700;
-  color: var(--color-text-secondary);
   font-size: 14px;
 }
 
@@ -408,8 +413,8 @@ label {
   border-radius: 16px;
   border: 1px solid rgba(148, 163, 184, 0.45);
   font-size: 15px;
-  background: rgba(15, 23, 42, 0.88);
-  color: var(--color-text-primary);
+  background: var(--form-surface, rgba(15, 23, 42, 0.88));
+  color: var(--form-text, var(--color-text-primary));
   transition: border 160ms ease, box-shadow 160ms ease, transform 160ms ease;
   backdrop-filter: blur(8px);
 }
@@ -420,7 +425,7 @@ label {
 
 .form input::placeholder,
 .form textarea::placeholder {
-  color: rgba(148, 163, 184, 0.68);
+  color: var(--form-muted, var(--color-text-muted));
   opacity: 1;
 }
 
@@ -436,8 +441,8 @@ label {
 .form input[disabled],
 .form textarea[disabled],
 .form select[disabled] {
-  background-color: rgba(15, 23, 42, 0.35);
-  color: rgba(148, 163, 184, 0.6);
+  background-color: var(--form-disabled-surface, rgba(15, 23, 42, 0.35));
+  color: var(--form-muted, var(--color-text-muted));
 }
 
 .primary-button,
@@ -453,7 +458,7 @@ label {
 
 .primary-button {
   border: none;
-  background: linear-gradient(135deg, var(--color-accent-start) 0%, var(--color-accent-end) 100%);
+  background: linear-gradient(135deg, #0369a1, #6d28d9);
   color: #f8fafc;
   box-shadow: 0 18px 34px -18px rgba(79, 70, 229, 0.75);
 }
