@@ -12,6 +12,7 @@ export function appointmentPolicy(value: unknown, serviceId = '') {
   const start = minutes(a.start), end = minutes(a.end)
   return {
     strict: raw.preventDoubleBooking === true,
+    enforce: raw.enforceWebsiteAvailability === true || raw.preventDoubleBooking === true,
     days: Array.isArray(a.days) ? a.days.filter(d => Number.isInteger(d) && d >= 0 && d <= 6) as number[] : defaults.days,
     start: start >= 0 && end > start ? String(a.start) : defaults.start,
     end: start >= 0 && end > start ? String(a.end) : defaults.end,
