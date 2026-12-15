@@ -50,7 +50,6 @@ import Onboarding from './pages/Onboarding'
 import CleanAccountOverview from './pages/CleanAccountOverview'
 import BookingPrivacyPage from './pages/BookingPrivacyPage'
 import PaymentSettlement from './pages/PaymentSettlement'
-import BulkMessaging from './pages/BulkMessaging'
 import BulkEmail from './pages/BulkEmail'
 import StaffManagement from './pages/StaffManagement'
 import { BillingVerifyPage } from './pages/BillingVerifyPage'
@@ -177,7 +176,7 @@ const router = createBrowserRouter(isBookingHost ? [
       { path: 'volunteers', element: <VolunteerApplications /> },
       { path: 'support-requests', element: <SupportRequests /> },
       { path: 'data-transfer', element: <DataTransfer /> },
-      { path: 'bulk-messaging', element: <BulkMessaging /> },
+      { path: 'bulk-messaging', element: <Navigate to="/bulk-email" replace /> },
       { path: 'bulk-email', element: <BulkEmail /> },
       { path: 'logi', element: <Logi /> },
       { path: 'sell/invoice', element: <DocumentsGenerator /> },
