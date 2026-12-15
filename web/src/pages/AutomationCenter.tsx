@@ -58,7 +58,11 @@ function Toggle({ checked, disabled, onChange, label }: { checked: boolean; disa
 }
 
 export default function AutomationCenter() {
-  const { storeId, isLoading: storeLoading, error: storeError } = useActiveStore()
+  const { storeId, isLoading, error } = useActiveStore()
+  return <AutomationWorkspace key={storeId || 'no-workspace'} storeId={storeId} storeLoading={isLoading} storeError={error} />
+}
+
+function AutomationWorkspace({storeId, storeLoading, storeError}: {storeId: string | null; storeLoading: boolean; storeError: string | null}) {
   const [state, setState] = useState<AutomationState | null>(null)
   const [draft, setDraft] = useState<AutomationSettings | null>(null)
   const [loading, setLoading] = useState(true)
