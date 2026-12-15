@@ -404,7 +404,7 @@ export default function DataTransfer() {
             '+233555123456',
             'ama@example.com',
             '1993-08-12',
-            'Prefers SMS updates',
+            'Prefers email updates',
             'vip,loyalty',
           ],
         ],
