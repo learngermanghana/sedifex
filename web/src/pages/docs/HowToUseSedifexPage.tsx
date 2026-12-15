@@ -17,7 +17,7 @@ export default function HowToUseSedifexPage() {
           <li><strong>Daily work:</strong> Dashboard, Reports, Items, Sell, Customers, and Bookings.</li>
           <li><strong>Documents, payments & expenses:</strong> Quick Pay, Invoices, Receipts, Expenses, Payments, Donor management, and Funds ledger.</li>
           <li><strong>Bookings, registration & cases:</strong> Upcoming events, Student registration, Volunteers, and Support requests.</li>
-          <li><strong>Website & marketing:</strong> Integrations, developer documentation, Blog, SMS, and Bulk email.</li>
+          <li><strong>Website & marketing:</strong> Integrations, developer documentation, Blog and Bulk email.</li>
         </ul>
       </section>
 
@@ -36,7 +36,7 @@ export default function HowToUseSedifexPage() {
         <p>
           <strong>Owner</strong>: Dashboard, Reports, Items, Sell, Quick Pay, invoices,
           receipts, expenses, customers or industry aliases, bookings, upcoming events, payments,
-          integrations, Blog, SMS, Bulk email, Donor management, Funds ledger, and Account.
+          integrations, Blog, Bulk email, Donor management, Funds ledger, and Account.
         </p>
         <p>
           <strong>Staff</strong>: Reports, Sell, Quick Pay, invoices, receipts, expenses,
