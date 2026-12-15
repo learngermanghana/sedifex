@@ -1,44 +1,38 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { getFunctions, httpsCallable } from 'firebase/functions'
-import { Link } from 'react-router-dom'
 import { app } from '../firebase'
 import { useActiveStore } from '../hooks/useActiveStore'
 import './AutomationCenter.css'
 
-type ChannelRule = { email: boolean; sms: boolean; businessEmail?: boolean; customerEmail?: boolean }
+type ChannelRule = { email: boolean; businessEmail?: boolean; customerEmail?: boolean }
 type AutomationSettings = {
   emailEnabled: boolean
-  smsEnabled: boolean
   paidBookingEmailOnly: boolean
   requireBookingConfirmation?: boolean
   channels: Record<string, ChannelRule>
 }
-type Readiness = {
-  sms: { configured: boolean; senderId: string | null; creditBalance: number }
-}
-type AutomationState = { settings: AutomationSettings; readiness: Readiness }
+type AutomationState = { settings: AutomationSettings }
 
 type Rule = {
   eventType: string
   label: string
   detail: string
   group: 'Booking' | 'Payments' | 'Reminders' | 'Follow-up'
-  smsSupported: boolean
 }
 
 const RULES: Rule[] = [
-  { eventType: 'booking.received', label: 'Booking received · payment pending', detail: 'Acknowledge the booking while payment is pending.', group: 'Booking', smsSupported: true },
-  { eventType: 'booking.confirmed', label: 'Booking confirmed', detail: 'Send confirmation after the booking is approved.', group: 'Booking', smsSupported: true },
-  { eventType: 'booking.rescheduled', label: 'Booking rescheduled', detail: 'Send the updated date and time after a schedule change.', group: 'Booking', smsSupported: true },
-  { eventType: 'booking.cancelled', label: 'Booking cancelled', detail: 'Tell the customer when a booking is cancelled.', group: 'Booking', smsSupported: true },
-  { eventType: 'booking.payment_submitted', label: 'Payment submitted', detail: 'Acknowledge payment details that are awaiting verification.', group: 'Payments', smsSupported: false },
-  { eventType: 'booking.payment_received', label: 'Partial payment received', detail: 'Confirm a recorded part-payment and remaining balance.', group: 'Payments', smsSupported: false },
-  { eventType: 'booking.payment_confirmed', label: 'Payment confirmed', detail: 'Confirm a verified payment or completed payment collection.', group: 'Payments', smsSupported: true },
-  { eventType: 'booking.payment_reminder', label: 'Payment reminder', detail: 'Remind customers with an outstanding balance.', group: 'Reminders', smsSupported: false },
-  { eventType: 'booking.reminder_3d', label: '3-day booking reminder', detail: 'Remind confirmed, paid customers three days before the booking.', group: 'Reminders', smsSupported: true },
-  { eventType: 'booking.reminder_2d', label: '2-day booking reminder', detail: 'Remind confirmed, paid customers two days before the booking.', group: 'Reminders', smsSupported: true },
-  { eventType: 'booking.reminder_1d', label: '1-day booking reminder', detail: 'Remind confirmed, paid customers the day before the booking.', group: 'Reminders', smsSupported: true },
-  { eventType: 'booking.completed', label: 'Completion thank-you', detail: 'Thank the customer after the booking is marked completed.', group: 'Follow-up', smsSupported: true },
+  { eventType: 'booking.received', label: 'Booking received · payment pending', detail: 'Acknowledge the booking while payment is pending.', group: 'Booking' },
+  { eventType: 'booking.confirmed', label: 'Booking confirmed', detail: 'Send confirmation after the booking is approved.', group: 'Booking' },
+  { eventType: 'booking.rescheduled', label: 'Booking rescheduled', detail: 'Send the updated date and time after a schedule change.', group: 'Booking' },
+  { eventType: 'booking.cancelled', label: 'Booking cancelled', detail: 'Tell the customer when a booking is cancelled.', group: 'Booking' },
+  { eventType: 'booking.payment_submitted', label: 'Payment submitted', detail: 'Acknowledge payment details that are awaiting verification.', group: 'Payments' },
+  { eventType: 'booking.payment_received', label: 'Partial payment received', detail: 'Confirm a recorded part-payment and remaining balance.', group: 'Payments' },
+  { eventType: 'booking.payment_confirmed', label: 'Payment confirmed', detail: 'Confirm a verified payment or completed payment collection.', group: 'Payments' },
+  { eventType: 'booking.payment_reminder', label: 'Payment reminder', detail: 'Remind customers with an outstanding balance.', group: 'Reminders' },
+  { eventType: 'booking.reminder_3d', label: '3-day booking reminder', detail: 'Remind confirmed, paid customers three days before the booking.', group: 'Reminders' },
+  { eventType: 'booking.reminder_2d', label: '2-day booking reminder', detail: 'Remind confirmed, paid customers two days before the booking.', group: 'Reminders' },
+  { eventType: 'booking.reminder_1d', label: '1-day booking reminder', detail: 'Remind confirmed, paid customers the day before the booking.', group: 'Reminders' },
+  { eventType: 'booking.completed', label: 'Completion thank-you', detail: 'Thank the customer after the booking is marked completed.', group: 'Follow-up' },
 ]
 
 function cloneSettings(settings: AutomationSettings): AutomationSettings {
@@ -127,11 +121,11 @@ function AutomationWorkspace({storeId, storeLoading, storeError}: {storeId: stri
     })
     setSavedMessage('')
   }
-  const updateRule = (eventType: string, channel: 'businessEmail' | 'customerEmail' | 'sms', enabled: boolean) => {
+  const updateRule = (eventType: string, channel: 'businessEmail' | 'customerEmail', enabled: boolean) => {
     setDraft(current => {
       if (!current) return current
       const next = cloneSettings(current)
-      const existing = next.channels[eventType] || { email: true, sms: false }
+      const existing = next.channels[eventType] || { email: true }
       const rule = { ...existing, businessEmail: existing.businessEmail ?? existing.email, customerEmail: existing.customerEmail ?? existing.email, [channel]: enabled }
       rule.email = rule.businessEmail || rule.customerEmail
       next.channels[eventType] = rule
@@ -170,7 +164,7 @@ function AutomationWorkspace({storeId, storeLoading, storeError}: {storeId: stri
     try {
       const callable = httpsCallable<{ storeId: string; settings: AutomationSettings }, AutomationState & { ok: boolean }>(getFunctions(app), 'saveAutomationCenterSettings')
       const response = await callable({ storeId, settings: draft })
-      const nextState = { settings: response.data.settings, readiness: response.data.readiness }
+      const nextState = { settings: response.data.settings }
       setState(nextState)
       setDraft(cloneSettings(nextState.settings))
       setSavedMessage('Automation settings saved.')
@@ -194,7 +188,6 @@ function AutomationWorkspace({storeId, storeLoading, storeError}: {storeId: stri
     return <main className="automation-page"><section className="automation-card"><h1>Automations</h1><p className="automation-error">{error || 'Automation settings are unavailable.'}</p><button className="automation-secondary" onClick={() => void load()}>Retry</button></section></main>
   }
 
-  const readiness = state.readiness
   const statusLabel = (status: string) => ({delivery_accepted: 'Accepted by sender', suppressed: 'Suppressed', delivery_failed: 'Failed', queued_no_live_sender: 'No sender configured', webhook_error: 'Delivery error', queued: 'Queued'} as Record<string, string>)[status] || status
   return (
     <main className="automation-page automation-simple">
@@ -220,7 +213,7 @@ function AutomationWorkspace({storeId, storeLoading, storeError}: {storeId: stri
         {selectedPreset === 'custom' && <div className="automation-custom">
           <div className="automation-card-heading"><strong>Enable booking emails</strong><Toggle checked={draft.emailEnabled} onChange={checked => setDraft(current => current ? {...current, emailEnabled: checked} : current)} label="Enable booking emails" /></div>
           <div className="automation-table-wrap"><table className="automation-simple-table"><thead><tr><th>Event</th><th>Business</th><th>Customer</th></tr></thead><tbody>
-            {RULES.map(rule => { const channel = draft.channels[rule.eventType] || {email: true, sms: false}; return <tr key={rule.eventType}><td>{rule.label}</td><td><Toggle checked={channel.businessEmail ?? channel.email} disabled={!draft.emailEnabled} onChange={checked => updateRule(rule.eventType, 'businessEmail', checked)} label={rule.label + ' business email'} /></td><td><Toggle checked={channel.customerEmail ?? channel.email} disabled={!draft.emailEnabled} onChange={checked => updateRule(rule.eventType, 'customerEmail', checked)} label={rule.label + ' customer email'} /></td></tr> })}
+            {RULES.map(rule => { const channel = draft.channels[rule.eventType] || {email: true}; return <tr key={rule.eventType}><td>{rule.label}</td><td><Toggle checked={channel.businessEmail ?? channel.email} disabled={!draft.emailEnabled} onChange={checked => updateRule(rule.eventType, 'businessEmail', checked)} label={rule.label + ' business email'} /></td><td><Toggle checked={channel.customerEmail ?? channel.email} disabled={!draft.emailEnabled} onChange={checked => updateRule(rule.eventType, 'customerEmail', checked)} label={rule.label + ' customer email'} /></td></tr> })}
           </tbody></table></div>
         </div>}
         <div className="automation-simple-actions">
@@ -228,13 +221,6 @@ function AutomationWorkspace({storeId, storeLoading, storeError}: {storeId: stri
           {changed && <button className="automation-secondary" disabled={saving} onClick={() => {setDraft(cloneSettings(state.settings)); setCustomSelected(false)}}>Discard</button>}
         </div>
       </section>
-      <details className="automation-card automation-disclosure">
-        <summary>SMS settings</summary>
-        <div className="automation-card-heading"><strong>Enable SMS automations</strong><Toggle checked={draft.smsEnabled} onChange={checked => setDraft(current => current ? {...current, smsEnabled: checked} : current)} label="Enable SMS automations" /></div>
-        <p>{readiness.sms.configured ? `${readiness.sms.senderId || 'Approved sender'} · ${readiness.sms.creditBalance.toLocaleString()} credits` : 'Configure an approved SMS sender before enabling SMS.'} <Link to="/bulk-messaging">Manage SMS &amp; credits</Link></p>
-        {RULES.filter(rule => rule.smsSupported).map(rule => <div key={rule.eventType} className="automation-card-heading"><span>{rule.label}</span><Toggle checked={draft.channels[rule.eventType]?.sms ?? false} disabled={!draft.smsEnabled || !readiness.sms.configured} onChange={checked => updateRule(rule.eventType, 'sms', checked)} label={rule.label + ' SMS'} /></div>)}
-        <button className="automation-primary" disabled={!changed || saving} onClick={() => void save()}>Save changes</button>
-      </details>
       <details className="automation-card automation-disclosure">
         <summary>Email preview &amp; history</summary>
         <p className="automation-muted">Preview a sample or review the latest 30 recorded email events. Test messages go only to your verified login email.</p>
