@@ -148,6 +148,8 @@ export const saveAutomationCenterSettings = functions.https.onCall(async (data, 
   }
 
   const settings = sanitizeAutomationSettings(rawSettings)
+  const previous = await loadAutomationSettings(storeId)
+  const smsChanged = previous.smsEnabled !== settings.smsEnabled || Object.keys(settings.channels).some(event => previous.channels[event]?.sms !== settings.channels[event]?.sms)
   const now = admin.firestore.FieldValue.serverTimestamp()
   await automationSettingsRef(storeId).set({
     ...responseSettings(settings),
@@ -156,7 +158,7 @@ export const saveAutomationCenterSettings = functions.https.onCall(async (data, 
   }, { merge: true })
 
   const readiness = channelReadiness(store)
-  const clearedSmsQueues = await purgeDisabledSmsQueues(storeId, settings)
+  const clearedSmsQueues = smsChanged ? await purgeDisabledSmsQueues(storeId, settings) : 0
   return { ok: true, settings: responseSettings(settings), readiness, clearedSmsQueues }
 })
 
