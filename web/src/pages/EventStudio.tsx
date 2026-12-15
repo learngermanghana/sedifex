@@ -862,7 +862,7 @@ export function EventStudioWorkspace() {
         {active === 'sharing' ? (
           <section className="event-studio__share" aria-label="Client sharing">
             <header><span className="event-studio__step">CLIENT COLLABORATION</span><h1>Share your event safely</h1>
-              <p>Create a secure link that clients can open without a Sedifex account. Copy and send it through WhatsApp — no automatic email or SMS.</p></header>
+              <p>Create a secure link that clients can open without a Sedifex account. Copy and send it through WhatsApp — no automatic email.</p></header>
             <div className="event-studio__share-sections">
               {([
                 ['details', 'Event date, time and venue'],
