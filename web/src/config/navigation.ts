@@ -45,7 +45,6 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'gallery', label: 'Gallery', type: 'module', target: '/gallery', parentTarget: '/settings/integrations/website', hideFromPrimaryNav: true, rolesAllowed: ['owner', 'staff'], sortOrder: 61.2 },
   { id: 'website-hero-slides', label: 'Website Hero Slides', type: 'module', target: '/website-hero-slides', parentTarget: '/settings/integrations/website', hideFromPrimaryNav: true, rolesAllowed: ['owner', 'staff'], sortOrder: 61.3 },
   { id: 'social-links', label: 'Social links', type: 'module', target: '/social-links', parentTarget: '/settings/integrations/website', hideFromPrimaryNav: true, rolesAllowed: ['owner', 'staff'], sortOrder: 61.4 },
-  { id: 'bulk-messaging', label: 'SMS', type: 'module', target: '/bulk-messaging', rolesAllowed: ['owner'], sortOrder: 70 },
   { id: 'bulk-email', label: 'Bulk email', type: 'module', target: '/bulk-email', rolesAllowed: ['owner'], sortOrder: 80 },
   { id: 'donor-management', label: 'Donor management', type: 'module', target: '/donor-management', rolesAllowed: ['owner', 'staff'], sortOrder: 90 },
   { id: 'funds-ledger', label: 'Funds ledger', type: 'module', target: '/funds-ledger', rolesAllowed: ['owner', 'staff'], sortOrder: 105 },
@@ -143,6 +142,7 @@ export function resolveNavigation(input: NavigationResolverInput): NavItem[] {
     if (!item.roles_allowed.includes(role)) return false
     // Old saved custom navigation cannot resurrect the retired website editor.
     if (item.id === 'website-builder' || item.target.trim().startsWith('/website-builder')) return false
+    if (item.id === 'bulk-messaging' || /^\/bulk-messaging(?:[/?#]|$)/.test(item.target.trim())) return false
     if (!item.label.trim() || !item.target.trim()) return false
     if (!['module', 'internal', 'external'].includes(item.type)) return false
     return hasPermissions(item.required_permissions, grantedPermissions)
