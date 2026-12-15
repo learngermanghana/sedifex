@@ -61,3 +61,7 @@ jobs:
       - name: Test public booking directory and lifecycle
         run: node test/publicBookingLifecycle.test.js
         working-directory: functions
+
+      - name: Test appointment availability policies
+        run: node test/appointmentAvailability.test.js
+        working-directory: functions

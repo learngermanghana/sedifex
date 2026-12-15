@@ -5,6 +5,7 @@ import { createHash } from 'crypto'
 import { admin, defaultDb } from './firestore'
 import { createMerchantCheckout } from './integrationQuickPayCheckoutCreate'
 import { getOrCreateBookingPaymentLink } from './bookingPaymentLinks'
+import { appointmentPolicy, appointmentTimes, validDate, APPOINTMENT_DAY_LIMIT, allowAvailabilityRead, cachedTimes, rememberTimes, invalidateAppointmentDay } from './appointmentAvailability'
 
 const INTEGRATION_CONTRACT_VERSION = defineString('INTEGRATION_CONTRACT_VERSION', {
   default: '2026-04-13',
@@ -370,23 +371,15 @@ async function findCustomerDoc(storeId: string, phone: string, email: string) {
 
 // Published websites and explicitly public appointment slots are existing
 // publication signals. A merchant can override both with publicBooking.enabled.
-function weeklyAvailability(settings: FirebaseFirestore.DocumentSnapshot) {
-  const raw = asObject(asObject(settings.get('publicBooking')).availability)
-  const minutes = (value: unknown) => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? Number(value.slice(0,2))*60+Number(value.slice(3)) : -1
-  const start = minutes(raw.start), end = minutes(raw.end)
-  return { days: Array.isArray(raw.days) ? raw.days.filter(d => Number.isInteger(d) && d >= 0 && d <= 6) : [0,1,2,3,4,5,6],
-    start: start >= 0 && end > start ? String(raw.start) : '09:00', end: start >= 0 && end > start ? String(raw.end) : '17:00',
-    duration: [15,30,45,60,90,120].includes(Number(raw.duration)) ? Number(raw.duration) : 30,
-    windowDays: [7,14,30,60,90].includes(Number(raw.windowDays)) ? Number(raw.windowDays) : 30 }
+function weeklyAvailability(settings: FirebaseFirestore.DocumentSnapshot, serviceId = '') {
+  return appointmentPolicy(asObject(settings.get('publicBooking')).availability, serviceId)
 }
-function validWeeklyTime(settings: FirebaseFirestore.DocumentSnapshot, date: string, time: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return false
-  const when = new Date(date+'T'+time+':00Z'), now = Date.now()
-  if (!Number.isFinite(when.getTime()) || when.toISOString().slice(0,10) !== date || when.getTime() <= now) return false
-  const a = weeklyAvailability(settings), max = new Date(now+a.windowDays*86400000).toISOString().slice(0,10)
-  const mins = (s: string) => Number(s.slice(0,2))*60+Number(s.slice(3))
-  const offset = mins(time)-mins(a.start)
-  return date <= max && a.days.includes(when.getUTCDay()) && offset >= 0 && offset % a.duration === 0 && mins(time)+a.duration <= mins(a.end)
+function validWeeklyTime(settings: FirebaseFirestore.DocumentSnapshot, date: string, time: string, serviceId = '') {
+  return appointmentTimes(weeklyAvailability(settings, serviceId), date, Date.now()).includes(time)
+}
+function appointmentsForDay(storeId: string, date: string) {
+  return defaultDb.collection('stores').doc(storeId).collection('integrationBookings')
+    .where('bookingDate', '==', date).limit(APPOINTMENT_DAY_LIMIT + 1)
 }
 function directoryEnabled(settings: FirebaseFirestore.DocumentSnapshot) {
   return asObject(settings.get('publicBooking')).enabled !== false
@@ -454,6 +447,51 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
   if (!assertContract(req, res)) return
   if (req.method !== 'GET' && req.method !== 'POST') {
     res.status(405).json({ error: 'method-not-allowed' })
+    return
+  }
+
+  // Additive endpoint for booking forms; no changes to the scheduled-event API.
+  if (req.method === 'GET' && req.query.publicAppointments === '1') {
+    const storeId = clean(req.query.storeId, 180)
+    const serviceId = clean(req.query.serviceId, 180)
+    const date = clean(req.query.date, 40)
+    const now = Date.now()
+    if (![storeId, serviceId].every(v => /^[A-Za-z0-9_-]{1,180}$/.test(v)) || !validDate(date)
+      || date < new Date(now).toISOString().slice(0,10) || date > new Date(now+90*86400000).toISOString().slice(0,10)) {
+      res.status(400).json({error:'invalid-appointment-query'}); return
+    }
+    if (!allowAvailabilityRead(clean(req.ip,120) || 'unknown', now)) {
+      res.set('Retry-After','60'); res.status(429).json({error:'availability-rate-limited'}); return
+    }
+    const credentials = Boolean(req.get('x-api-key') || req.get('authorization'))
+    const authorized = credentials && await isAuthorized(req,storeId)
+    if (credentials && !authorized) { res.status(401).json({error:'unauthorized'}); return }
+    const key = [storeId,date,serviceId,authorized?'authenticated':'public'].join('|')
+    const respond = (times: string[]) => {
+      res.set('Cache-Control',authorized?'private, max-age=60':'public, max-age=60')
+      res.set('Vary','Authorization, x-api-key')
+      res.status(200).json({ok:true,storeId,serviceId,date,timezone:'Africa/Accra',times})
+    }
+    try {
+      const hit = cachedTimes(key,now)
+      if (hit) { respond(hit); return }
+      const [settings, product, store] = await defaultDb.getAll(defaultDb.collection('storeSettings').doc(storeId),
+        defaultDb.collection('products').doc(serviceId), defaultDb.collection('stores').doc(storeId))
+      const service = publicBookService(serviceId,product.data() ?? {},storeId)
+      const p = product.data() ?? {}
+      const websiteService = authorized && p.storeId === storeId && clean(p.itemType,40).toLowerCase() === 'service'
+        && !['draft','inactive','archived','deleted','removed','hidden'].includes(clean(p.status,40).toLowerCase())
+      if (!store.exists || (!authorized && !directoryEnabled(settings)) || (!service && !websiteService) || !(await serviceSlots(storeId,serviceId).get()).empty) {
+        res.status(404).json({error:'public-service-unavailable'}); return
+      }
+      const policy = weeklyAvailability(settings,serviceId)
+      const day = policy.strict ? await appointmentsForDay(storeId,date).get() : null
+      const times = appointmentTimes(policy,date,now,day?.docs.map(d=>d.data()) ?? [],serviceId,(day?.docs.length ?? 0)>APPOINTMENT_DAY_LIMIT)
+      rememberTimes(key,now,times); respond(times)
+    } catch (error) {
+      functions.logger.error('Appointment availability failed',{storeId,error})
+      res.status(500).json({error:'availability-load-failed'})
+    }
     return
   }
 
@@ -593,7 +631,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       const service = publicBookService(doc.id, doc.data(), id)
       if (!service) return null
       const linked = await serviceSlots(id, doc.id).get()
-      return linked.empty ? service : null
+      return linked.empty ? {...service, appointmentWindowDays: weeklyAvailability(website!,doc.id).windowDays} : null
     }))
     const directServices = directOffers.filter((offer): offer is NonNullable<typeof offer> => offer !== null)
     if (directStoreId && !publishedSlug(website) && asObject(website.get('publicBooking')).enabled !== true && !offers.length && !directServices.length) {
@@ -671,7 +709,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         bookingDate: clean(submitted.bookingDate, 40), bookingTime: clean(submitted.bookingTime, 40), notes: clean(submitted.notes, 2000),
         paymentAmount: service.price, attributes: { currency: service.currency, publicBooking: true, appointmentRequested: Boolean(submitted.bookingDate), quoteRequired: service.quoteRequired }, initializePayment: service.price > 0 }
       const date = clean(submitted.bookingDate, 40), time = clean(submitted.bookingTime, 40)
-      if ((service.requiresAppointment || date || time) && !validWeeklyTime(settings, date, time)) { res.status(400).json({error:'invalid-appointment',message:'Choose an appointment within the business’s available hours.'}); return }
+      if ((service.requiresAppointment || date || time) && !validWeeklyTime(settings, date, time, id)) { res.status(400).json({error:'invalid-appointment',message:'Choose an appointment within the business’s available hours.'}); return }
       if (service.requiresNotes && !clean(submitted.notes, 2000)) { res.status(400).json({error:'missing-service-details',message:'Please provide the requested service details.'}); return }
     }
     if (publicSlotRequest) {
@@ -924,15 +962,37 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         const snapshot = await tx.get(bookingRef)
         if (snapshot.exists) return snapshot.data()!
       }
+      let appointmentSettings: FirebaseFirestore.DocumentSnapshot | undefined
       if (publicServiceRequest) {
         const [settings, product, store, linked] = await Promise.all([
           tx.get(defaultDb.collection('storeSettings').doc(storeId)),
           tx.get(defaultDb.collection('products').doc(serviceId)),
           tx.get(storeRef), tx.get(serviceSlots(storeId, serviceId)),
         ])
+        appointmentSettings = settings
         const current = publicBookService(serviceId, product.data() ?? {}, storeId)
         if (!directoryEnabled(settings) || !store.exists || !current || !linked.empty
-          || current.price !== paymentAmount || current.currency !== checkoutCurrency || current.quoteRequired !== attributes.quoteRequired || ((current.requiresAppointment || bookingDate || bookingTime) && !validWeeklyTime(settings, bookingDate, bookingTime))) throw new Error('service-changed')
+          || current.price !== paymentAmount || current.currency !== checkoutCurrency || current.quoteRequired !== attributes.quoteRequired || ((current.requiresAppointment || bookingDate || bookingTime) && !validWeeklyTime(settings, bookingDate, bookingTime, serviceId))) throw new Error('service-changed')
+      }
+      // Serialize new online appointments per store/day when opted in. Query the
+      // canonical booking collection inside the same transaction, not cached data.
+      // Explicit event slots retain their existing capacity transaction.
+      let appointmentGuard: FirebaseFirestore.DocumentReference | null = null
+      let appointmentDuration: number | null = null
+      if (!slotRef && (bookingDate || bookingTime)) {
+        const settings = appointmentSettings ?? await tx.get(defaultDb.collection('storeSettings').doc(storeId))
+        const policy = weeklyAvailability(settings,serviceId)
+        if (policy.enforce || publicServiceRequest) {
+          if ((publicServiceRequest && !directoryEnabled(settings)) || !validWeeklyTime(settings,bookingDate,bookingTime,serviceId)) throw new Error('appointment-unavailable')
+          appointmentDuration = policy.duration
+          if (policy.strict) {
+            appointmentGuard = storeRef.collection('appointmentDayGuards').doc(bookingDate)
+            await tx.get(appointmentGuard)
+            const day = await tx.get(appointmentsForDay(storeId,bookingDate))
+            const times = appointmentTimes(policy,bookingDate,Date.now(),day.docs.map(d=>d.data()),serviceId,day.docs.length>APPOINTMENT_DAY_LIMIT)
+            if (!times.includes(bookingTime)) throw new Error('appointment-unavailable')
+          }
+        }
       }
       if (slotRef) {
         const slot = (await tx.get(slotRef)).data()
@@ -952,7 +1012,8 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         resolvedServiceName = serviceName || clean(slot.serviceName, 240)
         tx.update(slotRef, { seatsBooked: seatsBooked + quantity, updatedAt: now })
       }
-      const booking = { ...bookingRecord, serviceId: resolvedServiceId, serviceName: resolvedServiceName || null }
+      if (appointmentGuard) tx.set(appointmentGuard, { updatedAt: now }, { merge: true })
+      const booking = { ...bookingRecord, serviceId: resolvedServiceId, serviceName: resolvedServiceName || null, ...(appointmentDuration ? { appointmentDurationMinutes: appointmentDuration } : {}) }
       tx.create(bookingRef, booking)
       tx.create(mirrorRef, booking)
       return null
@@ -962,6 +1023,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       return
     }
     Object.assign(bookingRecord, { serviceId: resolvedServiceId, serviceName: resolvedServiceName || null })
+    if (bookingDate) invalidateAppointmentDay(storeId,bookingDate)
 
     const publicPaymentLink = publicRequest
       ? await getOrCreateBookingPaymentLink(storeId, bookingRef.id).catch(() => null)
@@ -1032,6 +1094,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
     })
   } catch (error) {
     const message = error instanceof Error ? error.message : 'integration-booking-failed'
+    if (message === 'appointment-unavailable') { res.status(409).json({error:message,message:'This appointment is no longer available. Choose another time.'}); return }
     const known = new Set(['slot-not-found', 'slot-not-open', 'slot-capacity-exceeded', 'slot-service-mismatch', 'slot-changed', 'service-changed'])
     if (!known.has(message)) functions.logger.error('Booking request failed', { storeId, error })
     res.status(known.has(message) ? 400 : 500).json({ error: known.has(message) ? message : 'integration-booking-failed' })

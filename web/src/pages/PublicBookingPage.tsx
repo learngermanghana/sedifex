@@ -5,7 +5,7 @@ import './PublicBookingPage.css'
 
 type Slot = {
   id: string; name: string; description: string; price: number; currency: string
-  startAt: number | null; date: string; time: string; location: string; direct?: boolean; requiresAppointment?: boolean; requiresNotes?: boolean; quoteRequired?: boolean
+  startAt: number | null; date: string; time: string; location: string; direct?: boolean; requiresAppointment?: boolean; requiresNotes?: boolean; quoteRequired?: boolean; appointmentWindowDays?: number
 }
 type Catalog = {
   storeId: string; name: string; logoUrl: string | null; offers: Slot[]; directServices?: Slot[]
@@ -68,7 +68,7 @@ export default function PublicBookingPage() {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!catalog || submittingRef.current) return
-    if (step === 2) { if (!chosen || (selectedDirect && Boolean(bookingDate) !== Boolean(bookingTime))) return; userNavigated.current = true; setStep(3); return }
+    if (step === 2) { if (!chosen || (selectedDirect && (Boolean(bookingDate) !== Boolean(bookingTime) || (bookingTime && !timeOptions.includes(bookingTime))))) return; userNavigated.current = true; setStep(3); return }
     if (step !== 3) return
     const form = new FormData(event.currentTarget)
     const customer = {
@@ -91,7 +91,12 @@ export default function PublicBookingPage() {
         body: JSON.stringify({ ...(direct ? { serviceId: chosen.id, bookingDate, bookingTime, notes } : { slotId }), customer, idempotencyKey: pendingRequest.current.key }),
       })
       const result = await response.json() as BookingResult
-      if (!response.ok || !result.ok) throw new Error(result.message || 'The booking could not be saved. Check availability or contact the business.')
+      if (!response.ok || !result.ok) {
+        if (['appointment-unavailable','invalid-appointment','service-changed'].includes(result.error || '')) {
+          setBookingTime(''); setAvailable(null); setAvailabilityRevision(n=>n+1); setStep(2)
+        }
+        throw new Error(result.message || 'The booking could not be saved. Check availability or contact the business.')
+      }
       setSaved(result)
       if (result.checkoutUrl) window.location.assign(result.checkoutUrl)
     } catch (error) {
@@ -116,15 +121,24 @@ export default function PublicBookingPage() {
   const chosen = selectedDirect || visibleSlots.find(slot => slot.id === slotId)
   const selectService = (value: string) => { userNavigated.current = true; setService(value); setSlotId(''); setBookingDate(''); setBookingTime(''); setNotes(''); setError(''); const direct = directServices.find(item => value === 'direct:'+item.id); setStep(direct && direct.requiresAppointment === false && !direct.requiresNotes ? 3 : 2) }
   const changeStep = (value: 1 | 2) => { userNavigated.current = true; setError(''); setStep(value) }
-  const availability = catalog?.availability || { days: [0,1,2,3,4,5,6], start: '09:00', end: '17:00', duration: 30, windowDays: 30 }
-  const minutes = (s: string) => Number(s.slice(0,2))*60+Number(s.slice(3))
-  const timeOptions: string[] = []
-  if (bookingDate && availability.days.includes(new Date(bookingDate+'T00:00:00Z').getUTCDay())) {
-    for(let m=minutes(availability.start); m+availability.duration<=minutes(availability.end);m+=availability.duration){
-      const t=String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')
-      if(Date.parse(bookingDate+'T'+t+':00Z')>Date.now()) timeOptions.push(t)
-    }
-  }
+  const [available, setAvailable] = useState<{key:string;times:string[];error?:string} | null>(null)
+  const [availabilityRevision,setAvailabilityRevision] = useState(0)
+  const availabilityKey = catalog && selectedDirect && bookingDate ? [catalog.storeId,selectedDirect.id,bookingDate].join('|') : ''
+  useEffect(() => {
+    if (!availabilityKey) return
+    const [storeId,serviceId,date] = availabilityKey.split('|')
+    const controller = new AbortController()
+    setAvailable(null)
+    fetch(endpoint+'?'+new URLSearchParams({publicAppointments:'1',storeId,serviceId,date}),{signal:controller.signal})
+      .then(async response=>{
+        const result=await response.json()
+        if(!response.ok || !Array.isArray(result.times)) throw new Error('Unable to load available times.')
+        if(!controller.signal.aborted) setAvailable({key:availabilityKey,times:result.times})
+      }).catch(()=>{if(!controller.signal.aborted) setAvailable({key:availabilityKey,times:[],error:'Unable to load available times. Please try again.'})})
+    return ()=>controller.abort()
+  },[availabilityKey,availabilityRevision])
+  const timeOptions = available?.key === availabilityKey ? available.times : []
+  const availabilityLoading = Boolean(availabilityKey && available?.key !== availabilityKey)
   const isBookingHost = window.location.hostname === 'book.sedifex.com'
   const amount = (slot: Slot) => slot.quoteRequired ? 'Request a quote' : slot.price === 0 ? 'Free' : new Intl.NumberFormat('en', { style: 'currency', currency: slot.currency }).format(slot.price)
   const schedule = (slot: Slot) => slot.startAt
@@ -195,7 +209,7 @@ export default function PublicBookingPage() {
             <div ref={headingRef} tabIndex={-1} className="sbp-section-heading"><span>2</span><h2>Choose date and time</h2></div>
             <p className="sbp-selected-name">{selectedDirect?.name || service.replace('scheduled:', '')}</p>
             {!selectedDirect && service.startsWith('scheduled:') && <div className="sbp-slot-grid" role="group" aria-label="Available appointment times">{visibleSlots.map(slot => <button type="button" className="sbp-service-card" aria-pressed={slotId === slot.id} key={slot.id} onClick={() => setSlotId(slot.id)}><strong>{schedule(slot) || 'Available appointment'}</strong><span>{amount(slot)}</span>{slot.location && <small>{slot.location}</small>}</button>)}</div>}
-            {selectedDirect && <><p className="sbp-help">Request a preferred appointment time. The business will confirm availability.</p><div className="sbp-fields"><label>Preferred date {selectedDirect.requiresAppointment ? '' : '(optional)'}<input type="date" name="bookingDate" value={bookingDate} onChange={event => {setBookingDate(event.target.value);setBookingTime('')}} min={new Date().toISOString().slice(0,10)} max={new Date(Date.now()+availability.windowDays*86400000).toISOString().slice(0,10)} required={selectedDirect.requiresAppointment} /></label><label>Preferred time {selectedDirect.requiresAppointment ? '' : '(optional)'}<select name="bookingTime" value={bookingTime} onChange={event => setBookingTime(event.target.value)} required={selectedDirect.requiresAppointment}><option value="">Choose time</option>{timeOptions.map(t=><option key={t} value={t}>{t}</option>)}</select></label></div><label>Service details {selectedDirect.requiresNotes ? '' : '(optional)'}<textarea name="notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={2000} required={selectedDirect.requiresNotes} placeholder="Tell the business what you need" /></label></>}
+            {selectedDirect && <><p className="sbp-help">Choose an available appointment time. The business will confirm your booking.</p><div className="sbp-fields"><label>Preferred date {selectedDirect.requiresAppointment ? '' : '(optional)'}<input type="date" name="bookingDate" value={bookingDate} onChange={event => {setBookingDate(event.target.value);setBookingTime('')}} min={new Date().toISOString().slice(0,10)} max={new Date(Date.now()+(selectedDirect.appointmentWindowDays || catalog?.availability?.windowDays || 30)*86400000).toISOString().slice(0,10)} required={selectedDirect.requiresAppointment} /></label><label>Preferred time {selectedDirect.requiresAppointment ? '' : '(optional)'}<select name="bookingTime" value={bookingTime} onChange={event => setBookingTime(event.target.value)} required={selectedDirect.requiresAppointment}><option value="">{availabilityLoading ? "Loading times…" : "Choose time"}</option>{timeOptions.map(t=><option key={t} value={t}>{t}</option>)}</select></label></div>{bookingDate && !availabilityLoading && !timeOptions.length && <p role="status">{available?.error || "No available times on this date."} {available?.error && <button type="button" onClick={()=>{setAvailable(null);setAvailabilityRevision(n=>n+1)}}>Retry</button>}</p>}<label>Service details {selectedDirect.requiresNotes ? '' : '(optional)'}<textarea name="notes" value={notes} onChange={event => setNotes(event.target.value)} maxLength={2000} required={selectedDirect.requiresNotes} placeholder="Tell the business what you need" /></label></>}
             <button className="sbp-primary" type="submit" disabled={!chosen || Boolean(selectedDirect && (Boolean(bookingDate) !== Boolean(bookingTime)))}>Continue</button>
             </>}
             {step === 3 && <>
