@@ -264,7 +264,9 @@ export async function queueBrandedNotification(payload: NotificationPayload) {
   const brand = await fetchStoreBrand(storeId)
   const settings = await ensureNotificationSettings(storeId, brand)
   const itemName = getDataItemName(payload.data)
-  const copy = eventCopy(payload.eventType, brand.storeName, itemName, payload.data?.paymentVerified === true)
+  const copy = payload.eventType === 'booking.payment_confirmed' && payload.data?.paidConfirmedAutomation === true
+    ? { customerTitle: 'Booking paid and confirmed', customerIntro: `Your payment for ${itemName} has been verified and your booking with ${brand.storeName} is confirmed.`, adminTitle: 'Booking paid and confirmed', adminAction: 'Prepare to deliver the booked service.' }
+    : eventCopy(payload.eventType, brand.storeName, itemName, payload.data?.paymentVerified === true)
   const rows = detailRows(payload, itemName)
   const customerName = text(payload.customer?.name, 160) || 'there'
   const reference = text(payload.reference ?? payload.payment?.reference, 220) || `${payload.eventType}-${Date.now()}`
@@ -424,6 +426,19 @@ export const notifyDonationCaptured = functions.firestore.document('fund_transac
   if (!isSettled(status) || hasAlreadySettled(before)) return
   await queueBrandedNotification({ eventType: 'donation.confirmed', storeId, reference: text(data.paymentReference ?? data.providerReference ?? paymentRecord.reference, 220) || context.params.transactionId, customer: customerFromRecord(data), payment: { status, amount: numberValue(data.confirmedAmount ?? data.amount ?? paymentRecord.amountPaid ?? paymentRecord.amount), currency: text(paymentRecord.currency, 20) || 'GHS', method: text(paymentRecord.provider, 80) || 'paystack', reference: text(data.paymentReference ?? data.providerReference ?? paymentRecord.reference, 220) || null }, data: { project: text(data.project, 220), category: text(data.category, 220), notes: text(data.description, 1000) }, forceStoreAlert: true })
 })
+
+export async function buildAutomationSample(storeId: string) {
+  const brand = await fetchStoreBrand(storeId)
+  const title = 'Booking paid and confirmed'
+  const intro = `Your payment for Sample service has been verified and your booking with ${brand.storeName} is confirmed.`
+  const rows: Array<[string, string]> = [['Service', 'Sample service'], ['Payment', 'Verified'], ['Booking', 'Confirmed']]
+  const footerNote = 'Sample only — no real booking or payment.'
+  return {
+    brand, subject: `[TEST] ${title} - ${brand.storeName}`,
+    html: buildHtmlEmail({ brand, title, intro, rows, footerNote }),
+    text: buildTextEmail(title, intro, rows) + '\\n' + footerNote,
+  }
+}
 
 export const sendBrandedNotificationPreview = functions.https.onCall(async (data, context) => {
   if (!context.auth) throw new functions.https.HttpsError('unauthenticated', 'Sign in required')
