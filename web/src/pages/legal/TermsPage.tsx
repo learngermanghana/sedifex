@@ -162,7 +162,7 @@ export default function TermsPage() {
           <h2 className="text-xl font-semibold">12. Third-party services</h2>
           <p>
             Some features depend on third-party services, including payment processors, Google, TikTok,
-            LinkedIn, email providers, SMS providers, hosting providers, analytics tools, or social platforms.
+            LinkedIn, email providers, hosting providers, analytics tools, or social platforms.
             Their services are subject to their own terms, fees, availability, policies, and technical limits.
           </p>
         </section>
