@@ -321,7 +321,7 @@ async function queueBookingEmail(
   bookingId: string,
   eventType: BookingEmailEvent,
   data: RecordMap,
-  options: { forceStoreAlert?: boolean; referenceSuffix?: string; portalUrl?: string | null; paymentUrl?: string | null; customerOnly?: boolean } = {},
+  options: { forceStoreAlert?: boolean; referenceSuffix?: string; portalUrl?: string | null; paymentUrl?: string | null; customerOnly?: boolean; paidConfirmedAutomation?: boolean } = {},
 ) {
   return queueBrandedNotification({
     eventType,
@@ -329,7 +329,7 @@ async function queueBookingEmail(
     reference: eventReference(bookingId, eventType, data, options.referenceSuffix),
     customer: customerFromBooking(data),
     payment: paymentFromBooking(data),
-    data: { ...notificationData(bookingId, data), portalUrl: options.portalUrl || null, ...(options.paymentUrl !== undefined ? { paymentUrl: options.paymentUrl } : {}) },
+    data: { ...notificationData(bookingId, data), paidConfirmedAutomation: options.paidConfirmedAutomation === true, portalUrl: options.portalUrl || null, ...(options.paymentUrl !== undefined ? { paymentUrl: options.paymentUrl } : {}) },
     customerOnly: options.customerOnly === true,
     forceStoreAlert: options.forceStoreAlert === true,
   })
@@ -461,11 +461,23 @@ async function handleBookingEmailTransitions(
     }))
   }
 
-  if (isVerifiedPaid && !wasVerifiedPaid) {
-    tasks.push(queueBookingEmail(storeId, bookingId, 'booking.payment_confirmed', after, {
-      forceStoreAlert: true,
-      referenceSuffix: paymentReference(after) || amountReceived(after).toFixed(2),
-    }))
+  const becamePaid = isVerifiedPaid && !wasVerifiedPaid
+  const becamePaidConfirmed = isVerifiedPaid && afterBookingStatus === 'confirmed'
+    && (!wasVerifiedPaid || beforeBookingStatus !== 'confirmed' || contactAdded)
+  if (becamePaid || becamePaidConfirmed) {
+    const settings = await loadAutomationSettings(storeId)
+    if (settings.paidBookingEmailOnly && settings.requireBookingConfirmation) {
+      if (becamePaidConfirmed) {
+        tasks.push(queueBookingEmail(storeId, bookingId, 'booking.payment_confirmed', after, {
+          forceStoreAlert: true, referenceSuffix: 'paid-confirmed', paidConfirmedAutomation: true,
+        }))
+      }
+    } else if (becamePaid) {
+      tasks.push(queueBookingEmail(storeId, bookingId, 'booking.payment_confirmed', after, {
+        forceStoreAlert: true,
+        referenceSuffix: paymentReference(after) || amountReceived(after).toFixed(2),
+      }))
+    }
   }
 
   const results = await Promise.allSettled(tasks)
