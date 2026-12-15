@@ -878,10 +878,9 @@ export default function EventModuleIntegrations({
 
       {tab === 'messages' ? (
         <section className="workspace-card event-integrations__panel">
-          <header className="event-integrations__panel-heading"><div><p className="event-workspace__eyebrow">Messages</p><h2>Use Sedifex communication tools</h2><p>Open the existing SMS/WhatsApp and Bulk Email tools instead of maintaining a second messaging system inside Event Planning.</p></div><button type="button" className="button button--ghost" onClick={() => void copyEventContext()}>Copy event details</button></header>
+          <header className="event-integrations__panel-heading"><div><p className="event-workspace__eyebrow">Messages</p><h2>Use Sedifex communication tools</h2><p>Open the existing Bulk Email tools instead of maintaining a second messaging system inside Event Planning.</p></div><button type="button" className="button button--ghost" onClick={() => void copyEventContext()}>Copy event details</button></header>
           <div className="event-integrations__contact-card"><span>Client</span><strong>{event.clientName}</strong><p>{event.clientPhone || 'No phone'}{event.clientEmail ? ` · ${event.clientEmail}` : ''}</p></div>
           <div className="event-integrations__module-grid">
-            <Link to={`/bulk-messaging?${eventQuery}`}><strong>SMS / messaging</strong><span>Open Bulk Messaging with this event context.</span></Link>
             <Link to={`/bulk-email?${eventQuery}`}><strong>Bulk Email</strong><span>Send client, vendor or event notices from the existing email module.</span></Link>
             <Link to="/quick-pay"><strong>Quick Pay</strong><span>Open the store payment link for client payments.</span></Link>
             <a href={quickPayUrl} target="_blank" rel="noreferrer"><strong>Customer payment page</strong><span>Open the public Sedifex Quick Pay page in a new tab.</span></a>
