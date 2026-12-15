@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const {
   defaultAutomationSettings,
   isEmailAutomationEnabled,
+  isBookingEmailDeliveryEnabled,
   isSmsAutomationEnabledForEvent,
   isSmsAutomationEnabledForStage,
   parseAutomationSettings,
@@ -66,6 +67,14 @@ assert.equal(isEmailAutomationEnabled(paidOnly, 'customer.portal_shared', true),
 assert.equal(isEmailAutomationEnabled(paidOnly, 'customer.portal_shared'), true, 'manual portal sharing remains available')
 assert.equal(isEmailAutomationEnabled({ ...paidOnly, emailEnabled: false }, 'booking.payment_confirmed'), false)
 assert.equal(isSmsAutomationEnabledForStage(paidOnly, 'payment_confirmation'), true)
+
+const strict = parseAutomationSettings({ paidBookingEmailOnly: true, requireBookingConfirmation: true })
+assert.equal(isBookingEmailDeliveryEnabled(strict, 'booking.payment_confirmed', false, 'store', { paymentVerified: true, bookingStatus: 'pending', paidConfirmedAutomation: true }), false)
+assert.equal(isBookingEmailDeliveryEnabled(strict, 'booking.payment_confirmed', false, 'store', { paymentVerified: true, bookingStatus: 'confirmed', paidConfirmedAutomation: true }), true)
+assert.equal(isBookingEmailDeliveryEnabled(strict, 'booking.payment_confirmed', false, 'store', { paymentVerified: true, bookingStatus: 'confirmed' }), false)
+const split = parseAutomationSettings({ channels: { 'booking.received': { email: true, businessEmail: false, customerEmail: true } } })
+assert.equal(isBookingEmailDeliveryEnabled(split, 'booking.received', false, 'store', {}), false)
+assert.equal(isBookingEmailDeliveryEnabled(split, 'booking.received', false, 'customer', {}), true)
 
 async function checkTransactionalDelivery() {
   const { defaultDb } = require('../lib/firestore')
