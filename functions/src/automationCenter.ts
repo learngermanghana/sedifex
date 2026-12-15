@@ -1,5 +1,7 @@
 import * as functions from 'firebase-functions/v1'
 import { admin, defaultDb } from './firestore'
+import { buildAutomationSample } from './notifications'
+import { deliverTransactionalEmail } from './emailDelivery'
 import { resolveStoreSmsGateway } from './smsGateway'
 import {
   automationSettingsRef,
@@ -82,6 +84,7 @@ function responseSettings(settings: AutomationSettings) {
     emailEnabled: settings.emailEnabled,
     smsEnabled: settings.smsEnabled,
     paidBookingEmailOnly: settings.paidBookingEmailOnly,
+    requireBookingConfirmation: settings.requireBookingConfirmation === true,
     channels: settings.channels,
   }
 }
@@ -155,4 +158,47 @@ export const saveAutomationCenterSettings = functions.https.onCall(async (data, 
   const readiness = channelReadiness(store)
   const clearedSmsQueues = await purgeDisabledSmsQueues(storeId, settings)
   return { ok: true, settings: responseSettings(settings), readiness, clearedSmsQueues }
+})
+
+export const getAutomationEmailHistory = functions.https.onCall(async (data, context) => {
+  const storeId = text(data?.storeId, 180)
+  if (!storeId) throw new functions.https.HttpsError('invalid-argument', 'storeId is required')
+  await assertOwnerAccess(storeId, context)
+  const snapshot = await defaultDb.collection('notification_outbox').where('storeId', '==', storeId)
+    .orderBy('createdAt', 'desc').limit(30).get()
+  return { rows: snapshot.docs.map(doc => {
+    const row = doc.data()
+    return { id: doc.id, event: text(row.eventType, 100), recipient: text(row.recipientType, 80),
+      subject: text(row.subject, 500), status: text(row.status, 80), reason: text(row.deliveryReason, 160),
+      createdAt: typeof row.createdAt?.toMillis === 'function' ? row.createdAt.toMillis() : null }
+  }) }
+})
+
+export const previewAutomationEmail = functions.https.onCall(async (data, context) => {
+  const storeId = text(data?.storeId, 180)
+  if (!storeId) throw new functions.https.HttpsError('invalid-argument', 'storeId is required')
+  await assertOwnerAccess(storeId, context)
+  const sample = await buildAutomationSample(storeId)
+  return { subject: sample.subject, html: sample.html, recipient: context.auth?.token.email_verified === true ? text(context.auth.token.email, 220) : '' }
+})
+
+export const sendAutomationTestEmail = functions.https.onCall(async (data, context) => {
+  const storeId = text(data?.storeId, 180)
+  if (!storeId) throw new functions.https.HttpsError('invalid-argument', 'storeId is required')
+  await assertOwnerAccess(storeId, context)
+  const recipient = context.auth?.token.email_verified === true ? text(context.auth.token.email, 220) : ''
+  if (!recipient.includes('@')) throw new functions.https.HttpsError('failed-precondition', 'Verify your login email first.')
+  const sample = await buildAutomationSample(storeId)
+  const ref = automationSettingsRef(storeId).parent.doc('testEmailThrottle')
+  const now = Date.now()
+  await defaultDb.runTransaction(async tx => {
+    const previous = await tx.get(ref)
+    if (now - Number(previous.data()?.lastTestAt || 0) < 60000) {
+      throw new functions.https.HttpsError('resource-exhausted', 'Wait one minute before sending another test.')
+    }
+    tx.set(ref, { lastTestAt: now }, { merge: true })
+  })
+  const result = await deliverTransactionalEmail({ storeId, eventType: 'automation.test', reference: `TEST-${now}`,
+    recipientType: 'store', to: recipient, subject: sample.subject, html: sample.html, text: sample.text, brand: sample.brand })
+  return { accepted: result.ok, status: result.deliveryStatus }
 })
