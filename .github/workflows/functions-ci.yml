@@ -38,10 +38,6 @@ jobs:
         run: npm run test:automation-settings
         working-directory: functions
 
-        working-directory: functions
-
-        working-directory: functions
-
       - name: Test event audit
         run: npm run test:event-audit
         working-directory: functions
