@@ -2,36 +2,17 @@ import * as functions from 'firebase-functions/v1'
 import { admin, defaultDb } from './firestore'
 import { buildAutomationSample } from './notifications'
 import { deliverTransactionalEmail } from './emailDelivery'
-import { resolveStoreSmsGateway } from './smsGateway'
 import {
   automationSettingsRef,
-  isSmsAutomationEnabledForStage,
   loadAutomationSettings,
   sanitizeAutomationSettings,
   type AutomationSettings,
-  type SmsAutomationStage,
 } from './automationSettings'
 
 type RecordMap = Record<string, unknown>
 
-const SMS_STAGES = new Set<SmsAutomationStage>([
-  'booking_received',
-  'booking_confirmed',
-  'booking_rescheduled',
-  'booking_cancelled',
-  'payment_confirmation',
-  'reminder_3d',
-  'reminder_2d',
-  'reminder_1d',
-  'thank_you',
-])
-
 function text(value: unknown, max = 1000) {
   return typeof value === 'string' ? value.trim().slice(0, max) : ''
-}
-
-function normalized(value: unknown) {
-  return text(value, 100).toLowerCase().replace(/[\s-]+/g, '_')
 }
 
 async function assertOwnerAccess(storeId: string, context: functions.https.CallableContext) {
@@ -64,78 +45,21 @@ async function assertOwnerAccess(storeId: string, context: functions.https.Calla
   return store
 }
 
-function channelReadiness(store: RecordMap) {
-  const gateway = resolveStoreSmsGateway(store)
-  const balance = typeof store.bulkMessagingCredits === 'number' && Number.isFinite(store.bulkMessagingCredits)
-    ? Math.max(0, store.bulkMessagingCredits)
-    : 0
-
-  return {
-    sms: {
-      configured: Boolean(gateway),
-      senderId: gateway?.senderId || null,
-      creditBalance: balance,
-    },
-  }
-}
-
 function responseSettings(settings: AutomationSettings) {
   return {
     emailEnabled: settings.emailEnabled,
-    smsEnabled: settings.smsEnabled,
     paidBookingEmailOnly: settings.paidBookingEmailOnly,
     requireBookingConfirmation: settings.requireBookingConfirmation === true,
     channels: settings.channels,
   }
 }
 
-function queueStageDisabled(document: FirebaseFirestore.QueryDocumentSnapshot, settings: AutomationSettings) {
-  const data = document.data() as RecordMap
-  const stage = normalized(data.stage) as SmsAutomationStage
-  if (!SMS_STAGES.has(stage)) return false
-  if (normalized(data.status) === 'sending') return false
-  return !isSmsAutomationEnabledForStage(settings, stage)
-}
-
-async function purgeDisabledSmsQueues(storeId: string, settings: AutomationSettings) {
-  const [reminderSnapshot, lifecycleSnapshot] = await Promise.all([
-    defaultDb.collection('bookingSmsQueue').where('storeId', '==', storeId).get(),
-    defaultDb.collection('bookingLifecycleSmsQueue').where('storeId', '==', storeId).get(),
-  ])
-
-  const reminderRefs = reminderSnapshot.docs.filter(document => queueStageDisabled(document, settings)).map(document => document.ref)
-  const lifecycleDocs = lifecycleSnapshot.docs.filter(document => queueStageDisabled(document, settings))
-  const total = reminderRefs.length + lifecycleDocs.length
-
-  for (let offset = 0; offset < reminderRefs.length; offset += 450) {
-    const batch = defaultDb.batch()
-    reminderRefs.slice(offset, offset + 450).forEach(ref => batch.delete(ref))
-    await batch.commit()
-  }
-
-  for (let offset = 0; offset < lifecycleDocs.length; offset += 200) {
-    const batch = defaultDb.batch()
-    lifecycleDocs.slice(offset, offset + 200).forEach(document => {
-      batch.delete(document.ref)
-      batch.set(defaultDb.collection('bookingLifecycleSmsEvents').doc(document.id), {
-        status: 'disabled',
-        disabledAt: admin.firestore.FieldValue.serverTimestamp(),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      }, { merge: true })
-    })
-    await batch.commit()
-  }
-
-  return total
-}
-
 export const getAutomationCenterState = functions.https.onCall(async (data, context) => {
   const storeId = text(data?.storeId, 180)
   if (!storeId) throw new functions.https.HttpsError('invalid-argument', 'storeId is required')
-  const store = await assertOwnerAccess(storeId, context)
+  await assertOwnerAccess(storeId, context)
   const settings = await loadAutomationSettings(storeId)
-  const readiness = channelReadiness(store)
-  return { settings: responseSettings(settings), readiness }
+  return { settings: responseSettings(settings) }
 })
 
 export const saveAutomationCenterSettings = functions.https.onCall(async (data, context) => {
@@ -148,8 +72,6 @@ export const saveAutomationCenterSettings = functions.https.onCall(async (data, 
   }
 
   const settings = sanitizeAutomationSettings(rawSettings)
-  const previous = await loadAutomationSettings(storeId)
-  const smsChanged = previous.smsEnabled !== settings.smsEnabled || Object.keys(settings.channels).some(event => previous.channels[event]?.sms !== settings.channels[event]?.sms)
   const now = admin.firestore.FieldValue.serverTimestamp()
   await automationSettingsRef(storeId).set({
     ...responseSettings(settings),
@@ -158,8 +80,7 @@ export const saveAutomationCenterSettings = functions.https.onCall(async (data, 
   }, { merge: true })
 
   const readiness = channelReadiness(store)
-  const clearedSmsQueues = smsChanged ? await purgeDisabledSmsQueues(storeId, settings) : 0
-  return { ok: true, settings: responseSettings(settings), readiness, clearedSmsQueues }
+  return { ok: true, settings: responseSettings(settings) }
 })
 
 export const getAutomationEmailHistory = functions.https.onCall(async (data, context) => {
