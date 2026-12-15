@@ -259,7 +259,7 @@ export default function EventPdfExportDock() {
             <div className="event-pdf-dock__current event-pdf-dock__current--muted">
               <span>Current section</span>
               <strong>Messages</strong>
-              <p>Messages are intentionally excluded from PDF export. Email and SMS histories can contain long or unnecessary conversation data.</p>
+              <p>Messages are intentionally excluded from PDF export. Email histories can contain long or unnecessary conversation data.</p>
             </div>
           )}
 
