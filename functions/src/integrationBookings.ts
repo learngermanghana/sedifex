@@ -463,9 +463,13 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
     if (!allowAvailabilityRead(clean(req.ip,120) || 'unknown', now)) {
       res.set('Retry-After','60'); res.status(429).json({error:'availability-rate-limited'}); return
     }
-    const key = [storeId,date,serviceId].join('|')
+    const credentials = Boolean(req.get('x-api-key') || req.get('authorization'))
+    const authorized = credentials && await isAuthorized(req,storeId)
+    if (credentials && !authorized) { res.status(401).json({error:'unauthorized'}); return }
+    const key = [storeId,date,serviceId,authorized?'authenticated':'public'].join('|')
     const respond = (times: string[]) => {
-      res.set('Cache-Control','public, max-age=60')
+      res.set('Cache-Control',authorized?'private, max-age=60':'public, max-age=60')
+      res.set('Vary','Authorization, x-api-key')
       res.status(200).json({ok:true,storeId,serviceId,date,timezone:'Africa/Accra',times})
     }
     try {
@@ -474,7 +478,10 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       const [settings, product, store] = await defaultDb.getAll(defaultDb.collection('storeSettings').doc(storeId),
         defaultDb.collection('products').doc(serviceId), defaultDb.collection('stores').doc(storeId))
       const service = publicBookService(serviceId,product.data() ?? {},storeId)
-      if (!store.exists || !directoryEnabled(settings) || !service || !(await serviceSlots(storeId,serviceId).get()).empty) {
+      const p = product.data() ?? {}
+      const websiteService = authorized && p.storeId === storeId && clean(p.itemType,40).toLowerCase() === 'service'
+        && !['draft','inactive','archived','deleted','removed','hidden'].includes(clean(p.status,40).toLowerCase())
+      if (!store.exists || (!authorized && !directoryEnabled(settings)) || (!service && !websiteService) || !(await serviceSlots(storeId,serviceId).get()).empty) {
         res.status(404).json({error:'public-service-unavailable'}); return
       }
       const policy = weeklyAvailability(settings,serviceId)
@@ -955,12 +962,14 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         const snapshot = await tx.get(bookingRef)
         if (snapshot.exists) return snapshot.data()!
       }
+      let appointmentSettings: FirebaseFirestore.DocumentSnapshot | undefined
       if (publicServiceRequest) {
         const [settings, product, store, linked] = await Promise.all([
           tx.get(defaultDb.collection('storeSettings').doc(storeId)),
           tx.get(defaultDb.collection('products').doc(serviceId)),
           tx.get(storeRef), tx.get(serviceSlots(storeId, serviceId)),
         ])
+        appointmentSettings = settings
         const current = publicBookService(serviceId, product.data() ?? {}, storeId)
         if (!directoryEnabled(settings) || !store.exists || !current || !linked.empty
           || current.price !== paymentAmount || current.currency !== checkoutCurrency || current.quoteRequired !== attributes.quoteRequired || ((current.requiresAppointment || bookingDate || bookingTime) && !validWeeklyTime(settings, bookingDate, bookingTime, serviceId))) throw new Error('service-changed')
@@ -970,11 +979,11 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       // Explicit event slots retain their existing capacity transaction.
       let appointmentGuard: FirebaseFirestore.DocumentReference | null = null
       let appointmentDuration: number | null = null
-      if (!slotRef && bookingDate && bookingTime) {
-        const settings = await tx.get(defaultDb.collection('storeSettings').doc(storeId))
+      if (!slotRef && (bookingDate || bookingTime)) {
+        const settings = appointmentSettings ?? await tx.get(defaultDb.collection('storeSettings').doc(storeId))
         const policy = weeklyAvailability(settings,serviceId)
-        if (policy.strict || publicServiceRequest) {
-          if (!directoryEnabled(settings) || !validWeeklyTime(settings,bookingDate,bookingTime,serviceId)) throw new Error('appointment-unavailable')
+        if (policy.enforce || publicServiceRequest) {
+          if ((publicServiceRequest && !directoryEnabled(settings)) || !validWeeklyTime(settings,bookingDate,bookingTime,serviceId)) throw new Error('appointment-unavailable')
           appointmentDuration = policy.duration
           if (policy.strict) {
             appointmentGuard = storeRef.collection('appointmentDayGuards').doc(bookingDate)
