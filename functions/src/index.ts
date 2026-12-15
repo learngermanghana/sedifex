@@ -43,6 +43,9 @@ export { createBookingPaymentLink, openBookingPaymentLink } from './bookingPayme
 export {
   getAutomationCenterState,
   saveAutomationCenterSettings,
+  getAutomationEmailHistory,
+  previewAutomationEmail,
+  sendAutomationTestEmail,
 } from './automationCenter'
 export { runEventCommunicationsNow } from './eventCommunications'
 export { notifyUnpaidBookingCreated } from './bookingEmailNotifications'
