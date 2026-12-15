@@ -6,7 +6,7 @@ import './InventorySystemGhana.css'
 
 const PAGE_TITLE = 'Inventory Management Software in Ghana | Sedifex'
 const PAGE_DESCRIPTION =
-  'Sedifex helps businesses in Ghana manage inventory, send branded Bulk SMS, connect their websites, display TikTok/YouTube videos, and keep sites updated.'
+  'Sedifex helps businesses in Ghana manage inventory, send branded bulk email, connect their websites, display TikTok/YouTube videos, and keep sites updated.'
 
 const FEATURES = [
   {
@@ -15,7 +15,7 @@ const FEATURES = [
       'Track stock movement instantly so you can avoid stockouts, overstocking, and costly manual mistakes.',
   },
   {
-    title: 'Branded Bulk SMS',
+    title: 'Branded bulk email',
     description:
       'Send promotions and updates with your company identity to build trust and keep customers engaged.',
   },
@@ -94,7 +94,7 @@ export default function InventoryManagementSoftwareGhana() {
           <h1>Inventory management software in Ghana for smarter stock control.</h1>
           <p>
             Sedifex helps Ghana businesses manage inventory, communicate with customers through
-            branded Bulk SMS, and improve online visibility with a connected business website.
+            branded bulk email, and improve online visibility with a connected business website.
           </p>
           <div className="seo-page__hero-actions">
             <a className="seo-page__secondary" href="mailto:info@sedifex.com">
