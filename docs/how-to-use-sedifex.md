@@ -26,7 +26,7 @@ Navigation settings are grouped like this:
 | **Daily work** | Dashboard, Reports, Items (owner), Inventory (staff), Sell, Customers, Bookings |
 | **Documents, payments & expenses** | Quick Pay, Invoices, Receipts, Expenses, Payments, Donor management, Funds ledger |
 | **Bookings, registration & cases** | Upcoming events, Student registration, Volunteers, Support requests |
-| **Website & marketing** | Integrations, Media Library (optional), Blog, SMS, Bulk email |
+| **Website & marketing** | Integrations, Media Library (optional), Blog, Bulk email |
 | **Settings** | Settings (always available to the owner) |
 
 The page formerly labeled **Business account** is now **Settings**, at the same `/account` URL. The owner can tick **Media Library** under Website & marketing and save; it appears in the sidebar's Website section for permitted users. Untick it to hide that menu entry without deleting pictures or albums. Media Library opens `/media-library` for device and Google Drive uploads and photo/album management.
@@ -54,7 +54,6 @@ Core modules now include:
 | **Payments** | Website, Quick Pay, booking, and other payment activity, including settlement tracking | Owner |
 | **Integrations** | Website/API key, products/services API, booking API, Apps Script, Google Business, and email settings | Owner |
 | **Blog** | Store or business blog posts | Owner, Staff |
-| **SMS** | Bulk SMS or customer messaging | Owner |
 | **Bulk email** | Email marketing and customer updates | Owner |
 | **Donor management** | Donations, expenses, donor records, and NGO-style finance tracking | Owner, Staff |
 | **Funds ledger** | Funds and ledger tracking | Owner, Staff |
@@ -111,7 +110,6 @@ Owners can normally manage the full workspace:
 - Volunteers and support requests where enabled
 - Integrations
 - Blog
-- SMS
 - Bulk email
 - Donor management
 - Funds ledger
@@ -298,7 +296,7 @@ Only owners can void completed sales. A void cannot itself be undone, and attemp
 2. Add courses/classes in **Items**.
 3. Use **Student registration** for new student signups.
 4. Use **Bookings/Classes** and **Upcoming classes** for scheduled lessons.
-5. Use **Bulk email** and **SMS** for student communication.
+5. Use **Bulk email** for student communication.
 6. Publish course data through a custom website connected via **Integrations**.
 
 ### NGO workflow
