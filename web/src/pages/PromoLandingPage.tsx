@@ -613,7 +613,6 @@ export default function PromoLandingPage() {
 
   const promoTitle = profile.title?.trim() || `Special offers at ${profile.storeName}`
   const promoSummary = sanitizeSummary(profile.summary, profile.storeName)
-  const directChatLink = profile.storePhone ? `sms:${profile.storePhone}` : null
   const whatsappLink = buildWhatsAppLink(profile.storePhone, profile.storeName)
   const primaryPromoVideoEmbedUrl = profile.youtubeVideos[0]?.embedUrl ?? profile.youtubeEmbedUrl
   const avatarText = profile.storeName.trim().charAt(0).toUpperCase() || 'S'
@@ -631,7 +630,6 @@ export default function PromoLandingPage() {
             <div className="promo-public-hero__actions">
               {profile.websiteUrl ? <a className="promo-button promo-button--primary" href={profile.websiteUrl} target="_blank" rel="noreferrer noopener">Visit website</a> : null}
               {whatsappLink ? <a className="promo-button" href={whatsappLink} target="_blank" rel="noreferrer noopener">WhatsApp</a> : null}
-              {directChatLink ? <a className="promo-button" href={directChatLink}>Direct chat</a> : null}
             </div>
           </div>
           <div className="promo-public-hero__stats" aria-label="Page summary">
