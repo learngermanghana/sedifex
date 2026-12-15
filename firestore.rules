@@ -406,7 +406,8 @@ service cloud.firestore {
         && subCollection != 'events'
         && subCollection != 'eventActivity'
         && subCollection != 'eventContractTemplates'
-        && subCollection != 'mediaAssets';
+        && subCollection != 'mediaAssets'
+        && subCollection != 'automationSettings';
     }
 
     // Legacy fallback for non-store-scoped collections. Store-scoped,
@@ -438,7 +439,9 @@ service cloud.firestore {
         && topCollection != 'bookingSmsQueue'
         && topCollection != 'bookingSmsDeliveryQueue'
         && topCollection != 'bookingLifecycleSmsQueue'
-        && topCollection != 'bookingLifecycleSmsEvents';
+        && topCollection != 'bookingLifecycleSmsEvents'
+        && topCollection != 'notification_outbox'
+        && topCollection != 'notification_delivery_log';
     }
   }
 }

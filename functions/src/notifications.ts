@@ -13,6 +13,9 @@ type NotificationPayload = { eventType: string; storeId: string; reference?: str
 type StoreBrand = { storeId: string; storeName: string; logoUrl: string | null; brandColor: string; email: string | null; phone: string | null; publicUrl: string | null }
 type NotificationSettings = { customerEmailEnabled: boolean; storeAlertEnabled: boolean; adminEmails: string[]; replyToEmail: string | null; mode: 'sedifex_default' | 'custom_webhook'; customWebhookEnabled: boolean; customWebhookUrl: string | null }
 
+const AUTOMATION_SETTINGS_URL = 'https://sedifex.com/automation'
+const AUTOMATION_SETTINGS_COPY = 'Prefer fewer booking emails? Change or turn off your automated booking emails in Sedifex.'
+
 const DEFAULT_BRAND_COLOR = '#4f46e5'
 const REQUIRED_STORE_ALERT_EVENTS = new Set(['order.created', 'order.confirmed', 'order.pay_on_delivery', 'order.manual_payment', 'booking.created', 'booking.received', 'booking.confirmed', 'booking.rescheduled', 'booking.cancelled', 'booking.payment_submitted', 'booking.payment_received', 'booking.payment_confirmed', 'student_registration.created', 'student_registration.paid', 'donation.created', 'donation.confirmed', 'volunteer.created', 'support_request.created', 'event_registration.created', 'event_registration.confirmed'])
 
@@ -84,16 +87,16 @@ function rowsHtml(rows: Array<[string, string | null]>) {
   return rows.map(([label, value]) => `<tr><td style="padding:9px 0;color:#64748b;font-size:13px;width:38%;vertical-align:top;">${escapeHtml(label)}</td><td style="padding:9px 0;color:#111827;font-size:14px;font-weight:700;vertical-align:top;">${escapeHtml(value)}</td></tr>`).join('')
 }
 
-function buildHtmlEmail(args: { brand: StoreBrand; title: string; intro: string; rows: Array<[string, string | null]>; footerNote: string; actionText?: string; paymentUrl?: string | null; portalUrl?: string | null }) {
+function buildHtmlEmail(args: { brand: StoreBrand; title: string; intro: string; rows: Array<[string, string | null]>; footerNote: string; actionText?: string; paymentUrl?: string | null; portalUrl?: string | null; showAutomationSettings?: boolean }) {
   const brandColor = args.brand.brandColor || DEFAULT_BRAND_COLOR
   const safeStore = escapeHtml(args.brand.storeName)
   const logo = args.brand.logoUrl ? `<img src="${escapeHtml(args.brand.logoUrl)}" alt="${safeStore}" style="height:42px;max-width:180px;object-fit:contain;display:block;margin-bottom:12px;" />` : `<div style="font-weight:900;font-size:24px;letter-spacing:-0.04em;margin-bottom:8px;">${safeStore}</div>`
-  return `<!doctype html><html><body style="margin:0;background:#f5f7fb;font-family:Arial,Helvetica,sans-serif;color:#111827;"><div style="padding:28px 16px;background:#f5f7fb;"><div style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:22px;overflow:hidden;box-shadow:0 24px 80px rgba(15,23,42,0.08);"><div style="background:${escapeHtml(brandColor)};padding:24px 26px;color:#ffffff;">${logo}<p style="margin:0;color:rgba(255,255,255,0.82);font-size:13px;font-weight:700;">Powered by Sedifex</p></div><div style="padding:28px 26px;"><h1 style="margin:0 0 10px;font-size:26px;line-height:1.15;letter-spacing:-0.04em;color:#111827;">${escapeHtml(args.title)}</h1><p style="margin:0;color:#475569;font-size:15px;line-height:1.7;">${escapeHtml(args.intro)}</p>${args.rows.length ? `<div style="margin:22px 0;border:1px solid #e5e7eb;background:#f8fafc;border-radius:16px;padding:14px 18px;"><table style="width:100%;border-collapse:collapse;">${rowsHtml(args.rows)}</table></div>` : ''}${args.actionText ? `<p style="margin:0 0 12px;color:#111827;font-size:14px;line-height:1.6;"><strong>Next step:</strong> ${escapeHtml(args.actionText)}</p>` : ''}${args.portalUrl ? `<p style="margin:20px 0;"><a href="${escapeHtml(args.portalUrl)}" style="display:inline-block;background:${escapeHtml(brandColor)};color:#fff;text-decoration:none;padding:12px 18px;border-radius:10px;font-weight:700;">Confirm attendance or request a new time</a></p><p style="color:#64748b;font-size:12px;">This is your private customer portal link. Do not forward it.</p>` : ''}${args.paymentUrl ? `<p style="margin:22px 0 6px;"><a href="${escapeHtml(args.paymentUrl)}" style="display:inline-block;background:${escapeHtml(brandColor)};color:#ffffff;text-decoration:none;font-weight:800;font-size:14px;padding:12px 18px;border-radius:10px;">Pay securely with Paystack</a></p><p style="margin:0 0 12px;color:#64748b;font-size:12px;line-height:1.6;word-break:break-all;">${escapeHtml(args.paymentUrl)}</p>` : ''}<p style="margin:16px 0 0;color:#64748b;font-size:13px;line-height:1.6;">${escapeHtml(args.footerNote)}</p></div><div style="padding:18px 26px;background:#f8fafc;border-top:1px solid #e5e7eb;color:#64748b;font-size:12px;line-height:1.55;"><p style="margin:0;">This email was sent by ${safeStore} through Sedifex.</p>${args.brand.email ? `<p style="margin:4px 0 0;">Contact: ${escapeHtml(args.brand.email)}${args.brand.phone ? ` · ${escapeHtml(args.brand.phone)}` : ''}</p>` : ''}</div></div></div></body></html>`
+  return `<!doctype html><html><body style="margin:0;background:#f5f7fb;font-family:Arial,Helvetica,sans-serif;color:#111827;"><div style="padding:28px 16px;background:#f5f7fb;"><div style="max-width:640px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:22px;overflow:hidden;box-shadow:0 24px 80px rgba(15,23,42,0.08);"><div style="background:${escapeHtml(brandColor)};padding:24px 26px;color:#ffffff;">${logo}<p style="margin:0;color:rgba(255,255,255,0.82);font-size:13px;font-weight:700;">Powered by Sedifex</p></div><div style="padding:28px 26px;"><h1 style="margin:0 0 10px;font-size:26px;line-height:1.15;letter-spacing:-0.04em;color:#111827;">${escapeHtml(args.title)}</h1><p style="margin:0;color:#475569;font-size:15px;line-height:1.7;">${escapeHtml(args.intro)}</p>${args.paymentUrl ? `<p style="margin:16px 0 6px;"><a href="${escapeHtml(args.paymentUrl)}" style="display:inline-block;background:${escapeHtml(brandColor)};color:#ffffff;text-decoration:none;font-weight:800;font-size:14px;padding:14px 24px;border-radius:10px;">Pay now</a></p><p style="margin:0 0 12px;color:#64748b;font-size:12px;line-height:1.6;word-break:break-all;">Pay securely with Paystack: ${escapeHtml(args.paymentUrl)}</p>` : ''}${args.rows.length ? `<div style="margin:22px 0;border:1px solid #e5e7eb;background:#f8fafc;border-radius:16px;padding:14px 18px;"><table style="width:100%;border-collapse:collapse;">${rowsHtml(args.rows)}</table></div>` : ''}${args.actionText ? `<p style="margin:0 0 12px;color:#111827;font-size:14px;line-height:1.6;"><strong>Next step:</strong> ${escapeHtml(args.actionText)}</p>` : ''}${args.portalUrl ? `<p style="margin:20px 0;"><a href="${escapeHtml(args.portalUrl)}" style="display:inline-block;background:${escapeHtml(brandColor)};color:#fff;text-decoration:none;padding:12px 18px;border-radius:10px;font-weight:700;">Confirm attendance or request a new time</a></p><p style="color:#64748b;font-size:12px;">This is your private customer portal link. Do not forward it.</p>` : ''}<p style="margin:16px 0 0;color:#64748b;font-size:13px;line-height:1.6;">${escapeHtml(args.footerNote)}</p>${args.showAutomationSettings ? `<p style="margin:16px 0 0;color:#475569;font-size:13px;line-height:1.6;">${escapeHtml(AUTOMATION_SETTINGS_COPY)}<br><a href="${AUTOMATION_SETTINGS_URL}" style="color:#334155;text-decoration:underline;font-weight:700;">Manage email automations</a></p>` : ''}</div><div style="padding:18px 26px;background:#f8fafc;border-top:1px solid #e5e7eb;color:#64748b;font-size:12px;line-height:1.55;"><p style="margin:0;">This email was sent by ${safeStore} through Sedifex.</p>${args.brand.email ? `<p style="margin:4px 0 0;">Contact: ${escapeHtml(args.brand.email)}${args.brand.phone ? ` · ${escapeHtml(args.brand.phone)}` : ''}</p>` : ''}</div></div></div></body></html>`
 }
 
-function buildTextEmail(title: string, intro: string, rows: Array<[string, string | null]>, action?: string, paymentUrl?: string | null, portalUrl?: string | null) {
+function buildTextEmail(title: string, intro: string, rows: Array<[string, string | null]>, action?: string, paymentUrl?: string | null, portalUrl?: string | null, showAutomationSettings = false) {
   const details = rows.map(([label, value]) => `${label}: ${value}`).join('\n')
-  return [title, '', intro, details ? `\nDetails\n${details}` : '', action ? `\nNext step: ${action}` : '', paymentUrl ? `\nPay securely with Paystack: ${paymentUrl}` : '', portalUrl ? `\nConfirm attendance or request a new time: ${portalUrl}\nThis is your private portal link. Do not forward it.` : ''].filter(Boolean).join('\n')
+  return [title, '', intro, paymentUrl ? `\nPay now (securely with Paystack): ${paymentUrl}` : '', details ? `\nDetails\n${details}` : '', action ? `\nNext step: ${action}` : '', portalUrl ? `\nConfirm attendance or request a new time: ${portalUrl}\nThis is your private portal link. Do not forward it.` : '', showAutomationSettings ? `\n${AUTOMATION_SETTINGS_COPY}\nManage email automations: ${AUTOMATION_SETTINGS_URL}` : ''].filter(Boolean).join('\n')
 }
 
 async function fetchStoreBrand(storeId: string): Promise<StoreBrand> {
@@ -264,13 +267,17 @@ export async function queueBrandedNotification(payload: NotificationPayload) {
   const brand = await fetchStoreBrand(storeId)
   const settings = await ensureNotificationSettings(storeId, brand)
   const itemName = getDataItemName(payload.data)
-  const copy = eventCopy(payload.eventType, brand.storeName, itemName, payload.data?.paymentVerified === true)
+  const copy = payload.eventType === 'booking.payment_confirmed' && payload.data?.paidConfirmedAutomation === true
+    ? { customerTitle: 'Booking paid and confirmed', customerIntro: `Your payment for ${itemName} has been verified and your booking with ${brand.storeName} is confirmed.`, adminTitle: 'Booking paid and confirmed', adminAction: 'Prepare to deliver the booked service.' }
+    : eventCopy(payload.eventType, brand.storeName, itemName, payload.data?.paymentVerified === true)
   const rows = detailRows(payload, itemName)
   const customerName = text(payload.customer?.name, 160) || 'there'
   const reference = text(payload.reference ?? payload.payment?.reference, 220) || `${payload.eventType}-${Date.now()}`
   const deliveries: Array<Promise<{ created: boolean; webhook: { ok: boolean; attempted: boolean } | null }>> = []
   const customerEmail = email(payload.customer?.email)
-  const paymentUrl = validHttpsUrl(payload.data?.paymentUrl ?? payload.data?.payment_url ?? payload.data?.checkoutUrl ?? payload.data?.checkout_url ?? payload.data?.authorizationUrl ?? payload.data?.authorization_url)
+  const paymentAlreadySettled = payload.data?.paymentVerified === true || isSettled(payload.payment?.status)
+  const bookingNoLongerPayable = ['booking.payment_confirmed', 'booking.cancelled', 'booking.completed'].includes(payload.eventType)
+  const paymentUrl = paymentAlreadySettled || bookingNoLongerPayable ? null : validHttpsUrl(payload.data?.paymentUrl ?? payload.data?.payment_url ?? payload.data?.checkoutUrl ?? payload.data?.checkout_url ?? payload.data?.authorizationUrl ?? payload.data?.authorization_url)
   const portalUrl = payload.eventType.startsWith('booking.reminder_') ? validHttpsUrl(payload.data?.portalUrl) : null
   if (settings.customerEmailEnabled && customerEmail) {
     const title = copy.customerTitle
@@ -284,7 +291,7 @@ export async function queueBrandedNotification(payload: NotificationPayload) {
     const title = copy.adminTitle
     const intro = amount ? `${title}. Amount: ${amount}.` : title
     for (const to of adminEmails) {
-      deliveries.push(createDelivery({ payload: { ...payload, reference }, brand, settings, recipientType: 'store', to, subject: amount ? `${title} - ${amount}` : `${title} - ${brand.storeName}`, html: buildHtmlEmail({ brand, title, intro, rows, actionText: copy.adminAction, footerNote: 'This store alert is enabled automatically for customer and money-related events.' }), text: buildTextEmail(title, intro, rows, copy.adminAction) }))
+      deliveries.push(createDelivery({ payload: { ...payload, reference }, brand, settings, recipientType: 'store', to, subject: amount ? `${title} - ${amount}` : `${title} - ${brand.storeName}`, html: buildHtmlEmail({ brand, title, intro, rows, actionText: copy.adminAction, footerNote: 'This is an automated store notification from Sedifex.', showAutomationSettings: payload.eventType.startsWith('booking.') }), text: buildTextEmail(title, intro, rows, copy.adminAction, undefined, undefined, payload.eventType.startsWith('booking.')) }))
     }
   }
   if (!customerEmail || !settings.customerEmailEnabled || !adminEmails.length) {
@@ -424,6 +431,19 @@ export const notifyDonationCaptured = functions.firestore.document('fund_transac
   if (!isSettled(status) || hasAlreadySettled(before)) return
   await queueBrandedNotification({ eventType: 'donation.confirmed', storeId, reference: text(data.paymentReference ?? data.providerReference ?? paymentRecord.reference, 220) || context.params.transactionId, customer: customerFromRecord(data), payment: { status, amount: numberValue(data.confirmedAmount ?? data.amount ?? paymentRecord.amountPaid ?? paymentRecord.amount), currency: text(paymentRecord.currency, 20) || 'GHS', method: text(paymentRecord.provider, 80) || 'paystack', reference: text(data.paymentReference ?? data.providerReference ?? paymentRecord.reference, 220) || null }, data: { project: text(data.project, 220), category: text(data.category, 220), notes: text(data.description, 1000) }, forceStoreAlert: true })
 })
+
+export async function buildAutomationSample(storeId: string) {
+  const brand = await fetchStoreBrand(storeId)
+  const title = 'Booking paid and confirmed'
+  const intro = `Your payment for Sample service has been verified and your booking with ${brand.storeName} is confirmed.`
+  const rows: Array<[string, string]> = [['Service', 'Sample service'], ['Payment', 'Verified'], ['Booking', 'Confirmed']]
+  const footerNote = 'Sample only — no real booking or payment.'
+  return {
+    brand, subject: `[TEST] ${title} - ${brand.storeName}`,
+    html: buildHtmlEmail({ brand, title, intro, rows, footerNote }),
+    text: buildTextEmail(title, intro, rows) + '\n' + footerNote,
+  }
+}
 
 export const sendBrandedNotificationPreview = functions.https.onCall(async (data, context) => {
   if (!context.auth) throw new functions.https.HttpsError('unauthenticated', 'Sign in required')

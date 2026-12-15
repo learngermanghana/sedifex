@@ -1,6 +1,6 @@
 import { defineString } from 'firebase-functions/params'
 import { defaultDb } from './firestore'
-import { isEmailAutomationEnabled, loadAutomationSettings } from './automationSettings'
+import { isBookingEmailDeliveryEnabled, loadAutomationSettings } from './automationSettings'
 
 const SEDIFEX_NOTIFICATION_WEBHOOK_URL = defineString('SEDIFEX_NOTIFICATION_WEBHOOK_URL', { default: '' })
 const SEDIFEX_BOOKING_EMAIL_WEBHOOK_URL = defineString('SEDIFEX_BOOKING_EMAIL_WEBHOOK_URL', { default: '' })
@@ -219,7 +219,7 @@ export async function deliverTransactionalEmail(
   input: TransactionalEmailDeliveryInput,
 ): Promise<TransactionalEmailDeliveryResult> {
   const settings = await resolveSettings(input.storeId)
-  if (!isEmailAutomationEnabled(settings.automation, input.eventType, input.automaticBookingEmail)) {
+  if (!isBookingEmailDeliveryEnabled(settings.automation, input.eventType, input.automaticBookingEmail === true, input.recipientType, record(input.data))) {
     return noSenderResult(settings, 'automation-disabled')
   }
   if (input.eventType.startsWith('booking.')) {

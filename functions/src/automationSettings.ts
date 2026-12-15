@@ -1,20 +1,10 @@
 import { defaultDb } from './firestore'
 
-export type SmsAutomationStage =
-  | 'booking_received'
-  | 'booking_confirmed'
-  | 'booking_rescheduled'
-  | 'booking_cancelled'
-  | 'payment_confirmation'
-  | 'reminder_3d'
-  | 'reminder_2d'
-  | 'reminder_1d'
-  | 'thank_you'
-export type AutomationChannelRule = { email: boolean; sms: boolean }
+export type AutomationChannelRule = { email: boolean; businessEmail?: boolean; customerEmail?: boolean }
 export type AutomationSettings = {
   emailEnabled: boolean
-  smsEnabled: boolean
   paidBookingEmailOnly: boolean
+  requireBookingConfirmation?: boolean
   channels: Record<string, AutomationChannelRule>
 }
 
@@ -35,29 +25,7 @@ export const AUTOMATION_EMAIL_EVENTS = [
   'booking.reminder_1d',
 ] as const
 
-export const SMS_STAGE_TO_EVENT: Record<SmsAutomationStage, string> = {
-  booking_received: 'booking.received',
-  booking_confirmed: 'booking.confirmed',
-  booking_rescheduled: 'booking.rescheduled',
-  booking_cancelled: 'booking.cancelled',
-  payment_confirmation: 'booking.payment_confirmed',
-  reminder_3d: 'booking.reminder_3d',
-  reminder_2d: 'booking.reminder_2d',
-  reminder_1d: 'booking.reminder_1d',
-  thank_you: 'booking.completed',
-}
-
-export const AUTOMATION_SMS_EVENTS = Object.values(SMS_STAGE_TO_EVENT)
-
 const EMAIL_EVENT_SET = new Set<string>(AUTOMATION_EMAIL_EVENTS)
-const SMS_EVENT_SET = new Set<string>(AUTOMATION_SMS_EVENTS)
-const OPT_IN_SMS_EVENT_SET = new Set<string>([
-  'booking.received',
-  'booking.confirmed',
-  'booking.rescheduled',
-  'booking.cancelled',
-])
-
 function record(value: unknown): RecordMap {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as RecordMap : {}
 }
@@ -67,13 +35,14 @@ export function defaultAutomationSettings(): AutomationSettings {
   for (const eventType of AUTOMATION_EMAIL_EVENTS) {
     channels[eventType] = {
       email: true,
-      sms: SMS_EVENT_SET.has(eventType) && !OPT_IN_SMS_EVENT_SET.has(eventType),
+      businessEmail: true,
+      customerEmail: true,
     }
   }
   return {
     emailEnabled: true,
-    smsEnabled: true,
     paidBookingEmailOnly: false,
+    requireBookingConfirmation: false,
     channels,
   }
 }
@@ -88,16 +57,15 @@ export function parseAutomationSettings(value: unknown): AutomationSettings {
     const rawRule = record(rawChannels[eventType])
     channels[eventType] = {
       email: typeof rawRule.email === 'boolean' ? rawRule.email : defaults.channels[eventType].email,
-      sms: SMS_EVENT_SET.has(eventType)
-        ? (typeof rawRule.sms === 'boolean' ? rawRule.sms : defaults.channels[eventType].sms)
-        : false,
+      businessEmail: typeof rawRule.businessEmail === 'boolean' ? rawRule.businessEmail : (typeof rawRule.email === 'boolean' ? rawRule.email : true),
+      customerEmail: typeof rawRule.customerEmail === 'boolean' ? rawRule.customerEmail : (typeof rawRule.email === 'boolean' ? rawRule.email : true),
     }
   }
 
   return {
     emailEnabled: source.emailEnabled !== false,
-    smsEnabled: source.smsEnabled !== false,
     paidBookingEmailOnly: source.paidBookingEmailOnly === true,
+    requireBookingConfirmation: source.paidBookingEmailOnly === true && source.requireBookingConfirmation === true,
     channels,
   }
 }
@@ -110,26 +78,29 @@ export function isKnownEmailAutomationEvent(eventType: string) {
   return EMAIL_EVENT_SET.has(eventType)
 }
 
-export function isSmsAutomationEvent(eventType: string) {
-  return SMS_EVENT_SET.has(eventType)
-}
-
 export function isEmailAutomationEnabled(settings: AutomationSettings, eventType: string, automaticBookingEmail = false) {
   if (settings.paidBookingEmailOnly && (eventType.startsWith('booking.') || automaticBookingEmail)) {
     return settings.emailEnabled && eventType === 'booking.payment_confirmed'
   }
   if (!isKnownEmailAutomationEvent(eventType)) return true
-  return settings.emailEnabled && settings.channels[eventType]?.email !== false
+  const rule = settings.channels[eventType]
+  return settings.emailEnabled && ((rule?.businessEmail ?? rule?.email ?? true) || (rule?.customerEmail ?? rule?.email ?? true))
 }
 
-export function isSmsAutomationEnabledForEvent(settings: AutomationSettings, eventType: string) {
-  return isSmsAutomationEvent(eventType)
-    && settings.smsEnabled
-    && settings.channels[eventType]?.sms !== false
-}
-
-export function isSmsAutomationEnabledForStage(settings: AutomationSettings, stage: SmsAutomationStage) {
-  return isSmsAutomationEnabledForEvent(settings, SMS_STAGE_TO_EVENT[stage])
+export function isBookingEmailDeliveryEnabled(settings: AutomationSettings, eventType: string, automaticBookingEmail: boolean, recipientType: string, data: RecordMap) {
+  if (!isEmailAutomationEnabled(settings, eventType, automaticBookingEmail)) return false
+  if (settings.paidBookingEmailOnly && (eventType.startsWith('booking.') || automaticBookingEmail)) {
+    if (settings.requireBookingConfirmation) {
+      return eventType === 'booking.payment_confirmed' && data.paidConfirmedAutomation === true
+        && data.paymentVerified === true && data.bookingStatus === 'confirmed'
+    }
+    return true
+  }
+  if (!isKnownEmailAutomationEvent(eventType)) return true
+  const rule = settings.channels[eventType]
+  if (recipientType === 'store') return rule?.businessEmail ?? rule?.email ?? true
+  if (recipientType === 'customer') return rule?.customerEmail ?? rule?.email ?? true
+  return true
 }
 
 export function automationSettingsRef(storeId: string) {

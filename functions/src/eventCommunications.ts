@@ -3,21 +3,12 @@ import { defineString } from 'firebase-functions/params'
 import { admin, defaultDb } from './firestore'
 import { appendNotificationOutboxRow, getDefaultSpreadsheetId } from './googleSheets'
 import { deliverTransactionalEmail } from './emailDelivery'
-import {
-  calculateSmsCredits,
-  formatSmsAddress,
-  loadSmsRateTable,
-  resolveStoreSmsGateway,
-  sendSmsViaHubtel,
-} from './smsGateway'
 
 const TIME_ZONE = 'Africa/Accra'
 const SEDIFEX_NOTIFICATION_WEBHOOK_URL = defineString('SEDIFEX_NOTIFICATION_WEBHOOK_URL', { default: '' })
 const SEDIFEX_NOTIFICATION_SHARED_SECRET = defineString('SEDIFEX_NOTIFICATION_SHARED_SECRET', { default: '' })
 const PAYMENT_REMINDER_DAYS = new Set([14, 7, 3, 1])
 const APPROVAL_REMINDER_DAYS = new Set([7, 3, 1])
-const SMS_RETRY_MINUTES = 60
-const SMS_MAX_ATTEMPTS = 3
 
 type RecordMap = Record<string, unknown>
 type RecipientKind = 'client' | 'vendor' | 'staff'
@@ -47,7 +38,6 @@ type Recipient = {
 type CommunicationSettings = {
   enabled: boolean
   emailEnabled: boolean
-  smsEnabled: boolean
   paymentRemindersEnabled: boolean
   approvalRemindersEnabled: boolean
   vendorNotificationsEnabled: boolean
@@ -206,7 +196,6 @@ function communicationSettings(eventData: RecordMap, storeData: RecordMap): Comm
   return {
     enabled: resolved('enabled'),
     emailEnabled: resolved('emailEnabled'),
-    smsEnabled: resolved('smsEnabled'),
     paymentRemindersEnabled: resolved('paymentRemindersEnabled'),
     approvalRemindersEnabled: resolved('approvalRemindersEnabled'),
     vendorNotificationsEnabled: resolved('vendorNotificationsEnabled'),
@@ -402,29 +391,6 @@ function introFor(
     case 'vendor_thank_you':
       return `Thank you for supporting ${title}. ${business} appreciates your contribution and coordination with the event team.`
   }
-}
-
-function smsFor(
-  stage: CommunicationStage,
-  context: EventContext,
-  recipient: Recipient,
-  extra: { daysUntil?: number; outstanding?: number } = {},
-) {
-  const firstName = recipient.name.split(/\s+/)[0] || 'there'
-  const title = eventTitle(context.data).slice(0, 55)
-  const date = displayDate(eventDate(context.data)).replace(/,? \d{4}$/, '')
-  const venue = eventVenue(context.data).slice(0, 45)
-  const business = context.brand.storeName.slice(0, 35)
-  if (stage === 'approval_request') return `Hi ${firstName}, ${business} sent the agreement for ${title}. Please review it and contact us with any questions.`
-  if (stage === 'approval_reminder') return `Hi ${firstName}, reminder from ${business}: the agreement for ${title} is still awaiting approval. Event: ${date}.`
-  if (stage === 'payment_reminder') return `Hi ${firstName}, ${business} reminder: ${extra.outstanding ? `${money(extra.outstanding)} remains for ` : 'a balance remains for '}${title} on ${date}. Please arrange payment or contact us.`
-  if (stage === 'vendor_confirmation') return `Hi ${firstName}, you are confirmed for ${title} on ${date}${recipient.role ? ` as ${recipient.role}` : ''}. ${venue ? `Venue: ${venue}. ` : ''}Thank you, ${business}.`
-  if (stage === 'vendor_event_reminder') return `Hi ${firstName}, ${title} is ${extra.daysUntil === 0 ? 'today' : 'tomorrow'}${recipient.role ? `; role: ${recipient.role}` : ''}. ${venue ? `Venue: ${venue}. ` : ''}Please confirm readiness.`
-  if (stage === 'staff_assignment' || stage === 'staff_assignment_updated') return `Hi ${firstName}, ${stage === 'staff_assignment_updated' ? 'updated assignment' : 'assignment'}: ${title}, ${date}${recipient.role ? `, role ${recipient.role}` : ''}${recipient.callTime ? `, call ${displayTime(recipient.callTime)}` : ''}. ${venue ? `Venue: ${venue}.` : ''}`
-  if (stage === 'staff_event_reminder') return `Hi ${firstName}, team reminder: ${title} is ${extra.daysUntil === 0 ? 'today' : 'tomorrow'}${recipient.callTime ? `; call ${displayTime(recipient.callTime)}` : ''}. ${venue ? `Venue: ${venue}.` : ''}`
-  if (stage === 'client_event_reminder') return `Hi ${firstName}, ${business} reminder: ${title} is ${extra.daysUntil === 0 ? 'today' : 'tomorrow'}${eventTime(context.data) ? ` at ${displayTime(eventTime(context.data))}` : ''}. ${venue ? `Venue: ${venue}.` : ''}`
-  if (stage === 'client_thank_you') return `Hi ${firstName}, thank you for choosing ${business} for ${title}. We appreciate you.${context.settings.recommendationRequestEnabled ? ' If you were happy, please reply with a recommendation or review.' : ''}`
-  return `Hi ${firstName}, thank you for supporting ${title}. ${business} appreciates your work and coordination with the event team.`
 }
 
 function communicationRows(context: EventContext, recipient: Recipient, extra: { outstanding?: number } = {}) {
@@ -630,169 +596,6 @@ async function queueEventEmail(
   }
 }
 
-async function eventSmsRunLog(
-  context: EventContext,
-  stage: CommunicationStage,
-  recipient: Recipient,
-  message: string,
-  phone: string,
-  debit: number,
-  refund: number,
-  status: 'sent' | 'failed',
-  error = '',
-) {
-  try {
-    await defaultDb.collection('stores').doc(context.storeId).collection('bulkMessageRuns').add({
-      storeId: context.storeId,
-      channel: 'sms',
-      source: 'event_automation',
-      eventId: context.eventId,
-      eventCode: eventCode(context.data),
-      stage,
-      message,
-      attempted: 1,
-      sent: status === 'sent' ? 1 : 0,
-      failed: status === 'failed' ? 1 : 0,
-      deliveryStatus: status === 'sent' ? 'all_sent' : 'all_failed',
-      creditsDebited: debit,
-      creditsRefunded: refund,
-      recipients: [{ id: recipient.id, name: recipient.name || null, phone, kind: recipient.kind }],
-      failures: error ? [{ phone, error }] : [],
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-    })
-  } catch (logError) {
-    functions.logger.warn('event SMS audit log failed', {
-      storeId: context.storeId,
-      eventId: context.eventId,
-      error: logError instanceof Error ? logError.message : String(logError),
-    })
-  }
-}
-
-async function sendEventSms(
-  context: EventContext,
-  stage: CommunicationStage,
-  recipient: Recipient,
-  reference: string,
-  extra: { daysUntil?: number; outstanding?: number } = {},
-) {
-  if (!context.settings.smsEnabled || !recipient.phone) return { sent: false, reason: 'sms-disabled-or-missing' }
-  const phone = formatSmsAddress(recipient.phone)
-  if (!phone) return { sent: false, reason: 'invalid-phone' }
-  const gateway = resolveStoreSmsGateway(context.storeData)
-  if (!gateway) return { sent: false, reason: 'sms-not-configured' }
-  const message = smsFor(stage, context, recipient, extra)
-  const rates = await loadSmsRateTable()
-  const cost = calculateSmsCredits(phone, message, rates)
-  const logRef = context.ref.collection('communicationLog').doc(safeId(`${reference}|${recipient.kind}|${recipient.id}|sms`))
-  const storeRef = defaultDb.collection('stores').doc(context.storeId)
-  const claimId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-  let claimed = false
-  let claimReason = 'not-claimed'
-
-  await defaultDb.runTransaction(async transaction => {
-    const [existing, storeSnapshot] = await Promise.all([transaction.get(logRef), transaction.get(storeRef)])
-    const previous = existing.exists ? existing.data() as RecordMap : {}
-    const previousStatus = normalizeStatus(previous.status)
-    const attempts = Number(previous.attemptCount) || 0
-    if (previousStatus === 'sent' || previousStatus === 'sending' || previousStatus === 'unknown') {
-      claimReason = 'duplicate-or-in-flight'
-      return
-    }
-    const nextRetryAt = previous.nextRetryAt && typeof (previous.nextRetryAt as { toDate?: () => Date }).toDate === 'function'
-      ? (previous.nextRetryAt as { toDate: () => Date }).toDate()
-      : null
-    if (previousStatus === 'failed' && (attempts >= SMS_MAX_ATTEMPTS || (nextRetryAt && nextRetryAt.getTime() > Date.now()))) {
-      claimReason = attempts >= SMS_MAX_ATTEMPTS ? 'max-attempts' : 'backoff'
-      return
-    }
-    if (!storeSnapshot.exists) {
-      claimReason = 'store-not-found'
-      return
-    }
-    const currentStore = storeSnapshot.data() as RecordMap
-    if (!resolveStoreSmsGateway(currentStore)) {
-      claimReason = 'sms-not-configured'
-      return
-    }
-    const balance = typeof currentStore.bulkMessagingCredits === 'number' && Number.isFinite(currentStore.bulkMessagingCredits)
-      ? currentStore.bulkMessagingCredits
-      : 0
-    if (balance < cost.credits) {
-      claimReason = 'insufficient-credits'
-      return
-    }
-    transaction.update(storeRef, {
-      bulkMessagingCredits: balance - cost.credits,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    })
-    transaction.set(logRef, {
-      storeId: context.storeId,
-      eventId: context.eventId,
-      eventCode: eventCode(context.data),
-      stage,
-      reference,
-      channel: 'sms',
-      recipientId: recipient.id,
-      recipientKind: recipient.kind,
-      recipientName: recipient.name || null,
-      phone,
-      message,
-      status: 'sending',
-      claimId,
-      creditsDebited: cost.credits,
-      smsSegments: cost.segments,
-      rateGroup: cost.group,
-      senderId: gateway.senderId,
-      attemptCount: attempts + 1,
-      lastAttemptAt: admin.firestore.FieldValue.serverTimestamp(),
-      nextRetryAt: null,
-      lastError: null,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      createdAt: existing.exists ? previous.createdAt || admin.firestore.FieldValue.serverTimestamp() : admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true })
-    claimed = true
-    claimReason = 'claimed'
-  })
-
-  if (!claimed) return { sent: false, reason: claimReason }
-
-  try {
-    const receipt = await sendSmsViaHubtel({ gateway, to: phone, body: message })
-    await logRef.set({
-      status: 'sent',
-      provider: 'hubtel',
-      providerMessageId: receipt.messageId,
-      sentAt: admin.firestore.FieldValue.serverTimestamp(),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true })
-    await eventSmsRunLog(context, stage, recipient, message, phone, cost.credits, 0, 'sent')
-    return { sent: true, reason: 'sent' }
-  } catch (sendError) {
-    const safeError = (sendError instanceof Error ? sendError.message : 'event-sms-send-failed').slice(0, 500)
-    await defaultDb.runTransaction(async transaction => {
-      const current = await transaction.get(logRef)
-      if (!current.exists) return
-      const data = current.data() as RecordMap
-      if (text(data.claimId, 200) !== claimId || normalizeStatus(data.status) !== 'sending') return
-      transaction.update(storeRef, {
-        bulkMessagingCredits: admin.firestore.FieldValue.increment(cost.credits),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      })
-      transaction.set(logRef, {
-        status: 'failed',
-        lastError: safeError,
-        creditsRefunded: cost.credits,
-        failedAt: admin.firestore.FieldValue.serverTimestamp(),
-        nextRetryAt: admin.firestore.Timestamp.fromDate(new Date(Date.now() + SMS_RETRY_MINUTES * 60000)),
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      }, { merge: true })
-    })
-    await eventSmsRunLog(context, stage, recipient, message, phone, cost.credits, cost.credits, 'failed', safeError)
-    return { sent: false, reason: 'failed' }
-  }
-}
-
 async function dispatch(
   context: EventContext,
   stage: CommunicationStage,
@@ -800,10 +603,9 @@ async function dispatch(
   reference: string,
   extra: { daysUntil?: number; outstanding?: number } = {},
 ) {
-  if (!context.settings.enabled || !recipient || (!recipient.email && !recipient.phone)) return
+  if (!context.settings.enabled || !recipient || !recipient.email) return
   const results = await Promise.allSettled([
     queueEventEmail(context, stage, recipient, reference, extra),
-    sendEventSms(context, stage, recipient, reference, extra),
   ])
   functions.logger.info('event communication dispatched', {
     storeId: context.storeId,

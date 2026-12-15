@@ -20,6 +20,18 @@ function runNotificationCopyChecks() {
     'Pay securely with Paystack',
     "parsed.protocol === 'https:'",
   ], 'notifications')
+  const html = notifications.slice(notifications.indexOf('function buildHtmlEmail'), notifications.indexOf('function buildTextEmail'))
+  const plain = notifications.slice(notifications.indexOf('function buildTextEmail'), notifications.indexOf('async function fetchStoreBrand'))
+  assert.ok(html.includes('>Pay now</a>'), 'payment button should use a clear action label')
+  assert.ok(html.indexOf('>Pay now</a>') < html.indexOf('args.rows.length'), 'payment button must appear before booking details')
+  assert.ok(plain.indexOf('Pay now (securely with Paystack)') < plain.indexOf('Details'), 'plain text payment link must also be near the top')
+  includesAll(notifications, [
+    "https://sedifex.com/automation",
+    "showAutomationSettings: payload.eventType.startsWith('booking.')",
+    "paymentAlreadySettled || bookingNoLongerPayable ? null",
+  ], 'store controls and payment eligibility')
+  const customer = notifications.slice(notifications.indexOf('if (settings.customerEmailEnabled && customerEmail)'), notifications.indexOf('const forceStoreAlert = payload.forceStoreAlert'))
+  assert.ok(!customer.includes('showAutomationSettings'), 'customers must not receive the owner settings link')
 }
 
 function runPendingPaymentChecks() {

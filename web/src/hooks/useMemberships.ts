@@ -96,6 +96,7 @@ export function useMemberships(_activeStoreId?: string | null) {
   const [loading, setLoading] = useState(true)
   const [memberships, setMemberships] = useState<Membership[]>([])
   const [error, setError] = useState<unknown>(null)
+  const [linkedLoadFailed, setLinkedLoadFailed] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -104,6 +105,7 @@ export function useMemberships(_activeStoreId?: string | null) {
       if (!user) {
         if (!cancelled) {
           setMemberships([])
+          setLinkedLoadFailed(false)
           setError(null)
           setLoading(false)
         }
@@ -112,6 +114,7 @@ export function useMemberships(_activeStoreId?: string | null) {
 
       if (!cancelled) {
         setLoading(true)
+        setLinkedLoadFailed(false)
         setError(null)
       }
 
@@ -124,7 +127,17 @@ export function useMemberships(_activeStoreId?: string | null) {
         if (cancelled) return
 
         const rows = snapshot.docs.map(mapMembershipSnapshot)
-        const linkedRows = await loadLinkedChildMemberships(rows, user.uid)
+        // Direct memberships remain valid even when linked-store discovery fails.
+        let linkedRows: Membership[] = []
+        let linkedFailed = false
+        try {
+          linkedRows = await loadLinkedChildMemberships(rows, user.uid)
+        } catch (linkedError) {
+          linkedFailed = true
+          console.warn('[memberships] Linked workspace lookup failed', linkedError)
+        }
+        if (cancelled) return
+        setLinkedLoadFailed(linkedFailed)
         const merged = [...rows]
         linkedRows.forEach(linked => {
           if (!merged.some(row => row.storeId === linked.storeId)) {
@@ -150,5 +163,5 @@ export function useMemberships(_activeStoreId?: string | null) {
     }
   }, [user?.uid])
 
-  return { loading, memberships, error }
+  return { loading, memberships, error, linkedLoadFailed }
 }

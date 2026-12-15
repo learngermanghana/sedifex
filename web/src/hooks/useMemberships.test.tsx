@@ -188,4 +188,26 @@ describe('useMemberships', () => {
       'child-store-1',
     ])
   })
+  it('preserves verified direct memberships if linked workspace discovery fails', async () => {
+    mockUseAuthUser.mockReturnValue({ uid: 'owner-123' })
+    getDocsMock
+      .mockResolvedValueOnce({ docs: [{ id: 'owner-doc', data: () => ({
+        uid: 'owner-123', role: 'owner', storeId: 'mother-store',
+      }) }] })
+      .mockRejectedValueOnce(new Error('linked lookup unavailable'))
+    const { result } = renderHook(() => useMemberships())
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.memberships.map(row => row.storeId)).toEqual(['mother-store'])
+    expect(result.current.error).toBeNull()
+    expect(result.current.linkedLoadFailed).toBe(true)
+  })
+
+  it('does not grant access when the primary membership query fails', async () => {
+    mockUseAuthUser.mockReturnValue({ uid: 'owner-123' })
+    getDocsMock.mockRejectedValueOnce(new Error('membership lookup unavailable'))
+    const { result } = renderHook(() => useMemberships())
+    await waitFor(() => expect(result.current.loading).toBe(false))
+    expect(result.current.memberships).toEqual([])
+    expect(result.current.error).toBeTruthy()
+  })
 })

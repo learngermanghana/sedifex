@@ -228,9 +228,9 @@ export default function InventorySystemGhana() {
             </p>
           </article>
           <article className="seo-page__card">
-            <h3>Bulk SMS outreach</h3>
+            <h3>Bulk email outreach</h3>
             <p>
-              Send targeted SMS updates to customers about offers, new arrivals, or
+              Send targeted email updates to customers about offers, new arrivals, or
               outstanding balances.
             </p>
           </article>

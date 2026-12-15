@@ -216,4 +216,25 @@ describe('useActiveStore', () => {
       expect(second.result.current.storeId).toBe('store-b')
     })
   })
+  it('keeps a verified direct store usable after linked discovery fails', async () => {
+    mockUseMemberships.mockReturnValue({
+      memberships: [createMembership('direct-store')], loading: false, error: null, linkedLoadFailed: true,
+    })
+    window.localStorage.setItem(getActiveStoreStorageKey('user-1'), 'direct-store')
+    const { result } = renderHook(() => useActiveStore())
+    expect(result.current.storeId).toBe('direct-store')
+    expect(result.current.error).toBeNull()
+  })
+
+  it('does not switch or expose an unverified selected linked store', async () => {
+    mockUseMemberships.mockReturnValue({
+      memberships: [createMembership('direct-store')], loading: false, error: null, linkedLoadFailed: true,
+    })
+    const key = getActiveStoreStorageKey('user-1')
+    window.localStorage.setItem(key, 'linked-store')
+    const { result } = renderHook(() => useActiveStore())
+    expect(result.current.storeId).toBeNull()
+    expect(result.current.error).toBeTruthy()
+    expect(window.localStorage.getItem(key)).toBe('linked-store')
+  })
 })

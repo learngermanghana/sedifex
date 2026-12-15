@@ -19,15 +19,17 @@ const STORE_ERROR_MESSAGE = 'We could not load your workspace access. Some featu
 export function useActiveStore(): ActiveStoreState {
   const user = useAuthUser()
   const [selectedStoreId, setSelectedStoreId] = useState<string | null>(() => readActiveStoreId(user?.uid))
-  const { memberships, loading, error } = useMemberships(selectedStoreId)
+  const { memberships, loading, error, linkedLoadFailed } = useMemberships(selectedStoreId)
 
   const membershipStoreIds = useMemo(
     () => memberships.map(m => m.storeId).filter((storeId): storeId is string => Boolean(storeId)),
     [memberships],
   )
   const fallbackStoreId = membershipStoreIds[0] ?? null
-  const activeStoreId = selectedStoreId ?? fallbackStoreId
-  const hasError = error != null
+  // Do not silently switch a selected linked workspace when discovery failed.
+  const unresolvedSelection = Boolean(linkedLoadFailed && selectedStoreId && !membershipStoreIds.includes(selectedStoreId))
+  const activeStoreId = unresolvedSelection ? null : selectedStoreId ?? fallbackStoreId
+  const hasError = error != null || unresolvedSelection
 
   useEffect(() => {
     setSelectedStoreId(readActiveStoreId(user?.uid))
@@ -74,7 +76,7 @@ export function useActiveStore(): ActiveStoreState {
   }, [user?.uid])
 
   useEffect(() => {
-    if (!user?.uid) return
+    if (!user?.uid || loading || unresolvedSelection) return
 
     if (!selectedStoreId && fallbackStoreId) {
       setSelectedStoreId(fallbackStoreId)
@@ -86,7 +88,7 @@ export function useActiveStore(): ActiveStoreState {
       setSelectedStoreId(fallbackStoreId)
       persistActiveStoreIdForUser(user.uid, fallbackStoreId)
     }
-  }, [fallbackStoreId, membershipStoreIds, selectedStoreId, user?.uid])
+  }, [fallbackStoreId, membershipStoreIds, selectedStoreId, user?.uid, loading, unresolvedSelection])
 
   const setActiveStoreId = useCallback(
     (storeId: string | null) => {

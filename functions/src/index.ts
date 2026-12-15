@@ -37,12 +37,15 @@ export { v1IntegrationBookings } from './integrationBookings'
 export { manageBookingCollaboration } from './bookingCollaboration'
 export { createBookingPaymentLink, openBookingPaymentLink } from './bookingPaymentLinks'
 
-// Recurring Cloud Scheduler jobs and automatic SMS pipelines are intentionally
+// Unneeded recurring Cloud Scheduler jobs are intentionally
 // not exported. Sedifex keeps manual/user-triggered communication paths while
 // avoiding background Cloud Run invocations when the product is lightly used.
 export {
   getAutomationCenterState,
   saveAutomationCenterSettings,
+  getAutomationEmailHistory,
+  previewAutomationEmail,
+  sendAutomationTestEmail,
 } from './automationCenter'
 export { runEventCommunicationsNow } from './eventCommunications'
 export { notifyUnpaidBookingCreated } from './bookingEmailNotifications'

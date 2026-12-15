@@ -2,7 +2,7 @@ import * as functions from 'firebase-functions/v1'
 import { admin, defaultDb } from '../firestore'
 
 const VALID_ROLES = new Set(['owner', 'staff'])
-const RECEIPT_CHANNELS = new Set(['email', 'sms', 'whatsapp'])
+const RECEIPT_CHANNELS = new Set(['email', 'whatsapp'])
 const RECEIPT_STATUSES = new Set(['attempt', 'failed', 'sent'])
 
 function getRoleFromToken(token: Record<string, unknown> | undefined) {

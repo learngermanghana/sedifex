@@ -181,7 +181,7 @@ export default function QuickPay() {
                   Copy payment link
                 </button>
               </div>
-              <p>This is the most important link. Add it to WhatsApp, Instagram, flyers, SMS, or your website.</p>
+              <p>This is the most important link. Add it to WhatsApp, Instagram, flyers, or your website.</p>
             </div>
           </section>
         ) : null}
@@ -215,7 +215,7 @@ export default function QuickPay() {
               <div>
                 <p className="quick-pay-admin__eyebrow">Message to customer</p>
                 <h3>Ready-to-send payment message</h3>
-                <p>Copy this message and send it by WhatsApp, SMS, email, or social media inbox.</p>
+                <p>Copy this message and send it by WhatsApp, email, or social media inbox.</p>
               </div>
               <button type="button" className="button button--ghost" onClick={handleCopyMessage}>
                 Copy message

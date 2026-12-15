@@ -156,7 +156,7 @@ export default function PrivacyPage() {
           </li>
           <li>
             <strong>Booking service providers</strong> – cloud hosting and database
-            providers, payment processors, email or SMS delivery services and merchant-
+            providers, payment processors, email delivery services and merchant-
             configured integrations (such as Google Sheets through Apps Script) may
             receive booking information needed for the enabled service and may hold
             copies. Authorized Sedifex support and administration personnel may access
