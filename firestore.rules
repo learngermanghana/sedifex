@@ -407,7 +407,8 @@ service cloud.firestore {
         && subCollection != 'eventActivity'
         && subCollection != 'eventContractTemplates'
         && subCollection != 'mediaAssets'
-        && subCollection != 'automationSettings';
+        && subCollection != 'automationSettings'
+        && subCollection != 'appointmentDayGuards';
     }
 
     // Legacy fallback for non-store-scoped collections. Store-scoped,
