@@ -436,7 +436,7 @@ export async function buildAutomationSample(storeId: string) {
   return {
     brand, subject: `[TEST] ${title} - ${brand.storeName}`,
     html: buildHtmlEmail({ brand, title, intro, rows, footerNote }),
-    text: buildTextEmail(title, intro, rows) + '\\n' + footerNote,
+    text: buildTextEmail(title, intro, rows) + '\n' + footerNote,
   }
 }
 
