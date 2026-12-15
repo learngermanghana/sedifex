@@ -486,7 +486,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       }
       const policy = weeklyAvailability(settings,serviceId)
       const day = policy.strict ? await appointmentsForDay(storeId,date).get() : null
-      const times = appointmentTimes(policy,date,now,day?.docs.map(d=>d.data()) ?? [],serviceId,(day?.size ?? 0)>APPOINTMENT_DAY_LIMIT)
+      const times = appointmentTimes(policy,date,now,day?.docs.map(d=>d.data()) ?? [],serviceId,(day?.docs.length ?? 0)>APPOINTMENT_DAY_LIMIT)
       rememberTimes(key,now,times); respond(times)
     } catch (error) {
       functions.logger.error('Appointment availability failed',{storeId,error})
@@ -631,7 +631,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       const service = publicBookService(doc.id, doc.data(), id)
       if (!service) return null
       const linked = await serviceSlots(id, doc.id).get()
-      return linked.empty ? service : null
+      return linked.empty ? {...service, appointmentWindowDays: weeklyAvailability(website!,doc.id).windowDays} : null
     }))
     const directServices = directOffers.filter((offer): offer is NonNullable<typeof offer> => offer !== null)
     if (directStoreId && !publishedSlug(website) && asObject(website.get('publicBooking')).enabled !== true && !offers.length && !directServices.length) {
@@ -989,7 +989,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
             appointmentGuard = storeRef.collection('appointmentDayGuards').doc(bookingDate)
             await tx.get(appointmentGuard)
             const day = await tx.get(appointmentsForDay(storeId,bookingDate))
-            const times = appointmentTimes(policy,bookingDate,Date.now(),day.docs.map(d=>d.data()),serviceId,day.size>APPOINTMENT_DAY_LIMIT)
+            const times = appointmentTimes(policy,bookingDate,Date.now(),day.docs.map(d=>d.data()),serviceId,day.docs.length>APPOINTMENT_DAY_LIMIT)
             if (!times.includes(bookingTime)) throw new Error('appointment-unavailable')
           }
         }
