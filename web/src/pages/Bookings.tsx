@@ -18,6 +18,7 @@ import {
 import { Link, useLocation } from "react-router-dom";
 import { db } from "../firebase";
 import { useActiveStore } from "../hooks/useActiveStore";
+import { useMemberships } from "../hooks/useMemberships";
 import StatusBadge from "../components/StatusBadge";
 import "./Bookings.css";
 import BookingPublicSettings from "./BookingPublicSettings";
@@ -174,6 +175,8 @@ function BookingIcon({ name }: { name: string }) {
 
 export default function Bookings() {
   const { storeId } = useActiveStore();
+  const { memberships } = useMemberships();
+  const canManageNotifications = memberships.some(member => member.storeId === storeId && member.role === 'owner');
   const location = useLocation();
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -621,6 +624,7 @@ export default function Bookings() {
           </div>
           {section === "bookings" && <div className="bookings-page__header-actions">
             <button type="button" className="btn btn-secondary booking-refresh" disabled={loading} onClick={() => void loadBookings()}><BookingIcon name="refresh" /> {loading ? "Refreshing…" : "Refresh"}</button>
+            {canManageNotifications && <Link to="/automation" className="btn btn-secondary">Notification settings</Link>}
             <Link to="/bookings/new" className="button button--primary booking-add">+ Add booking</Link>
           </div>}
         </header>
