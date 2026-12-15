@@ -38,14 +38,6 @@ export type SedifexPlanEntitlements = {
     bookingsApi: boolean
     websiteSalesReport: boolean
     marketplaceSalesReport: boolean
-    brandedSms: boolean
-  }
-  sms: {
-    brandedSmsAvailable: boolean
-    requiresPurchasedCredits: boolean
-    includedMonthlyCredits: number
-    creditModel: 'pay_as_you_go'
-    note: string
   }
 }
 
@@ -86,14 +78,6 @@ export const SEDIFEX_PRICING_PLANS: Record<SedifexPlanId, SedifexPlanEntitlement
       bookingsApi: false,
       websiteSalesReport: false,
       marketplaceSalesReport: false,
-      brandedSms: true,
-    },
-    sms: {
-      brandedSmsAvailable: true,
-      requiresPurchasedCredits: true,
-      includedMonthlyCredits: 0,
-      creditModel: 'pay_as_you_go',
-      note: 'Branded SMS is available when SMS credits are purchased. No monthly SMS credits are bundled with the plan.',
     },
   },
   business: {
@@ -132,14 +116,6 @@ export const SEDIFEX_PRICING_PLANS: Record<SedifexPlanId, SedifexPlanEntitlement
       bookingsApi: false,
       websiteSalesReport: false,
       marketplaceSalesReport: false,
-      brandedSms: true,
-    },
-    sms: {
-      brandedSmsAvailable: true,
-      requiresPurchasedCredits: true,
-      includedMonthlyCredits: 0,
-      creditModel: 'pay_as_you_go',
-      note: 'Branded SMS is available when SMS credits are purchased. No monthly SMS credits are bundled with the plan.',
     },
   },
   growth_website: {
@@ -178,14 +154,6 @@ export const SEDIFEX_PRICING_PLANS: Record<SedifexPlanId, SedifexPlanEntitlement
       bookingsApi: true,
       websiteSalesReport: true,
       marketplaceSalesReport: true,
-      brandedSms: true,
-    },
-    sms: {
-      brandedSmsAvailable: true,
-      requiresPurchasedCredits: true,
-      includedMonthlyCredits: 0,
-      creditModel: 'pay_as_you_go',
-      note: 'Branded SMS is available when SMS credits are purchased. No monthly SMS credits are bundled with the plan.',
     },
   },
 }
@@ -226,18 +194,12 @@ export function canUploadProduct(planId: string | null | undefined, currentProdu
   return currentProductCount < plan.productServiceLimit
 }
 
-export function canUseBrandedSms(planId: string | null | undefined, smsCreditBalance: number): boolean {
-  const plan = getPlanEntitlements(planId)
-  return plan.sms.brandedSmsAvailable && smsCreditBalance > 0
-}
-
 export const getPricingPlans = functions.https.onCall(async () => ({
   ok: true,
   plans: [SEDIFEX_PRICING_PLANS.growth_website],
   legacyPlanMap: LEGACY_PLAN_MAP,
   rules: {
     productUpload: 'Starter is limited to 50 products/services. Paid plans are unlimited under fair use.',
-    brandedSms: 'Branded SMS is available on all plans when SMS credits are purchased.',
     workspace: 'One subscription includes one owned workspace. Paid plans can add extra owned workspaces at the configured add-on price.',
     legacyContracts: 'Existing paid legacy contracts keep access until their current period ends. On renewal, customers choose the single Sedifex Business annual subscription.',
   },
