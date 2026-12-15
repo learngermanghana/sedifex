@@ -415,6 +415,7 @@ export default function IntegrationSettingsHub({ defaultTab = 'website' }: Props
             <button type="button" className="button button--secondary" onClick={() => copy(endpoint('/v1IntegrationProducts'), 'Products/services endpoint')}>Copy products/services endpoint</button>
             <button type="button" className="button button--secondary" onClick={() => copy(endpoint('/v1IntegrationBookings'), 'Bookings endpoint')}>Copy bookings endpoint</button>
             <button type="button" className="button button--secondary" onClick={() => copy(`${endpoint('/v1IntegrationAvailability')}&serviceId=SERVICE_ID&from=FROM_ISO&to=TO_ISO`, 'Availability endpoint')}>Copy availability endpoint</button>
+            <button type="button" className="button button--secondary" onClick={() => copy(endpoint('/v1IntegrationBookings') + '&publicAppointments=1&serviceId=SERVICE_ID&date=YYYY-MM-DD', 'Appointment times endpoint')}>Copy appointment times endpoint</button>
             <button type="button" className="button button--secondary" onClick={() => copy(endpoint('/integrationGallery'), 'Gallery endpoint')}>Copy gallery endpoint</button>
             <button type="button" className="button" onClick={saveApiBaseSettings} disabled={isSaving}>{isSaving ? 'Saving…' : 'Save API settings'}</button>
           </div>
