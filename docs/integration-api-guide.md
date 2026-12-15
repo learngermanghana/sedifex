@@ -1170,3 +1170,20 @@ Never log the full API key.
 - Confirm product prices and checkout totals server-side.
 - Do not use browser-only calculations for payment totals.
 - Log request IDs, not secrets.
+
+
+### Online appointment times (optional)
+
+For direct services (without event slot IDs), use the following additive endpoint when a customer selects a date:
+
+```http
+GET /v1IntegrationBookings?publicAppointments=1&storeId=STORE_ID&serviceId=SERVICE_ID&date=YYYY-MM-DD
+```
+
+Response: `{ "ok": true, "storeId": "...", "serviceId": "...", "date": "YYYY-MM-DD", "timezone": "Africa/Accra", "times": ["09:00", "09:30"] }`.
+
+Publicly bookable services work without a key. For non-public store services, call from your website backend with your existing store-scoped `x-api-key`; never place the key in browser JavaScript. Existing `/v1IntegrationAvailability` event-slot integrations are unchanged.
+
+Set hours, appointment duration, blocked dates/times and optional service overrides in Bookings → Settings. Enable **Apply availability to connected website bookings** to enforce hours on dated API bookings; enable **Prevent overlapping online bookings for the same service** to additionally exclude existing appointments and serialize online booking creation. With both switches off, existing authenticated integrations are not restricted. The public booking page always respects its schedule. Services with explicit event slots continue to use slot capacity. Staff can still manually override availability; pending appointments occupy their time until canceled. The payment-before-booking policy is not changed by this feature.
+
+Fetch times on date selection, never continuously poll. Cache for up to 60 seconds; HTTP 429 means back off for 60 seconds. The server rechecks availability on submission without relying on cached data; on HTTP 409 `appointment-unavailable` refresh the list and ask the customer to choose a different time. Include the existing serviceId, bookingDate and bookingTime fields in booking requests. The bounded per-instance rate guard is not a global quota.
