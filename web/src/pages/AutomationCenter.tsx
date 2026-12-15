@@ -65,7 +65,7 @@ export default function AutomationCenter() {
   const [savedMessage, setSavedMessage] = useState('')
 
   const load = useCallback(async () => {
-    if (!storeId) return
+    if (!storeId || storeError) return
     setLoading(true)
     setError('')
     try {
@@ -79,16 +79,16 @@ export default function AutomationCenter() {
     } finally {
       setLoading(false)
     }
-  }, [storeId])
+  }, [storeId, storeError])
 
   useEffect(() => {
     if (storeLoading) return
-    if (!storeId) {
+    if (!storeId || storeError) {
       setLoading(false)
       return
     }
     void load()
-  }, [load, storeId, storeLoading])
+  }, [load, storeId, storeLoading, storeError])
 
   const changed = useMemo(() => Boolean(state && draft && JSON.stringify(state.settings) !== JSON.stringify(draft)), [draft, state])
   const activeEmailRules = useMemo(() => draft ? RULES.filter(rule => draft.emailEnabled && (draft.paidBookingEmailOnly ? rule.eventType === 'booking.payment_confirmed' : draft.channels[rule.eventType]?.email)).length : 0, [draft])
@@ -105,7 +105,7 @@ export default function AutomationCenter() {
   }
 
   const save = async () => {
-    if (!storeId || !draft) return
+    if (!storeId || storeError || !draft) return
     setSaving(true)
     setError('')
     setSavedMessage('')
@@ -129,7 +129,7 @@ export default function AutomationCenter() {
   }
 
   if (!storeId || storeError) {
-    return <main className="automation-page"><section className="automation-card"><h1>Automations</h1><p className="automation-error">{storeError || 'Select a workspace to manage automations.'}</p></section></main>
+    return <main className="automation-page"><section className="automation-card"><h1>Automations</h1><p className="automation-error">{storeError || 'Select a workspace to manage automations.'}</p><button className="automation-secondary" onClick={() => window.location.reload()}>Retry workspace access</button></section></main>
   }
 
   if (!draft || !state) {
