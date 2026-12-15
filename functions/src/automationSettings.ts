@@ -59,8 +59,6 @@ export function parseAutomationSettings(value: unknown): AutomationSettings {
       email: typeof rawRule.email === 'boolean' ? rawRule.email : defaults.channels[eventType].email,
       businessEmail: typeof rawRule.businessEmail === 'boolean' ? rawRule.businessEmail : (typeof rawRule.email === 'boolean' ? rawRule.email : true),
       customerEmail: typeof rawRule.customerEmail === 'boolean' ? rawRule.customerEmail : (typeof rawRule.email === 'boolean' ? rawRule.email : true),
-        ? (typeof rawRule.sms === 'boolean' ? rawRule.sms : defaults.channels[eventType].sms)
-        : false,
     }
   }
 
