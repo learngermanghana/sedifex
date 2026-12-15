@@ -65,7 +65,7 @@ export const getAutomationCenterState = functions.https.onCall(async (data, cont
 export const saveAutomationCenterSettings = functions.https.onCall(async (data, context) => {
   const storeId = text(data?.storeId, 180)
   if (!storeId) throw new functions.https.HttpsError('invalid-argument', 'storeId is required')
-  const store = await assertOwnerAccess(storeId, context)
+  await assertOwnerAccess(storeId, context)
   const rawSettings = data?.settings
   if (!rawSettings || typeof rawSettings !== 'object' || Array.isArray(rawSettings)) {
     throw new functions.https.HttpsError('invalid-argument', 'settings are required')
@@ -75,11 +75,12 @@ export const saveAutomationCenterSettings = functions.https.onCall(async (data, 
   const now = admin.firestore.FieldValue.serverTimestamp()
   await automationSettingsRef(storeId).set({
     ...responseSettings(settings),
+    // Ignore retired SMS settings even for old clients; do not alter historical credit records.
+    smsEnabled: false,
     updatedAt: now,
     updatedBy: context.auth?.uid || null,
   }, { merge: true })
 
-  const readiness = channelReadiness(store)
   return { ok: true, settings: responseSettings(settings) }
 })
 
