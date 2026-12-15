@@ -229,6 +229,22 @@ async function run() {
   assert.equal(appointment.status, 200)
   assert.equal(db.getRaw('stores/store-a/integrationBookings/' + appointment.data.bookingId).bookingTime, '10:30')
   assert.equal(db.getRaw(slotPath).seatsBooked, 2)
+  // Opt-in restrictions must not affect existing default workflows.
+  const duplicateTime = await post({...scheduled,idempotencyKey:randomUUID(),customer:{name:'Legacy second',email:'legacy-second@example.test'},bookingDate:date,bookingTime:'10:30'},true)
+  assert.equal(duplicateTime.status,200)
+  db.setRaw('storeSettings/store-a',{...db.getRaw('storeSettings/store-a'),publicBooking:{enabled:true,availability:{preventDoubleBooking:true,enforceWebsiteAvailability:true,blockedTimes:[date+'T12:00']}}})
+  const availability = {}
+  await v1IntegrationBookings({method:'GET',query:{publicAppointments:'1',storeId,serviceId:'scheduled-service',date},ip:'203.0.113.2',get:()=>''},{
+    set(){},status(code){availability.status=code;return this},json(data){availability.data=data}
+  })
+  assert.equal(availability.status,200)
+  assert(!availability.data.times.includes('10:30'))
+  assert(!availability.data.times.includes('12:00'))
+  assert(availability.data.times.includes('11:30'))
+  const request = (name) => post({...scheduled,idempotencyKey:randomUUID(),customer:{name,email:name+'@example.test'},bookingDate:date,bookingTime:'11:30'},true)
+  const concurrent = await Promise.all([request('concurrent-a'),request('concurrent-b')])
+  assert.deepEqual(concurrent.map(x=>x.status).sort(),[200,409])
+  assert.equal(concurrent.find(x=>x.status===409).data.error,'appointment-unavailable')
 }
 run().then(() => console.log('public booking, duplicate prevention and recovery passed')).catch(error => {
   console.error(error)
