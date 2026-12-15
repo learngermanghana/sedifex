@@ -182,7 +182,7 @@
             },
             {
               "label": "Automations",
-              "url": "/settings/automations"
+              "url": "/automation"
             }
           ]
         }
