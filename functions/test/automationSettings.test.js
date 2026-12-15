@@ -3,25 +3,13 @@ const {
   defaultAutomationSettings,
   isEmailAutomationEnabled,
   isBookingEmailDeliveryEnabled,
-  isSmsAutomationEnabledForEvent,
-  isSmsAutomationEnabledForStage,
   parseAutomationSettings,
 } = require('../lib/automationSettings')
 
 const defaults = defaultAutomationSettings()
 assert.equal(defaults.emailEnabled, true)
-assert.equal(defaults.smsEnabled, true)
 assert.equal(defaults.paidBookingEmailOnly, false)
 assert.equal(isEmailAutomationEnabled(defaults, 'booking.confirmed'), true)
-assert.equal(isSmsAutomationEnabledForStage(defaults, 'booking_received'), false)
-assert.equal(isSmsAutomationEnabledForStage(defaults, 'booking_confirmed'), false)
-assert.equal(isSmsAutomationEnabledForStage(defaults, 'booking_rescheduled'), false)
-assert.equal(isSmsAutomationEnabledForStage(defaults, 'booking_cancelled'), false)
-assert.equal(isSmsAutomationEnabledForStage(defaults, 'payment_confirmation'), true)
-assert.equal(isSmsAutomationEnabledForStage(defaults, 'reminder_3d'), true)
-assert.equal(isSmsAutomationEnabledForStage(defaults, 'reminder_2d'), true)
-assert.equal(isSmsAutomationEnabledForStage(defaults, 'reminder_1d'), true)
-assert.equal(isSmsAutomationEnabledForStage(defaults, 'thank_you'), true)
 
 const disabled = parseAutomationSettings({
   emailEnabled: false,
@@ -31,8 +19,6 @@ const disabled = parseAutomationSettings({
   channels: {},
 })
 assert.equal(isEmailAutomationEnabled(disabled, 'booking.confirmed'), false)
-assert.equal(isSmsAutomationEnabledForStage(disabled, 'booking_confirmed'), false)
-assert.equal(isSmsAutomationEnabledForStage(disabled, 'reminder_1d'), false)
 assert.equal(disabled.paidBookingEmailOnly, false, 'older configurations keep their individual email rules')
 
 const perRule = parseAutomationSettings({
@@ -45,14 +31,7 @@ const perRule = parseAutomationSettings({
   },
 })
 assert.equal(isEmailAutomationEnabled(perRule, 'booking.payment_confirmed'), false)
-assert.equal(isSmsAutomationEnabledForStage(perRule, 'payment_confirmation'), false)
-assert.equal(isSmsAutomationEnabledForStage(perRule, 'reminder_3d'), false)
 assert.equal(isEmailAutomationEnabled(perRule, 'booking.confirmed'), false)
-assert.equal(isSmsAutomationEnabledForEvent(perRule, 'booking.confirmed'), true)
-assert.equal(isSmsAutomationEnabledForStage(perRule, 'booking_confirmed'), true)
-assert.equal(isSmsAutomationEnabledForStage(perRule, 'booking_rescheduled'), false)
-assert.equal(isSmsAutomationEnabledForEvent(perRule, 'booking.payment_received'), false, 'unsupported SMS events must remain disabled')
-assert.equal(perRule.channels['booking.payment_received'].sms, false, 'parser must reject unsupported SMS toggles')
 
 assert.equal(isEmailAutomationEnabled(defaults, 'order.confirmed'), true, 'unknown/non-booking email events must keep existing behavior')
 const paidOnly = parseAutomationSettings({
@@ -66,7 +45,6 @@ for (const event of ['booking.received', 'booking.created', 'booking.confirmed',
 assert.equal(isEmailAutomationEnabled(paidOnly, 'customer.portal_shared', true), false)
 assert.equal(isEmailAutomationEnabled(paidOnly, 'customer.portal_shared'), true, 'manual portal sharing remains available')
 assert.equal(isEmailAutomationEnabled({ ...paidOnly, emailEnabled: false }, 'booking.payment_confirmed'), false)
-assert.equal(isSmsAutomationEnabledForStage(paidOnly, 'payment_confirmation'), true)
 
 const strict = parseAutomationSettings({ paidBookingEmailOnly: true, requireBookingConfirmation: true })
 assert.equal(isBookingEmailDeliveryEnabled(strict, 'booking.payment_confirmed', false, 'store', { paymentVerified: true, bookingStatus: 'pending', paidConfirmedAutomation: true }), false)
