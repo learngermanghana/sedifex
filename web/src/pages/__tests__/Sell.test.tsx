@@ -80,7 +80,11 @@ vi.mock('firebase/firestore', () => ({
   query: (...args: Parameters<typeof queryMock>) => queryMock(...args),
   orderBy: (...args: Parameters<typeof orderByMock>) => orderByMock(...args),
   limit: (...args: Parameters<typeof limitMock>) => limitMock(...args),
-  onSnapshot: (...args: Parameters<typeof onSnapshotMock>) => onSnapshotMock(...args),
+  onSnapshot: (
+    ref: Parameters<typeof onSnapshotMock>[0],
+    optionsOrCallback: { includeMetadataChanges?: boolean } | Parameters<typeof onSnapshotMock>[1],
+    callback?: Parameters<typeof onSnapshotMock>[1],
+  ) => onSnapshotMock(ref, typeof optionsOrCallback === 'function' ? optionsOrCallback : callback!),
   where: (...args: Parameters<typeof whereMock>) => whereMock(...args),
   doc: (...args: Parameters<typeof docMock>) => docMock(...args),
 }))

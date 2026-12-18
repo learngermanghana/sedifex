@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { addDoc, collection, doc, getDoc, getDocs, runTransaction, serverTimestamp, updateDoc } from 'firebase/firestore'
 import { httpsCallable } from 'firebase/functions'
-import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom'
+import { Link, useBlocker, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { db, functions } from '../firebase'
 import { useActiveStore } from '../hooks/useActiveStore'
 import './EventStudio.css'
+import { eventTaskQueues, isOpenEventTask, OPEN_EVENT_TASKS_URL } from '../utils/openEventTasks'
 import { copyStudioGrid, pasteStudioGrid, repositionStudioRow, dropStudioRow, studioOverview } from '../utils/eventStudioGrid'
 import { applyEventBudgetEdits, syncEventChecklistBudget } from '../utils/eventChecklistBudgetSync'
 
@@ -179,11 +180,12 @@ function summarize(tool: Tool, rows: SheetRow[]): Array<[string, string]> {
   return [['Suppliers', String(rows.length)], ['Total quoted', money(total('quoted'))], ['Paid', money(total('paid'))]]
 }
 
-type EventListItem = { id: string; title: string; eventDate: string; eventType: string; clientName: string }
+type EventListItem = { id: string; title: string; eventDate: string; eventType: string; clientName: string; taskQueues: ReturnType<typeof eventTaskQueues> }
 
 export function EventStudioHome() {
   const { storeId, isLoading: storeLoading, error: storeError } = useActiveStore()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const [events, setEvents] = useState<EventListItem[]>([])
   const [loading, setLoading] = useState(true)
   const [creating, setCreating] = useState(false)
@@ -203,7 +205,7 @@ export function EventStudioHome() {
       if (!active) return
       setEvents(snapshot.docs.map(item => {
         const data = item.data()
-        return { id: item.id, title: String(data.title || 'Untitled event'), eventDate: String(data.eventDate || ''), eventType: String(data.eventType || ''), clientName: String(data.clientName || '') }
+        return { id: item.id, title: String(data.title || 'Untitled event'), eventDate: String(data.eventDate || ''), eventType: String(data.eventType || ''), clientName: String(data.clientName || ''), taskQueues: eventTaskQueues(item.id, data) }
       }).sort((a, b) => b.eventDate.localeCompare(a.eventDate)))
     }).catch(() => { if (active) setError('Could not load your events. Please refresh and try again.') })
       .finally(() => { if (active) setLoading(false) })
@@ -232,6 +234,31 @@ export function EventStudioHome() {
   }
 
   const visible = events.filter(event => [event.title, event.eventType, event.clientName].join(' ').toLowerCase().includes(search.toLowerCase()))
+  if (searchParams.get('view') === 'open-tasks') {
+    const queue = events.filter(event => event.taskQueues.length)
+      .sort((a, b) => (a.eventDate || '9999').localeCompare(b.eventDate || '9999'))
+    return (
+      <main className="event-studio workspace-page">
+        <div className="event-studio__crumb"><Link to="/dashboard">← Dashboard</Link><Link to="/event-planning">All events</Link></div>
+        <div className="event-studio__intro">
+          <span className="event-studio__eyebrow">Sedifex · Event Studio</span>
+          <h1>Open event tasks</h1>
+          <p>Choose an active event to open its checklist without completed tasks.</p>
+        </div>
+        <section className="event-studio__panel event-studio__recent" aria-label="Events with open tasks">
+          {storeLoading || loading ? <p role="status">Loading open tasks…</p>
+            : storeError || error ? <p role="alert">{storeError || error}</p>
+            : !storeId ? <p>Select a workspace to view open tasks.</p>
+            : queue.length ? queue.map(event => event.taskQueues.map(group => (
+              <Link key={group.to} className="event-studio__event-link" to={group.to}>
+                <span><strong>{event.title}</strong><small>{event.eventDate || 'Date not set'} · {group.kind === 'studio' ? 'Studio checklist' : 'Planning checklist'}</small></span>
+                <span>{group.count} open <span aria-hidden="true">→</span></span>
+              </Link>
+            ))) : <p>No open tasks in active events.</p>}
+        </section>
+      </main>
+    )
+  }
   return (
     <main className="event-studio workspace-page">
       <div className="event-studio__intro">
@@ -283,10 +310,13 @@ type SaveStatus = 'saved' | 'unsaved' | 'saving' | 'error'
 
 export function EventStudioWorkspace() {
   const { eventId = '' } = useParams()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const requestedOpenTasks = searchParams.get('tasks') === 'open'
   const { storeId, isLoading: storeLoading, error: storeError } = useActiveStore()
   const [eventName, setEventName] = useState('')
   const [studio, setStudio] = useState<Studio | null>(null)
   const [active, setActive] = useState<ToolId | 'overview' | 'details' | 'sharing'>('checklist')
+  const openTasksOnEntry = useRef(requestedOpenTasks)
   const [query, setQuery] = useState('')
   const [loading, setLoading] = useState(true)
   const [pageError, setPageError] = useState('')
@@ -348,7 +378,7 @@ export function EventStudioWorkspace() {
       setEventName(name)
       setEventDate(typeof data.eventDate === 'string' ? data.eventDate : '')
       savedName.current = name
-      setActive(next.selected[0] || 'checklist')
+      setActive(openTasksOnEntry.current && next.selected.includes('checklist') ? 'checklist' : next.selected[0] || 'checklist')
       setShowToolPicker(next.selected.length === 0)
       undoHistory.current = []
       setSaveStatus('saved')
@@ -779,7 +809,10 @@ export function EventStudioWorkspace() {
   const selectedTools = useMemo(() => TOOLS.filter(tool => studio?.selected.includes(tool.id)), [studio?.selected])
   const current = active === 'overview' || active === 'details' || active === 'sharing' ? undefined : (selectedTools.find(tool => tool.id === active) || selectedTools[0])
   const rows = current && studio ? studio.sheets[current.id] : []
+  const openOnly = current?.id === 'checklist' && requestedOpenTasks
+  const rowOrderLocked = Boolean(openOnly || sortBy || query.trim())
   const visibleRows = rows
+    .filter(row => !openOnly || isOpenEventTask(row))
     .filter(row => !query.trim() || Object.values(row).some(cell => String(cell).toLowerCase().includes(query.toLowerCase())))
     .sort((a, b) => {
       if (!sortBy) return 0
@@ -801,7 +834,7 @@ export function EventStudioWorkspace() {
 
   return (
     <main className={`event-studio event-studio--refined workspace-page${focusMode ? ' event-studio--focus' : ''}${printMode !== 'sheet' ? ' event-studio--printing-programme' : ''}`}>
-      <div className="event-studio__crumb"><Link to="/event-planning">← All events</Link><span>/</span><span>Event Studio</span></div>
+      <div className="event-studio__crumb"><Link to={requestedOpenTasks ? OPEN_EVENT_TASKS_URL : '/event-planning'}>{requestedOpenTasks ? '← Open event tasks' : '← All events'}</Link><span>/</span><span>Event Studio</span></div>
       <header className="event-studio__workspace-bar">
         <div className="event-studio__workspace-identity">
           <span className="event-studio__eyebrow">EVENT WORKSPACE</span>
@@ -925,12 +958,24 @@ export function EventStudioWorkspace() {
             {current.id === 'budget' && studio.sheets.budget.some(row => row.sourceChecklistId) ? (
               <p className="event-studio__sync-note">Checklist items are linked automatically. Edit descriptions, owners, dates, status and estimates in either sheet; both stay in sync. Category and Spent (GHS) remain independent budget records.</p>
             ) : null}
+            {current.id === 'checklist' && (
+              <label className="event-studio__ordering-tip">
+                <input type="checkbox" checked={openOnly} onChange={event => {
+                  const params = new URLSearchParams(searchParams)
+                  if (event.target.checked) params.set('tasks', 'open')
+                  else params.delete('tasks')
+                  setSelectedRowId(null)
+                  setExpandedRowId(null)
+                  setSearchParams(params, { replace: true })
+                }} /> Show open tasks only
+              </label>
+            )}
             <div className="event-studio__toolbar" role="toolbar" aria-label="Spreadsheet actions">
               <button type="button" className="event-studio__primary" onClick={addRow}>+ Add row</button>
               <button type="button" className="event-studio__plain-button" onClick={duplicateSelected} disabled={!selectedRowId || !rows.some(row => row.id === selectedRowId)}>⧉ Duplicate</button>
               <button type="button" className="event-studio__plain-button" onClick={insertAbove} disabled={!selectedRowId}>Insert above</button>
-              <button type="button" className="event-studio__plain-button" onClick={() => reorderRow(-1)} disabled={!selectedRowId || Boolean(sortBy || query.trim()) || rows[0]?.id === selectedRowId}>↑ Move</button>
-              <button type="button" className="event-studio__plain-button" onClick={() => reorderRow(1)} disabled={!selectedRowId || Boolean(sortBy || query.trim()) || rows[rows.length - 1]?.id === selectedRowId}>↓ Move</button>
+              <button type="button" className="event-studio__plain-button" onClick={() => reorderRow(-1)} disabled={!selectedRowId || rowOrderLocked || rows[0]?.id === selectedRowId}>↑ Move</button>
+              <button type="button" className="event-studio__plain-button" onClick={() => reorderRow(1)} disabled={!selectedRowId || rowOrderLocked || rows[rows.length - 1]?.id === selectedRowId}>↓ Move</button>
               <button type="button" className="event-studio__plain-button" onClick={undoChange} disabled={undoHistory.current.length === 0}>↶ Undo</button>
               <label className="event-studio__sort-label">Sort
                 <select aria-label="Sort rows by" value={sortBy} onChange={e => setSortBy(e.target.value)}>
@@ -971,13 +1016,13 @@ export function EventStudioWorkspace() {
                     const rowNumber = rows.indexOf(row) + 1
                     return <tr key={row.id} className={[`event-studio__grid-data-row`, row.id === selectedRowId ? 'event-studio__selected-row' : '', dropTargetId === row.id ? 'event-studio__drop-target' : ''].join(' ')}
                       onClick={() => setSelectedRowId(row.id)}
-                      onDragOver={event => { if (!sortBy && !query.trim() && draggingRow.current && draggingRow.current !== row.id) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setDropTargetId(row.id) } }}
-                      onDrop={event => { event.preventDefault(); if (draggingRow.current) moveDroppedRow(draggingRow.current, row.id) }}
+                      onDragOver={event => { if (!rowOrderLocked && draggingRow.current && draggingRow.current !== row.id) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setDropTargetId(row.id) } }}
+                      onDrop={event => { event.preventDefault(); if (!rowOrderLocked && draggingRow.current) moveDroppedRow(draggingRow.current, row.id) }}
                       onDragLeave={() => setDropTargetId(target => target === row.id ? null : target)}>
                       <td className="event-studio__number event-studio__row-handle-cell">
-                        <span title={sortBy || query ? 'Clear search and sorting to reorder' : 'Drag to reorder'} draggable={!sortBy && !query.trim()}
+                        <span title={rowOrderLocked ? 'Clear filters and sorting to reorder' : 'Drag to reorder'} draggable={!rowOrderLocked}
                           className="event-studio__drag-handle" aria-label={`Drag row ${rowNumber} to reorder`}
-                          onDragStart={event => { if (sortBy || query.trim()) { event.preventDefault(); return } draggingRow.current = row.id; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', row.id); setSelectedRowId(row.id) }}
+                          onDragStart={event => { if (rowOrderLocked) { event.preventDefault(); return } draggingRow.current = row.id; event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', row.id); setSelectedRowId(row.id) }}
                           onDragEnd={() => { draggingRow.current = null; setDropTargetId(null) }}>⠿</span>
                         <span>{rowNumber}</span>
                       </td>
@@ -992,7 +1037,7 @@ export function EventStudioWorkspace() {
                         <button type="button" className="event-studio__remove" aria-label={`Remove row ${rowNumber}`} title="Remove row" onClick={() => removeRow(row.id)}>×</button>
                       </td>
                     </tr>
-                  }) : <tr><td colSpan={current.fields.length + 2} className="event-studio__no-rows">{query ? 'No matching rows. Clear your search to see all records.' : 'This sheet is empty. Add a row to get started.'}</td></tr>}
+                  }) : <tr><td colSpan={current.fields.length + 2} className="event-studio__no-rows">{query ? 'No matching rows. Clear your search to see more records.' : openOnly ? 'No open tasks. Turn off the filter to see all rows.' : 'This sheet is empty. Add a row to get started.'}</td></tr>}
                 </tbody>
                 <tfoot><tr><td className="event-studio__number">Σ</td>{current.fields.map((field, index) => <td key={field.key}>{field.type === 'number' || field.type === 'computed' ? (isMoneyField(field.key) ? money(sum(field.key)) : String(sum(field.key))) : index === 0 ? 'TOTAL' : ''}</td>)}<td /></tr></tfoot>
               </table>
@@ -1017,8 +1062,8 @@ export function EventStudioWorkspace() {
               {visibleRows.length ? visibleRows.map(row => <article key={row.id}>
                 <header><strong>Row {rows.indexOf(row) + 1}</strong>
                   <div className="event-studio__mobile-row-actions">
-                    <button type="button" disabled={Boolean(sortBy || query.trim()) || rows[0]?.id === row.id} onClick={() => { setSelectedRowId(row.id); const next = repositionStudioRow(rows, row.id, -1); if (next !== rows && studio) edit({ ...studio, sheets: { ...studio.sheets, [current.id]: next } }) }}>↑</button>
-                    <button type="button" disabled={Boolean(sortBy || query.trim()) || rows[rows.length - 1]?.id === row.id} onClick={() => { setSelectedRowId(row.id); const next = repositionStudioRow(rows, row.id, 1); if (next !== rows && studio) edit({ ...studio, sheets: { ...studio.sheets, [current.id]: next } }) }}>↓</button>
+                    <button type="button" disabled={rowOrderLocked || rows[0]?.id === row.id} onClick={() => { setSelectedRowId(row.id); const next = repositionStudioRow(rows, row.id, -1); if (next !== rows && studio) edit({ ...studio, sheets: { ...studio.sheets, [current.id]: next } }) }}>↑</button>
+                    <button type="button" disabled={rowOrderLocked || rows[rows.length - 1]?.id === row.id} onClick={() => { setSelectedRowId(row.id); const next = repositionStudioRow(rows, row.id, 1); if (next !== rows && studio) edit({ ...studio, sheets: { ...studio.sheets, [current.id]: next } }) }}>↓</button>
                     {(current.id === 'checklist' || current.id === 'programme') && <button type="button" onClick={() => toggleSharedRow(row.id)}>{row.studioClientShared === 'yes' ? 'Shared ✓' : 'Share'}</button>}
                     <button type="button" onClick={() => { setSelectedRowId(row.id); setExpandedRowId(expandedRowId === row.id ? null : row.id) }}>Notes{row.detailNotes || row.internalNotes ? ' ●' : ''}</button>
                     <button type="button" onClick={() => removeRow(row.id)}>Remove</button>
@@ -1029,7 +1074,7 @@ export function EventStudioWorkspace() {
                     <select value={String(row[field.key] ?? '')} onChange={e => changeCell(row.id, field.key, e.target.value)} aria-label={`${field.label} mobile row ${rows.indexOf(row) + 1}`}>{!field.options?.includes(String(row[field.key] ?? '')) && <option value={String(row[field.key] ?? '')}>{String(row[field.key] || 'Select status')}</option>}{field.options?.map(value => <option key={value}>{value}</option>)}</select> :
                     <input aria-label={`${field.label} mobile row ${rows.indexOf(row) + 1}`} type={field.type} value={row[field.key] ?? ''} onChange={e => changeCell(row.id, field.key, e.target.value)} />}
                 </label>)}</div>
-              </article>) : <p>No rows to edit yet.</p>}
+              </article>) : <p>{openOnly ? 'No open tasks match this view.' : 'No rows to edit yet.'}</p>}
             </div>}
             <footer className="event-studio__sheet-footer">
               <span>Drag ⠿ to reorder rows · Use Notes for instructions · Enter moves down · Paste Excel cells</span>

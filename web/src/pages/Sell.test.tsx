@@ -145,8 +145,10 @@ vi.mock('firebase/firestore', () => ({
     ...args: Parameters<typeof docMock>
   ) => docMock(...args),
   onSnapshot: (
-    ...args: Parameters<typeof onSnapshotMock>
-  ) => onSnapshotMock(...args),
+    ref: Parameters<typeof onSnapshotMock>[0],
+    optionsOrCallback: { includeMetadataChanges?: boolean } | Parameters<typeof onSnapshotMock>[1],
+    callback?: Parameters<typeof onSnapshotMock>[1],
+  ) => onSnapshotMock(ref, typeof optionsOrCallback === 'function' ? optionsOrCallback : callback!),
 }))
 
 function renderWithProviders(ui: ReactElement) {

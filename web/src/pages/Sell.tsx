@@ -50,6 +50,14 @@ import { PaymentMethod, buildReceiptPdf, type ReceiptLine, type ReceiptPayload, 
 
 type ItemType = 'product' | 'service'
 
+type SellCatalog = {
+  storeId: string
+  status: 'loading' | 'ready' | 'error'
+  products: Product[]
+}
+
+const EMPTY_PRODUCTS: Product[] = []
+
 type Product = {
   id: string
   name: string
@@ -403,7 +411,7 @@ async function downloadOrSharePdf(fileName: string, blobUrl: string, shareText?:
 }
 
 export default function Sell() {
-  const { storeId: activeStoreId } = useActiveStore()
+  const { storeId: activeStoreId, isLoading: workspaceLoading, error: workspaceError } = useActiveStore()
   const { billing } = useStoreBilling()
   const user = useAuthUser()
   const { publish } = useToast()
@@ -411,7 +419,9 @@ export default function Sell() {
 
   const [storeName, setStoreName] = useState<string | null>(null)
   const [storeLogoUrl, setStoreLogoUrl] = useState<string | null>(null)
-  const [products, setProducts] = useState<Product[]>([])
+  const [catalog, setCatalog] = useState<SellCatalog | null>(null)
+  const currentCatalog = catalog?.storeId === activeStoreId ? catalog : null
+  const products = currentCatalog?.products ?? EMPTY_PRODUCTS
   const [searchText, setSearchText] = useState('')
   const [sellFlowTab, setSellFlowTab] = useState<SellFlowTab>('items')
   const [cart, setCart] = useState<CartLine[]>([])
@@ -538,24 +548,24 @@ export default function Sell() {
   }, [activeStoreId])
 
   useEffect(() => {
-    let cancelled = false
-    let hydratedFromOfflineCache = false
     if (!activeStoreId) {
-      setProducts([])
-      return () => {
-        cancelled = true
-      }
+      setCatalog(null)
+      return
     }
+
+    let cancelled = false
+    let hasServerSnapshot = false
+    setCatalog({ storeId: activeStoreId, status: 'loading', products: [] })
 
     loadCachedProducts<Product>({ storeId: activeStoreId })
       .then(cached => {
-        if (cancelled || !cached.length) return
-        hydratedFromOfflineCache = true
-        setProducts(
-          cached
-            .map((item, index) => mapFirestoreProduct((item as any).id ?? `cached-${index}`, item as any))
-            .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })),
-        )
+        if (cancelled || hasServerSnapshot || !cached.length) return
+        const rows = cached
+          .map((item, index) => mapFirestoreProduct(item.id ?? `cached-${index}`, item))
+          .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
+        setCatalog(previous => previous?.storeId === activeStoreId && previous.products.length === 0
+          ? { ...previous, products: rows }
+          : previous)
       })
       .catch(err => console.warn('[sell] Failed to load cached products', err))
 
@@ -568,21 +578,29 @@ export default function Sell() {
 
     const unsub = onSnapshot(
       q,
+      { includeMetadataChanges: true },
       snap => {
+        if (cancelled) return
         const rows: Product[] = snap.docs.map(d => mapFirestoreProduct(d.id, d.data()))
-
-        if (rows.length === 0 && hydratedFromOfflineCache && snap.metadata.fromCache) {
-          // Keep IndexedDB fallback list visible while offline instead of blanking the sell screen.
+        if (snap.metadata?.fromCache) {
+          // An empty local snapshot does not prove there is no inventory on the server.
+          // Keep any saved list while waiting for authoritative data.
+          if (rows.length) {
+            setCatalog(previous => previous?.storeId === activeStoreId ? { ...previous, products: rows } : previous)
+          }
           return
         }
 
+        hasServerSnapshot = true
         saveCachedProducts(rows.map(r => ({ ...r, id: undefined as any })), { storeId: activeStoreId }).catch(err =>
           console.warn('[sell] Failed to cache products', err),
         )
-        setProducts(rows)
+        setCatalog({ storeId: activeStoreId, status: 'ready', products: rows })
       },
       err => {
+        if (cancelled) return
         console.warn('[sell] Failed to subscribe to products', err)
+        setCatalog(previous => previous?.storeId === activeStoreId ? { ...previous, status: 'error' } : previous)
       },
     )
 
@@ -759,6 +777,20 @@ export default function Sell() {
       return inName || inSku || inBarcode
     })
   }, [products, searchText])
+
+  const productListMessage = !activeStoreId
+    ? workspaceLoading
+      ? 'Loading items…'
+      : workspaceError || 'Select a workspace to view items.'
+    : currentCatalog?.status === 'error'
+      ? 'Could not load the item list. Check your connection or reload the page.'
+      : currentCatalog?.status !== 'ready'
+        ? navigator.onLine
+          ? 'Loading items…'
+          : 'No matching items are available offline.'
+        : !products.length
+          ? 'No items yet. Add an item in Items to start selling.'
+          : 'No products match this search.'
 
   const { subTotal, autoTaxTotal } = useMemo(() => {
     let sub = 0
@@ -1895,7 +1927,7 @@ export default function Sell() {
                 )
               })
             ) : (
-              <p className="sell-page__empty-products">No products match this search.</p>
+              <p className="sell-page__empty-products" role="status">{productListMessage}</p>
             )}
           </div>
         </section>

@@ -89,7 +89,8 @@ vi.mock('firebase/firestore', () => ({
   orderBy: (...args: Parameters<typeof orderByMock>) => orderByMock(...args),
   limit: (...args: Parameters<typeof limitMock>) => limitMock(...args),
   query: (...args: Parameters<typeof queryMock>) => queryMock(...args),
-  onSnapshot: (...args: Parameters<typeof onSnapshotMock>) => onSnapshotMock(...args),
+  onSnapshot: (ref: unknown, optionsOrCallback: unknown, callback?: unknown) =>
+    onSnapshotMock(ref, typeof optionsOrCallback === 'function' ? optionsOrCallback : callback),
   doc: (...args: Parameters<typeof docMock>) => docMock(...args),
   getDoc: (...args: Parameters<typeof getDocMock>) => getDocMock(...args),
 }))

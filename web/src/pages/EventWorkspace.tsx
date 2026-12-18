@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { doc, getDoc, serverTimestamp, updateDoc } from 'firebase/firestore'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import EventOperationsWorkspace from '../components/EventOperationsWorkspace'
 import EventGuestList from '../components/EventGuestList'
 import EventSeatingPlanner from '../components/EventSeatingPlanner'
 import EventModuleIntegrations, { type EventIntegrationTab } from '../components/EventModuleIntegrations'
@@ -593,6 +594,8 @@ export default function EventWorkspace() {
         <ClientBriefPanel brief={event.clientBrief} saving={savingBrief} onSave={saveClientBrief} />
       ) : activeTab === 'package' ? (
         <PackagePanel event={event} saving={savingBrief} onSave={saveClientBrief} />
+      ) : activeTab === 'checklist' ? (
+        <EventOperationsWorkspace storeId={storeId} eventId={event.id} eventTitle={event.title} autoSeedChecklist={false} initialOpenTasksOnly={searchParams.get('tasks') === 'open'} />
       ) : activeTab === 'guest-list' ? (
         <EventGuestList storeId={storeId} eventId={event.id} eventTitle={event.title} expectedGuestCount={event.guestCount} />
       ) : activeTab === 'seating' ? (

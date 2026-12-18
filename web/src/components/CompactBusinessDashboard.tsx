@@ -6,6 +6,7 @@ import { useActiveStore } from '../hooks/useActiveStore'
 import { useStorePreferences } from '../hooks/useStorePreferences'
 import type { Industry } from '../config/navigation'
 import { canonicalBookingOrderKey, chooseMoreCompleteRecord, normalizePaymentStatusFromRecord } from '../lib/bookingStatus'
+import { eventTaskQueues, OPEN_EVENT_TASKS_URL } from '../utils/openEventTasks'
 import './CompactBusinessDashboard.css'
 
 type RecordData = Record<string, unknown>
@@ -235,32 +236,6 @@ function eventTitle(record: RecordData) {
   return pickText(record, ['title', 'eventName', 'name'], 'Untitled event')
 }
 
-function openClientTaskCount(record: RecordData) {
-  const direct = pickNumber(record, ['openChecklistTasks', 'pendingClientTasks', 'openTasks', 'pendingTasks'], Number.NaN)
-  if (Number.isFinite(direct)) return Math.max(0, direct)
-
-  const checklistTaskCount = pickNumber(record, ['checklistTaskCount'], Number.NaN)
-  const checklistCompletedCount = pickNumber(record, ['checklistCompletedCount'], 0)
-  if (Number.isFinite(checklistTaskCount)) {
-    return Math.max(0, Math.floor(checklistTaskCount) - Math.max(0, Math.floor(checklistCompletedCount)))
-  }
-
-  const summary = asRecord(record.checklistSummary)
-  const summaryCount = pickNumber(summary, ['open', 'pending', 'remaining'], Number.NaN)
-  if (Number.isFinite(summaryCount)) return Math.max(0, summaryCount)
-
-  const taskLists = [record.clientTasks, record.tasks, record.checklist]
-  for (const value of taskLists) {
-    if (!Array.isArray(value)) continue
-    return value.filter(item => {
-      const task = asRecord(item)
-      const status = normalizeStatus(task.status)
-      return !['done', 'completed', 'complete', 'cancelled'].includes(status) && task.completed !== true
-    }).length
-  }
-  return 0
-}
-
 function normalizeWidgetIds(value: unknown, availableIds: WidgetId[], fallback: WidgetId[]) {
   if (!Array.isArray(value)) return fallback.filter(id => availableIds.includes(id)).slice(0, MAX_WIDGETS)
   const cleaned: WidgetId[] = []
@@ -337,7 +312,7 @@ export default function CompactBusinessDashboard() {
       onSnapshot(query(collection(db, 'products'), where('storeId', '==', storeId)), snapshot => setProducts(snapshot.docs.map(item => ({ id: item.id, ...item.data() }))), () => setProducts([])),
       onSnapshot(query(collection(db, 'customers'), where('storeId', '==', storeId)), snapshot => setCustomers(snapshot.docs.map(item => ({ id: item.id, ...item.data() }))), () => setCustomers([])),
       onSnapshot(collection(db, 'stores', storeId, 'invoices'), snapshot => setInvoices(snapshot.docs.map(item => ({ id: item.id, ...item.data() }))), () => setInvoices([])),
-      onSnapshot(collection(db, 'stores', storeId, 'events'), snapshot => setEvents(snapshot.docs.map(item => ({ id: item.id, ...item.data() }))), () => setEvents([])),
+      onSnapshot(collection(db, 'stores', storeId, 'events'), snapshot => setEvents(snapshot.docs.map(item => ({ ...item.data(), id: item.id }))), () => setEvents([])),
       onSnapshot(query(collection(db, 'staffAudit'), where('storeId', '==', storeId), orderBy('createdAt', 'desc'), limit(STAFF_AUDIT_LIMIT)), snapshot => setStaffAudits(snapshot.docs.map(item => ({ id: item.id, ...item.data() }))), () => setStaffAudits([])),
       onSnapshot(query(collection(db, 'teamMembers'), where('storeId', '==', storeId)), snapshot => setTeamMembers(snapshot.docs.map(item => ({ id: item.id, ...item.data() }))), () => setTeamMembers([])),
     ]
@@ -482,15 +457,21 @@ export default function CompactBusinessDashboard() {
     customer: pickText(item, ['clientName', 'customerName'], 'Client'),
     date: eventDate(item),
     status: normalizeStatus(item.status),
-    openTasks: openClientTaskCount(item),
     to: `/event-planning/${pickText(item, ['id'], '')}`,
   }))
 
   const eventEntries = allEventEntries
     .filter(item => item.date && item.date >= today && !['cancelled', 'completed'].includes(item.status))
 
-  const clientTaskEntries = allEventEntries
-    .filter(item => !['cancelled', 'completed'].includes(item.status) && item.openTasks > 0)
+  const clientTaskEntries = events.flatMap((record, index) => {
+    const event = allEventEntries[index]
+    return eventTaskQueues(pickText(record, ['id']), record).map(queue => ({
+      ...event,
+      id: `${event.id}-${queue.kind}`,
+      openTasks: queue.count,
+      to: queue.to,
+    }))
+  })
     .sort((a, b) => (a.date?.getTime() ?? Number.POSITIVE_INFINITY) - (b.date?.getTime() ?? Number.POSITIVE_INFINITY))
 
   const upcomingEntries = [...bookingEntries, ...eventEntries]
@@ -544,7 +525,7 @@ export default function CompactBusinessDashboard() {
       ? { id: 'balances', count: overdueCustomerDebts.length, label: `overdue customer balance${overdueCustomerDebts.length === 1 ? '' : 's'}`, to: '/customers' }
       : null,
     (industry === 'event' || enabledModules.has('events')) && pendingClientTasks > 0
-      ? { id: 'event-tasks', count: pendingClientTasks, label: `open event task${pendingClientTasks === 1 ? '' : 's'}`, to: '/event-planning' }
+      ? { id: 'event-tasks', count: pendingClientTasks, label: `open event task${pendingClientTasks === 1 ? '' : 's'}`, to: OPEN_EVENT_TASKS_URL }
       : null,
   ].filter(Boolean) as Array<{ id: string; count: number; label: string; to: string }>
   const attentionSignalCount = attentionSignals.reduce((sum, item) => sum + item.count, 0)
@@ -691,8 +672,8 @@ export default function CompactBusinessDashboard() {
           eyebrow: 'Events',
           summary: String(pendingClientTasks),
           description: 'Open checklist and client-action items across active events.',
-          to: '/event-planning',
-          linkLabel: 'Manage events',
+          to: OPEN_EVENT_TASKS_URL,
+          linkLabel: 'View open tasks',
           items: clientTaskEntries.slice(0, 3).map(item => ({ id: item.id, title: item.title, meta: `${item.customer} · ${formatCompactDate(item.date)}`, value: `${item.openTasks} open`, to: item.to, tone: 'warning' })),
           empty: 'No pending client tasks.',
         }
