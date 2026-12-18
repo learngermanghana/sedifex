@@ -34,7 +34,7 @@ function mountWorkspace(initialEntries = ['/event-planning/test-event']) {
       eventStudio: { selected: ['checklist', 'programme', 'production'], sheets: {
         checklist: [
           { id: 'arrival', task: 'Guest arrival', detailNotes: 'Door A', internalNotes: 'Staff briefing' },
-          { id: 'opening', task: 'Opening prayer' },
+          { id: 'opening', task: 'Opening prayer', status: 'Done' },
         ],
         programme: [{ id: 'guest-item', start: '09:00', item: 'Welcome', person: 'MC', internalNotes: 'Do not print this instruction' }],
         production: [{ id: 'staff-item', start: '08:00', segment: 'Sound check', cue: 'Check microphones', lead: 'Technical', internalNotes: 'Backup microphone by the stage' }],
@@ -64,6 +64,17 @@ describe('Event Studio activity workflow', () => {
     const saved = updateDoc.mock.calls.at(-1)?.[1]
     expect(saved.eventStudio.sheets.checklist.map((row: { id: string }) => row.id)).toEqual(['opening', 'arrival'])
     expect(saved.eventStudio.sheets.checklist[1]).toMatchObject({ id: 'arrival', detailNotes: 'Use Door B', internalNotes: 'Staff briefing' })
+  })
+
+  it('opens the checklist on an open-tasks link and lets you see completed rows without writing', async () => {
+    const user = userEvent.setup()
+    mountWorkspace(['/event-planning/test-event?tasks=open'])
+    expect(await screen.findByRole('heading', { name: 'Checklist' })).toBeInTheDocument()
+    expect(screen.getByDisplayValue('Guest arrival')).toBeInTheDocument()
+    expect(screen.queryByDisplayValue('Opening prayer')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('checkbox', { name: 'Show open tasks only' }))
+    expect(screen.getByDisplayValue('Opening prayer')).toBeInTheDocument()
+    expect(updateDoc).not.toHaveBeenCalled()
   })
 
   it('updates existing event metadata without writing over the Studio sheets', async () => {

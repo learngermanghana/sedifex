@@ -5,7 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 const mockAddDoc = vi.hoisted(() => vi.fn(async (_reference: unknown, _data: { eventType: string; title: string }) => ({ id: 'created-event' })))
-const mockGetDocs = vi.hoisted(() => vi.fn(async () => ({ docs: [] })))
+const mockGetDocs = vi.hoisted(() => vi.fn<() => Promise<{ docs: Array<{ id: string; data: () => Record<string, unknown> }> }>>(async () => ({ docs: [] })))
 
 vi.mock('firebase/firestore', () => ({
   addDoc: mockAddDoc,
@@ -65,4 +65,18 @@ describe('Event Studio canonical event types', () => {
     await waitFor(() => expect(mockAddDoc).toHaveBeenCalledTimes(1))
     expect(mockAddDoc.mock.calls[0][1].eventType).toBe(weddingType)
   })
+})
+
+it('shows only actionable checklists when coming from the dashboard', async () => {
+  mockGetDocs.mockResolvedValueOnce({ docs: [
+    { id: 'planned', data: () => ({ title: 'Upcoming class', status: 'planning', checklistTaskCount: 4, checklistCompletedCount: 2 }) },
+    { id: 'closed', data: () => ({ title: 'Finished class', status: 'completed', checklistTaskCount: 2 }) },
+    { id: 'no-tasks', data: () => ({ title: 'No tasks' }) },
+  ] })
+  render(<MemoryRouter initialEntries={['/event-planning?view=open-tasks']}><EventStudioHome /></MemoryRouter>)
+  expect(screen.getByRole('heading', { name: 'Open event tasks' })).toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'Create an event' })).not.toBeInTheDocument()
+  expect(await screen.findByRole('link', { name: /Upcoming class.*2 open/ })).toHaveAttribute('href', '/event-planning/planned/classic?tab=checklist&tasks=open')
+  expect(screen.queryByText('Finished class')).not.toBeInTheDocument()
+  expect(screen.queryByText('No tasks')).not.toBeInTheDocument()
 })

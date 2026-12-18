@@ -80,6 +80,8 @@ type Props = {
   eventId: string
   eventTitle: string
   onChanged?: () => void | Promise<void>
+  initialOpenTasksOnly?: boolean
+  autoSeedChecklist?: boolean
 }
 
 type ChecklistTemplateItem = {
@@ -290,8 +292,9 @@ function detailsTabLabel(eventType: string) {
   return 'Event Details'
 }
 
-export default function EventOperationsWorkspace({ storeId, eventId, eventTitle, onChanged }: Props) {
+export default function EventOperationsWorkspace({ storeId, eventId, eventTitle, onChanged, initialOpenTasksOnly = false, autoSeedChecklist = true }: Props) {
   const [tab, setTab] = useState<OperationsTab>('checklist')
+  const [openTasksOnly, setOpenTasksOnly] = useState(initialOpenTasksOnly)
   const [meta, setMeta] = useState<EventMeta | null>(null)
   const [tasks, setTasks] = useState<ChecklistTask[]>([])
   const [timeline, setTimeline] = useState<TimelineItem[]>([])
@@ -318,6 +321,7 @@ export default function EventOperationsWorkspace({ storeId, eventId, eventTitle,
 
   const readiness = useMemo(() => tasks.length ? Math.round(tasks.filter(task => task.status === 'done').length / tasks.length * 100) : 0, [tasks])
   const completedTasks = tasks.filter(task => task.status === 'done').length
+  const visibleTasks = openTasksOnly ? tasks.filter(task => task.status !== 'done') : tasks
 
   const loadWorkspace = useCallback(async () => {
     setLoading(true)
@@ -347,7 +351,7 @@ export default function EventOperationsWorkspace({ storeId, eventId, eventTitle,
   useEffect(() => { void loadWorkspace() }, [loadWorkspace])
 
   useEffect(() => {
-    if (loading || !meta || tasks.length || meta.checklistSeeded || seedStartedRef.current) return
+    if (!autoSeedChecklist || loading || !meta || tasks.length || meta.checklistSeeded || seedStartedRef.current) return
     seedStartedRef.current = true
     async function seedChecklist() {
       setSeeding(true)
@@ -382,7 +386,7 @@ export default function EventOperationsWorkspace({ storeId, eventId, eventTitle,
       }
     }
     void seedChecklist()
-  }, [eventRef, loadWorkspace, loading, meta, onChanged, tasks.length, tasksRef])
+  }, [autoSeedChecklist, eventRef, loadWorkspace, loading, meta, onChanged, tasks.length, tasksRef])
 
   const syncReadiness = useCallback(async (nextTasks: ChecklistTask[]) => {
     const nextReadiness = nextTasks.length ? Math.round(nextTasks.filter(task => task.status === 'done').length / nextTasks.length * 100) : 0
@@ -665,6 +669,8 @@ export default function EventOperationsWorkspace({ storeId, eventId, eventTitle,
     popup.document.close()
   }
 
+  if (!loading && !meta && error) return <p role="alert" className="event-planning__alert event-planning__alert--error">{error}</p>
+
   if (loading || !meta) {
     return <div className="event-planning__loading"><span className="event-planning__spinner" /><p>Loading event operations…</p></div>
   }
@@ -704,6 +710,7 @@ export default function EventOperationsWorkspace({ storeId, eventId, eventTitle,
             <div className="event-planning__readiness" style={{ marginTop: 12 }}><i><b style={{ width: `${readiness}%` }} /></i></div>
           </div>
 
+          {(!openTasksOnly || editingTaskId) && <>
           <EventChecklistTemplateManager
             storeId={storeId}
             eventId={eventId}
@@ -729,11 +736,15 @@ export default function EventOperationsWorkspace({ storeId, eventId, eventTitle,
             </div>
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 12 }}>{editingTaskId ? <button type="button" className="button button--ghost" onClick={resetTaskForm}>Cancel</button> : null}<button type="submit" className="button button--primary" disabled={saving}>{saving ? 'Saving…' : editingTaskId ? 'Save task' : 'Add task'}</button></div>
           </form>
+          </>}
 
           <div style={{ display: 'grid', gap: 9, marginTop: 14 }}>
             {seeding ? <div className="event-planning__notes"><strong>Creating recommended checklist…</strong><p>Sedifex is adding event-type tasks and due dates.</p></div> : null}
+            <label><input type="checkbox" checked={openTasksOnly} onChange={event => setOpenTasksOnly(event.target.checked)} /> Show open tasks only</label>
+            {openTasksOnly && !editingTaskId && <p>Turn off this filter to add tasks or use a template.</p>}
+            {openTasksOnly && tasks.length > 0 && !visibleTasks.length && <p>No open tasks.</p>}
             {!tasks.length && !seeding ? <div className="event-planning__notes"><strong>No checklist tasks</strong><p>Add a task to begin automatic readiness tracking.</p></div> : null}
-            {tasks.map(task => (
+            {visibleTasks.map(task => (
               <div key={task.id} className="event-planning__notes" style={{ marginTop: 0 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 14, alignItems: 'flex-start', flexWrap: 'wrap' }}>
                   <div style={{ flex: '1 1 320px' }}><strong>{task.title}</strong><p style={{ marginTop: 4 }}>{task.category}{task.owner ? ` · ${task.owner}` : ''} · {formatDate(task.dueDate)}{task.notes ? ` · ${task.notes}` : ''}</p></div>

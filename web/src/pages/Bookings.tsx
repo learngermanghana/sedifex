@@ -183,6 +183,7 @@ export default function Bookings() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [section, setSection] = useState<"bookings" | "settings" | "share">("bookings");
+  const sectionNav = useRef<HTMLElement>(null);
   const [search, setSearch] = useState("");
   const [copyMessage, setCopyMessage] = useState("");
   const [deletingIds, setDeletingIds] = useState<string[]>([]);
@@ -611,6 +612,11 @@ export default function Bookings() {
     finally { setDeletingIds(current => current.filter(id => id !== booking.id)); }
   };
   const bookingUrl = storeId ? "https://book.sedifex.com/book/~" + encodeURIComponent(storeId) : "";
+  const showBookingSetup = !hasFilters && !active.length && !hasMore && Boolean(bookingUrl);
+  const openSetupSection = (value: "settings" | "share") => {
+    setSection(value);
+    sectionNav.current?.querySelector<HTMLButtonElement>(`button[data-booking-section="${value}"]`)?.focus();
+  };
   const actions = (b: BookingRecord) => <details className="booking-row-menu"><summary aria-label={"Actions for " + b.serviceName}>⋯</summary><div className="booking-row-menu-items"><Link to={`/bookings/${b.id}`} state={{ returnTo: location.pathname + location.search, returnScroll: window.scrollY }}>View / manage booking</Link>{mayDelete(b) && <button type="button" className="booking-delete-action" disabled={deletingIds.includes(b.id)} onClick={() => void handleDeleteBooking(b)}>Delete booking</button>}</div></details>;
   return (
     <main className="page bookings-page">
@@ -629,7 +635,7 @@ export default function Bookings() {
           </div>}
         </header>
 
-        <nav className="booking-main-tabs" aria-label="Booking sections">{(["bookings","settings","share"] as const).map(value => <button type="button" key={value} aria-pressed={section === value} onClick={() => setSection(value)}>{value === "bookings" ? "Bookings" : value === "settings" ? "Settings" : "Share link"}</button>)}<Link to="/bookings/new" className="booking-manual-tab">Add booking</Link></nav>
+        <nav ref={sectionNav} className="booking-main-tabs" aria-label="Booking sections">{(["bookings","settings","share"] as const).map(value => <button type="button" key={value} data-booking-section={value} aria-pressed={section === value} onClick={() => setSection(value)}>{value === "bookings" ? "Bookings" : value === "settings" ? "Settings" : "Share link"}</button>)}<Link to="/bookings/new" className="booking-manual-tab">Add booking</Link></nav>
         {section === "settings" && <BookingPublicSettings />}
         {section === "share" && <section className="booking-share-panel"><h2>Your booking link</h2><p>Share this link so customers can select a service and book directly.</p><input aria-label="Your booking link" readOnly value={bookingUrl}/><div className="booking-share-actions"><button type="button" className="btn btn-secondary" disabled={!bookingUrl} onClick={async () => { try { await navigator.clipboard.writeText(bookingUrl); setCopyMessage("Link copied."); } catch { setCopyMessage("Select and copy the link manually."); } }}>Copy link</button>{bookingUrl && <><a className="btn btn-secondary" href={bookingUrl} target="_blank" rel="noreferrer">Preview page</a><a className="btn btn-secondary" href={"https://wa.me/?text=" + encodeURIComponent(bookingUrl)} target="_blank" rel="noreferrer">WhatsApp</a></>}</div><p role="status">{copyMessage}</p></section>}
         {section === "bookings" && <>
@@ -699,7 +705,14 @@ export default function Bookings() {
             <h3 className="empty-state__title">
               {hasFilters ? "No matching bookings" : !active.length ? "No bookings yet" : activeTab === "needs_attention" ? "Nothing needs attention" : activeTab === "confirmed" ? "No confirmed bookings yet" : "No bookings yet"}
             </h3>
-            <p>{hasFilters ? "Try clearing the filters to see more bookings." : !active.length ? "New bookings will appear here when they are created." : activeTab === "needs_attention" ? "Bookings needing review or confirmation will appear here." : "New bookings will appear here when they are created."}</p>
+            <p>{hasFilters ? "Try clearing the filters to see more bookings." : showBookingSetup ? "Set your hours, see what customers will see, then share your booking link." : active.length && activeTab === "needs_attention" ? "Bookings needing review or confirmation will appear here." : "New bookings will appear here when they are created."}</p>
+            {showBookingSetup && (
+              <ol className="booking-setup-actions" role="list" aria-label="Get your first online booking">
+                <li><button type="button" className="button button--primary" onClick={() => openSetupSection("settings")}>Set availability</button></li>
+                <li><a className="button button--neutral" href={bookingUrl} target="_blank" rel="noreferrer" aria-label="Preview booking page (opens in a new tab)">Preview booking page</a></li>
+                <li><button type="button" className="button button--neutral" onClick={() => openSetupSection("share")}>Share link</button></li>
+              </ol>
+            )}
             {hasFilters ? <button type="button" className="btn btn-secondary" onClick={clearFilters}>Clear filters</button> : !active.length || activeTab === "all" ? <Link to="/bookings/new" className="btn btn-secondary">+ Add booking</Link> : <button type="button" className="btn btn-secondary" onClick={() => setActiveTab('all')}>View all bookings</button>}
           </div>
         ) : (

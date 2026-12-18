@@ -157,6 +157,11 @@
 .bookings-page .bookings-page__empty h3 { font-size: 1.25rem; margin: 0; color: var(--booking-ink); }
 .bookings-page .bookings-page__empty p { margin: 0; color: var(--booking-muted); }
 .bookings-page .bookings-page__empty .btn { margin-top: 8px; min-height: 44px; border-radius: 10px; }
+.bookings-page .booking-setup-actions { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 16px; row-gap: 8px; padding: 0; margin: 4px 0 0; list-style: none; counter-reset: booking-setup-step; }
+.bookings-page .booking-setup-actions li { display: flex; align-items: center; gap: 8px; counter-increment: booking-setup-step; }
+.bookings-page .booking-setup-actions li::before { content: counter(booking-setup-step); color: var(--booking-muted); font-weight: 650; }
+.bookings-page .booking-setup-actions .button { min-height: 44px; cursor: pointer; }
+
 .booking-list-message, .booking-load-more { padding: 20px; text-align: center; }
 .bookings-page .bookings-table-wrap { max-width: 100%; }
 .bookings-page .bookings-table th { background: #faf8fd; }
