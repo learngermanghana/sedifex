@@ -8,7 +8,7 @@ The MCP endpoint is `POST /api/chatgpt-mcp`, routed through the existing consoli
 | --- | --- | --- |
 | `search_services` | Public | Search published `publicListings` service entries; follow `nextCursor` to search further pages. |
 | `get_availability` | Public | Read future public slots for an explicitly published service in an active, verified marketplace store. Returns slot price, currency, timezone and schedule; follow `nextCursor`. |
-| `list_stores` | `stores:read` | Discover the connected merchant's store IDs. |
+| `list_stores` | `stores:read` | Discover owned stores and an active staff member's directly assigned store. |
 | `list_services` | `services:read` | Read the merchant's services, including unpublished services. |
 | `create_service` | `services:write` | Create an unpublished service in `products`. |
 | `create_product` | `inventory:write` | Create an unpublished physical product in `products` for an owned store, with an optional opening stock count, after user confirmation. |
@@ -21,7 +21,7 @@ The MCP endpoint is `POST /api/chatgpt-mcp`, routed through the existing consoli
 | `update_blog_draft` | `blog:write` | Edit a draft using the last read revision; reject concurrent edits. |
 | `publish_blog_post` | `blog:write` | Publish a draft using the last read revision and explicit user confirmation. |
 
-Merchant tools verify current ownership. Customer tools bind booking access through server-only identity records to the OAuth subject, never a supplied email or phone. The customer can only view/change bookings they created through ChatGPT. Do not enroll a merchant account as a substitute for the customer's identity.
+Merchant tools verify ownership, except that active staff may use `list_inventory`, `list_services`, `list_store_bookings` and `get_store_booking` on their directly assigned Sedifex store with the relevant OAuth scope. The server checks the canonical team membership on every staff read; aliases, assignments to other stores, and inactive memberships do not grant access. Staff may also record a completed offline sale and confirm, complete, cancel or reschedule an existing booking in that store if the booking is unassigned or assigned to them. The server checks membership and assignment again inside write transactions, including on retries, and retains confirmation, price, stock, revision and availability checks. The integration cannot delete products or edit entity numbers. Other merchant writes, blog operations, sales reporting, reminders and payment/refund tools remain owner-only. Customer tools bind booking access through server-only identity records to the OAuth subject, never a supplied email or phone. The customer can only view/change bookings they created through ChatGPT. Do not enroll a merchant account as a substitute for the customer's identity.
 
 ## Booking flow
 
@@ -69,7 +69,7 @@ Use a current Agent Plugins package with root `plugin.json` and `mcp.json`, and 
 
 Product creation test: add `inventory:write` to the installed plugin's OAuth `baseScopes`, reconnect the ChatGPT account, rescan the tools, then create a low-cost unpublished draft with explicit approval. Verify it appears in Sedifex Products and `list_inventory` with the correct store, price and stock. No sale or payment should be recorded.
 
-End-to-end smoke test: verify OAuth authorization and resource metadata, sign in with an authenticated Sedifex account, authorize the required scopes, exchange a PKCE code, call `list_stores` and `list_services`, then separately approve any test write. Verify that non-owners remain blocked from another business's records.
+End-to-end smoke test: verify OAuth authorization and resource metadata, sign in with an authenticated Sedifex account, authorize the required scopes, exchange a PKCE code, call `list_stores` and `list_services`, then separately approve any test write. Verify that staff can read inventory and bookings for their assigned store, but cannot access another store or perform merchant writes.
 
 ## Account linking
 
