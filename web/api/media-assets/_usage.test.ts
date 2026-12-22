@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import handler from './usage'
+import handler from './[action]'
 
 let role = 'owner'
 let homeStore = 'store-1'
@@ -61,7 +61,7 @@ function res() {
 }
 
 const validRequest = () => ({
-  method: 'POST',
+  method: 'POST', url: '/api/media-assets/usage',
   headers: { authorization: 'Bearer valid-token' },
   body: { storeId: 'store-1', url: 'https://example.com/photo.jpg' },
 })

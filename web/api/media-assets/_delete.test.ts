@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import handler from './delete'
+import handler from './[action]'
 
 const hash = 'a'.repeat(64)
 const url = 'https://storage.googleapis.com/test-bucket/stores/store-1/media/' + hash + '.webp?v=123'
@@ -76,7 +76,7 @@ function response() {
 }
 function request(overrides: Record<string, unknown> = {}) {
   return {
-    method: 'POST',
+    method: 'POST', url: '/api/media-assets/delete',
     headers: { authorization: 'Bearer token' },
     body: { storeId: 'store-1', assetId: hash },
     ...overrides,
