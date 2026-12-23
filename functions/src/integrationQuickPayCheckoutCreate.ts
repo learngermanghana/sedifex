@@ -763,7 +763,7 @@ export const integrationCheckoutCreate = functions.https.onRequest(async (req, r
   }
 })
 
-export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout = false) {
+export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout = false, foundationDonation = false) {
   const storeId = getStoreId(body)
   const customer = getCustomer(body)
   const clientAmountMajor = getAmountMajor(body)
@@ -849,11 +849,18 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
     : listedTransactionChargeMinor
   const currency = 'GHS'
   const baseTotalMinor = Math.round(paymentAmountMajor * 100)
-  const merchantCheckout = Boolean(bookingId) || quickPayCheckout || websiteCommerceCheckout
+  if (!foundationDonation && reference.startsWith('KWF-')) {
+    return { status: 400, body: { error: 'reserved-reference' } }
+  }
+  const merchantCheckout = foundationDonation || Boolean(bookingId) || quickPayCheckout || websiteCommerceCheckout
   const paymentRouting = merchantCheckout ? await loadPaymentRoutingFromFirestore(storeId)
     : routingFromBody(body) ?? normalizeRoutingSnapshot({ subaccount: '', source: 'none' })
   const subaccount = paymentRouting.splitEnabled ? paymentRouting.paystackSubaccountCode : ''
   const platformCollection = merchantCheckout && paymentRouting.settlementMode === 'platform_collection'
+  // A gift must have an active merchant payout route before opening Paystack.
+  if (foundationDonation && !subaccount) {
+    return { status: 409, body: { error: 'foundation-routing-unavailable' } }
+  }
   if (merchantCheckout && !subaccount && !platformCollection && !sandboxCheckout) {
     return { status: 409, body: { ok: false, error: 'merchant-payment-routing-unavailable' } }
   }
@@ -863,7 +870,7 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
   const commissionPercent = websiteCommerceCheckout
     ? DEFAULT_SEDIFEX_COMMISSION_PERCENT
     : paymentRouting.percentageCharge || DEFAULT_SEDIFEX_COMMISSION_PERCENT
-  const customerPaysProcessingFee = quickPayCheckout || websiteCommerceCheckout
+  const customerPaysProcessingFee = foundationDonation || quickPayCheckout || websiteCommerceCheckout
   const processingFeeMinor = customerPaysProcessingFee
     ? calculateCustomerProcessingFeeMinor(baseTotalMinor)
     : 0
@@ -1242,7 +1249,7 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
     updatedAtIso: nowIso,
   }
 
-  const matchingOrderRefs = bookingClaim ? [] : await findExistingIntegrationOrderRefs(storeId, [bookingId, reference, clean(body.client_order_id ?? body.clientOrderId, 220)])
+  const matchingOrderRefs = bookingClaim || foundationDonation ? [] : await findExistingIntegrationOrderRefs(storeId, [bookingId, reference, clean(body.client_order_id ?? body.clientOrderId, 220)])
   if (staffUid) {
     const batch = defaultDb.batch()
     batch.create(defaultDb.collection('checkoutIntents').doc(reference), {
@@ -1250,6 +1257,10 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
     })
     addStaffQuickPayAssignment(batch, storeId, reference, staffUid, 'online')
     await batch.commit()
+  } else if (foundationDonation) {
+    await defaultDb.collection('checkoutIntents').doc(reference).create({
+      ...record, foundationDonation: true, checkoutIntent: true, persistedAsOrder: false,
+    })
   } else if (bookingClaim) {
     await defaultDb.collection('checkoutIntents').doc(reference).create({ ...record, checkoutIntent: true, persistedAsOrder: false })
   } else if (matchingOrderRefs.length) {

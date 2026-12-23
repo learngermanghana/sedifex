@@ -1,3 +1,4 @@
+import { recordFoundationPayment } from './foundationPayment'
 import { verifyPaystackWebhookSignature } from './paystackWebhookSignature'
 // functions/src/paystack.ts
 
@@ -859,6 +860,14 @@ export const paystackWebhook = functions.https.onRequest(
       const event = req.body as PaystackEvent
       const evtType = event?.event || 'unknown'
       const data = event?.data || {}
+
+      if (typeof data.reference === 'string' && data.reference.startsWith('KWF-')) {
+        if (evtType === 'charge.success' || evtType === 'charge.failed') {
+          await recordFoundationPayment(evtType, data)
+        }
+        res.status(200).send('ok')
+        return
+      }
 
       functions.logger.info('Paystack webhook received', {
         event: evtType,

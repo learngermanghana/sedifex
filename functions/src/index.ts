@@ -123,3 +123,4 @@ export { initializeStore } from './pos/initializeStore'
 export { resolveStoreAccess } from './pos/resolveStoreAccess'
 
 export { previewBookingPrivacy } from './bookingPrivacy'
+export { v1FoundationDonation } from './foundationCheckout'
