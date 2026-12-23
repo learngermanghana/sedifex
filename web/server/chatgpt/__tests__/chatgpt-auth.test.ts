@@ -190,6 +190,22 @@ describe('OAuth and MCP authorization', () => {
     const noConfirmation = { ...request, params: { ...request.params, arguments: { ...request.params.arguments, confirmed: false, requestId: 'create-product-2' } } }
     expect((await call(mcp, noConfirmation, 'Bearer ' + writeScope.result.body.access_token)).body.error.code).toBe(-32602)
   })
+  it('previews and saves navigation through MCP with separate OAuth consent and explicit confirmation', async () => {
+    const db = memoryDb({ 'stores/shop': { ownerUid: 'customer' } })
+    mock.db = db.db
+    const run = (name: string, args: Record<string, unknown>, token: string) => call(mcp, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, 'Bearer ' + token)
+    const { result: read } = await connect('navigation:read')
+    const { result: both } = await connect('navigation:read navigation:write')
+    const change = { storeId: 'shop', show: ['donor-management'] }
+    const preview = await run('preview_store_navigation', change, read.body.access_token)
+    expect(preview.body.result.structuredContent).toMatchObject({ saved: false })
+    expect(db.get('storeSettings/shop')).toBeUndefined()
+    const update = { ...change, previewRevision: preview.body.result.structuredContent.previewRevision, requestId: 'nav_mcp_001', confirmed: true }
+    expect((await run('update_store_navigation', update, read.body.access_token)).statusCode).toBe(403)
+    expect((await run('update_store_navigation', { ...update, confirmed: false }, both.body.access_token)).body.error.code).toBe(-32602)
+    expect((await run('update_store_navigation', update, both.body.access_token)).body.result.structuredContent.saved).toBe(true)
+    expect(db.get('storeSettings/shop')?.navigation.enabledModules).toContain('donor-management')
+  })
   it('limits authenticated tool traffic across requests', async () => {
     const { result } = await connect('bookings:read')
     const request = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_my_bookings', arguments: { storeId: 'shop' } } }
@@ -226,7 +242,7 @@ describe('OAuth and MCP authorization', () => {
     expect(storePosts.size).toBe(0)
   })
   it('lists tools and public services without exposing account data', async () => {
-    expect((await call(mcp, { jsonrpc: '2.0', id: 1, method: 'tools/list' })).body.result.tools).toHaveLength(24)
+    expect((await call(mcp, { jsonrpc: '2.0', id: 1, method: 'tools/list' })).body.result.tools).toHaveLength(27)
     expect((await call(mcp, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'search_services', arguments: {} } })).body.result.structuredContent.services).toEqual([])
     expect((await call(mcp, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'search_services', arguments: { maliciousExtra: true } } })).body.error.code).toBe(-32602)
   })
