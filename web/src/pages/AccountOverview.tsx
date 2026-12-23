@@ -394,6 +394,15 @@ type AccountTab =
   | 'billing'
   | 'team'
   | 'data-controls'
+const SETTINGS_SECTIONS: ReadonlyArray<{ id: AccountTab; label: string }> = [
+  { id: 'workspace', label: 'Business details' },
+  { id: 'navigation', label: 'Navigation' },
+  { id: 'integrations', label: 'Website integration' },
+  { id: 'billing', label: 'Plan & billing' },
+  { id: 'team', label: 'Team & access' },
+  { id: 'data-controls', label: 'Data & privacy' },
+]
+
 type PublicPageTab = 'overview' | 'promo' | 'gallery'
 type PromoGalleryTab = 'upload' | 'view'
 type IntegrationTab = 'keys' | 'booking' | 'webhooks' | 'email' | 'tests'
@@ -1890,56 +1899,26 @@ export default function AccountOverview({
 
 
       {!isPromotionsView && (
-        <nav className="account-overview__tabs account-overview__tabs--sections" aria-label="Settings sections">
-          <button
-            type="button"
-            className={`account-overview__tab ${activeTab === 'workspace' ? 'is-active' : ''}`}
-            aria-pressed={activeTab === 'workspace'}
-            onClick={() => setActiveTab('workspace')}
-          >
-            Business details
-          </button>
-          <button
-            type="button"
-            className={`account-overview__tab ${activeTab === 'navigation' ? 'is-active' : ''}`}
-            aria-pressed={activeTab === 'navigation'}
-            onClick={() => setActiveTab('navigation')}
-          >
-            Navigation
-          </button>
-          <button
-            type="button"
-            className={`account-overview__tab ${activeTab === 'integrations' ? 'is-active' : ''}`}
-            aria-pressed={activeTab === 'integrations'}
-            onClick={() => setActiveTab('integrations')}
-          >
-            Website integration
-          </button>
-          <button
-            type="button"
-            className={`account-overview__tab ${activeTab === 'billing' ? 'is-active' : ''}`}
-            aria-pressed={activeTab === 'billing'}
-            onClick={() => setActiveTab('billing')}
-          >
-            Plan & billing
-          </button>
-          <button
-            type="button"
-            className={`account-overview__tab ${activeTab === 'team' ? 'is-active' : ''}`}
-            aria-pressed={activeTab === 'team'}
-            onClick={() => setActiveTab('team')}
-          >
-            Team & access
-          </button>
-          <button
-            type="button"
-            className={`account-overview__tab ${activeTab === 'data-controls' ? 'is-active' : ''}`}
-            aria-pressed={activeTab === 'data-controls'}
-            onClick={() => setActiveTab('data-controls')}
-          >
-            Data & privacy
-          </button>
-        </nav>
+        <>
+          <label className="account-overview__section-picker">
+            <span>Settings section</span>
+            <select value={activeTab} onChange={event => {
+              const next = SETTINGS_SECTIONS.find(section => section.id === event.target.value)
+              if (next) setActiveTab(next.id)
+            }}>
+              {SETTINGS_SECTIONS.map(section => <option key={section.id} value={section.id}>{section.label}</option>)}
+            </select>
+          </label>
+          <nav className="account-overview__tabs account-overview__tabs--sections" aria-label="Settings sections">
+            {SETTINGS_SECTIONS.map(section => <button
+              key={section.id}
+              type="button"
+              className={`account-overview__tab ${activeTab === section.id ? 'is-active' : ''}`}
+              aria-pressed={activeTab === section.id}
+              onClick={() => setActiveTab(section.id)}
+            >{section.label}</button>)}
+          </nav>
+        </>
       )}
 
       {profile && !isPromotionsView && activeTab === 'workspace' && (
