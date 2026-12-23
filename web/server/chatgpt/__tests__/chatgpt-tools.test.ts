@@ -180,3 +180,43 @@ describe('ChatGPT tools', () => {
     expect(tools.find(t => t.name === 'publish_blog_post')?.annotations.destructiveHint).toBe(true)
   })
 })
+
+describe('owner dashboard navigation', () => {
+  const storeId = 'shop'
+  const change = { storeId, show: ['donor-management'], hide: ['receipts'] }
+  const path = 'storeSettings/shop'
+  const preview = (db: ReturnType<typeof memoryDb>['db']) => executeTool(db, 'preview_store_navigation', change, 'merchant')
+  const existing = { industry: 'travel', enabled_modules: ['dashboard', 'receipts'], customNavItems: [{ id: 'keep' }] }
+
+  it('uses dedicated scopes, previews without writing and applies only approval-bound changes', async () => {
+    const m = setup()
+    m.put(path, { navigation: existing, productDefaults: { defaultItemType: 'service' } })
+    expect(tools.find(t => t.name === 'preview_store_navigation')?.securitySchemes[0]).toMatchObject({ scopes: ['navigation:read'] })
+    expect(tools.find(t => t.name === 'update_store_navigation')?.securitySchemes[0]).toMatchObject({ scopes: ['navigation:write'] })
+    const proposed = await preview(m.db)
+    expect(proposed).toMatchObject({ saved: false, before: { owner: expect.arrayContaining([{ id: 'receipts', label: 'Receipts' }]) }, after: { owner: expect.arrayContaining([{ id: 'donor-management', label: 'Donor management' }, { id: 'account', label: 'Settings' }]) } })
+    expect(m.get(path)?.navigation).toEqual(existing)
+    const args = { ...change, previewRevision: proposed.previewRevision, requestId: 'nav_test_001', confirmed: true }
+    await expect(executeTool(m.db, 'update_store_navigation', { ...args, confirmed: false }, 'merchant')).rejects.toThrow(/confirmation/i)
+    await expect(executeTool(m.db, 'update_store_navigation', { ...args, show: ['reports'] }, 'merchant')).rejects.toThrow(/preview/i)
+    expect(await executeTool(m.db, 'update_store_navigation', args, 'merchant')).toMatchObject({ saved: true })
+    expect(m.get(path)).toMatchObject({ navigation: { customNavItems: existing.customNavItems, enabledModules: ['dashboard','account','donor-management'], enabled_modules: ['dashboard','account','donor-management'], visible_modules: ['dashboard','account','donor-management'] }, productDefaults: { defaultItemType: 'service' } })
+    expect(await executeTool(m.db, 'update_store_navigation', args, 'merchant')).toMatchObject({ saved: true, duplicate: true })
+  })
+
+  it('protects settings, denies outsiders and staff, and rejects stale changes', async () => {
+    const m = setup()
+    m.put(path, { navigation: existing })
+    m.put('staffLinks/staff', { storeId, status: 'active' })
+    for (const user of ['other', 'staff']) {
+      await expect(executeTool(m.db, 'get_store_navigation', { storeId }, user)).rejects.toThrow('Store owner required')
+      await expect(executeTool(m.db, 'preview_store_navigation', change, user)).rejects.toThrow('Store owner required')
+      await expect(executeTool(m.db, 'update_store_navigation', { ...change, confirmed: true }, user)).rejects.toThrow('Store owner required')
+    }
+    await expect(executeTool(m.db, 'preview_store_navigation', { storeId, hide: ['account'] }, 'merchant')).rejects.toThrow(/configurable/)
+    const proposed = await preview(m.db)
+    m.put(path, { navigation: { ...existing, enabledModules: ['receipts', 'events'] } })
+    await expect(executeTool(m.db, 'update_store_navigation', { ...change, previewRevision: proposed.previewRevision, requestId: 'nav_stale_001', confirmed: true }, 'merchant')).rejects.toThrow(/fresh preview/)
+    expect(m.get(path)?.navigation.enabledModules).toEqual(['receipts', 'events'])
+  })
+})
