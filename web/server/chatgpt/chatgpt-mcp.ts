@@ -31,8 +31,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
   if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(k => !Object.prototype.hasOwnProperty.call(definition.inputSchema.properties, k)) || definition.inputSchema.required.some(k => !(k in args))) return res.json(error(body.id, -32602, 'Invalid tool arguments'))
   for (const [key, value] of Object.entries(args)) {
-    const schema = definition.inputSchema.properties[key] as { type?: string; enum?: unknown[]; minimum?: number; maximum?: number }
-    if ((schema.type === 'integer' ? !Number.isInteger(value) : typeof value !== schema.type) || (schema.enum && !schema.enum.includes(value)) || (typeof value === 'number' && (!Number.isFinite(value) || (schema.minimum !== undefined && value < schema.minimum) || (schema.maximum !== undefined && value > schema.maximum)))) return res.json(error(body.id, -32602, 'Invalid tool argument: ' + key))
+    const schema = definition.inputSchema.properties[key] as { type?: string; enum?: unknown[]; minimum?: number; maximum?: number; maxItems?: number; uniqueItems?: boolean; items?: { type?: string } }
+    const invalidType = schema.type === 'array'
+      ? !Array.isArray(value) ||
+        (schema.maxItems !== undefined && value.length > schema.maxItems) ||
+        (schema.items?.type !== undefined && value.some(item => typeof item !== schema.items?.type)) ||
+        (schema.uniqueItems === true && new Set(value).size !== value.length)
+      : schema.type === 'integer' ? !Number.isInteger(value) : typeof value !== schema.type
+    if (invalidType || (schema.enum && !schema.enum.includes(value)) || (typeof value === 'number' && (!Number.isFinite(value) || (schema.minimum !== undefined && value < schema.minimum) || (schema.maximum !== undefined && value > schema.maximum)))) return res.json(error(body.id, -32602, 'Invalid tool argument: ' + key))
   }
   let uid: string | undefined
   try {
