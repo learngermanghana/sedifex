@@ -1,0 +1,148 @@
+.donor-management {
+  --page-gap: 16px;
+  min-width: 0;
+}
+
+.donor-management__history-header {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.donor-management__filter {
+  width: min(100%, 240px);
+}
+
+.donor-management :is(input, select) {
+  min-height: 44px;
+  min-width: 0;
+  width: 100%;
+  font-size: 16px;
+}
+
+.donor-management__empty {
+  margin: 0;
+  padding: 16px 0;
+  color: var(--light-text-muted);
+}
+
+.donor-management__records {
+  min-width: 0;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.donor-management__record {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+  border-top: 1px solid #e2e8f0;
+  padding: 14px 0;
+  overflow-wrap: anywhere;
+}
+
+.donor-management__person,
+.donor-management__amount {
+  display: grid;
+  gap: 4px;
+}
+
+.donor-management__record span {
+  color: var(--light-text-muted);
+  font-size: 13px;
+}
+
+.donor-management__status {
+  text-transform: capitalize;
+}
+
+.donor-management__amount {
+  text-align: right;
+}
+
+.donor-management__reference {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.donor-management__amount {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.donor-management__details summary {
+  min-height: 44px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  padding-block: 10px;
+}
+
+.donor-management__details summary > span {
+  display: inline-block;
+  margin-inline-start: 8px;
+  color: var(--light-text-muted);
+  font-size: 13px;
+}
+
+.donor-management__form,
+.donor-management__tools {
+  display: grid;
+  gap: 12px;
+  margin-top: 10px;
+  min-width: 0;
+}
+
+.donor-management__form .button {
+  min-height: 44px;
+  justify-self: start;
+}
+
+.donor-management__tools section {
+  padding: 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+}
+
+.donor-management__tools h3,
+.donor-management__tools p {
+  margin: 0;
+  font-size: 14px;
+}
+
+.donor-management__tools p {
+  margin-top: 4px;
+  color: var(--light-text-muted);
+}
+
+@media (max-width: 600px) {
+  .donor-management__history-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .donor-management__filter {
+    width: 100%;
+  }
+
+  .donor-management__record {
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    row-gap: 6px;
+  }
+
+  .donor-management__amount {
+    grid-column: 2;
+  }
+
+  .donor-management__reference {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .donor-management__form .button {
+    width: 100%;
+  }
+}
