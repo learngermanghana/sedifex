@@ -415,11 +415,32 @@ service cloud.firestore {
     // membership, CRM, secure bearer-link paths, and server-owned SMS queues
     // are intentionally excluded so their stricter rules cannot be bypassed by
     // an overlapping authenticated wildcard.
+    // Keep Kwaku's online gifts server-written and readable by its store team.
+    // Other merchants retain their existing signed-in access.
+    function canAccessFoundationData(storeId) {
+      return isSignedIn() && (storeId != 'tAipWCKjLBgMJR5ofEIXEe6F8iw2' || hasStoreAccess(storeId));
+    }
+
+    match /{ledger}/{entryId} {
+      function isGivingCollection() {
+        return ledger in ['funds', 'fund_transactions', 'donor_profiles'];
+      }
+      allow read: if isGivingCollection() && canAccessFoundationData(resource.data.storeId);
+      allow create: if isGivingCollection() && !entryId.matches('KWF-.*')
+        && canAccessFoundationData(request.resource.data.storeId);
+      allow update: if isGivingCollection() && !entryId.matches('KWF-.*')
+        && canAccessFoundationData(resource.data.storeId)
+        && canAccessFoundationData(request.resource.data.storeId);
+      allow delete: if isGivingCollection() && !entryId.matches('KWF-.*')
+        && canAccessFoundationData(resource.data.storeId);
+    }
+
     match /{topCollection}/{document=**} {
       allow read, write: if isSignedIn()
         && topCollection != 'stores'
         && topCollection != 'storeSettings'
         && topCollection != 'paystackSubaccounts'
+        && !(topCollection in ['funds', 'fund_transactions', 'donor_profiles'])
         && topCollection != 'checkoutIntents'
         && topCollection != 'bookingCheckoutClaims'
         && topCollection != 'teamMembers'
