@@ -12,6 +12,8 @@ export const scopeDescriptions = {
   'services:write': 'Create unpublished services.',
   'bookings:read': 'View appointments you created through ChatGPT.',
   'bookings:write': 'Request appointments and changes to your own appointments.',
+  'navigation:read': 'View dashboard navigation and preview proposed changes for stores you own.',
+  'navigation:write': 'Apply approved dashboard navigation changes to stores you own.',
   'blog:read': 'View your store blog posts.',
   'blog:write': 'Create and edit blog drafts, and publish posts you approve.',
 } as const
