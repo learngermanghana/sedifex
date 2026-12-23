@@ -151,6 +151,7 @@ export default function NavigationSettingsSection({ preferences, onSave, canEdit
       <div key={item.id} className={`navigation-settings__row ${checked ? 'is-enabled' : ''}`}>
         <label className="navigation-settings__choice">
           <input type="checkbox" disabled={!canEdit || isAccount} checked={checked} onChange={() => toggleModule(item.id)} />
+          <span className="navigation-settings__switch" aria-hidden="true" />
           <span>
             <strong>{item.label}</strong>
             {isAccount ? <small className="account-overview__hint">Always available to workspace owners</small> : item.id === 'media-library' ? <small className="account-overview__hint">Upload from device or Google Drive, reuse photos and manage albums.</small> : recommended ? <small className="account-overview__hint">Recommended for {selectedIndustry.label}</small> : null}
@@ -165,16 +166,20 @@ export default function NavigationSettingsSection({ preferences, onSave, canEdit
     <div className="account-overview__section-header">
       <h2 id="account-nav-settings">Navigation settings</h2>
       <p className="account-overview__subtitle">
-        Sedifex starts with recommended pages for your selected business type. Tick more pages whenever you need them, or remove optional pages to keep the sidebar focused.
+        Choose the pages shown in your Sedifex menu. Settings is always available.
       </p>
     </div>
 
+    <label className="navigation-settings__search"><span>Find a page</span><input type="search" value={pageQuery} onChange={event => setPageQuery(event.target.value)} placeholder="Search page names" /></label>
+    {canEdit && <div className="navigation-settings__save-bar"><p role="status">{dirty ? 'You have unsaved navigation changes.' : savedMessage || 'No unsaved changes.'}</p><button type="button" className="button" disabled={saving || !dirty} onClick={save}>{saving ? 'Saving…' : 'Save navigation settings'}</button></div>}
+    <details className="navigation-settings__defaults">
+      <summary>Business type and page presets</summary>
     <div className="account-overview__form-grid">
       <label><span>Business type</span>
         <select aria-label="Business type" value={draft.industry} disabled={!canEdit} onChange={event => applyIndustryTemplate(event.target.value as Industry)}>
           {INDUSTRY_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
-        <small className="account-overview__hint">Changing business type selects its recommended pages automatically. You can customize them here at any time.</small>
+        <small className="account-overview__hint">Changing business type selects its recommended pages.</small>
       </label>
       <div className="account-overview__card" role="status">
         <strong>{moduleSummary(enabledModuleIds)}</strong>
@@ -188,7 +193,7 @@ export default function NavigationSettingsSection({ preferences, onSave, canEdit
       <button type="button" className="button button--ghost" disabled={!canEdit} onClick={hideAllPages}>Hide optional pages</button>
     </div>
 
-    <label className="navigation-settings__search"><span>Find a page</span><input type="search" value={pageQuery} onChange={event => setPageQuery(event.target.value)} placeholder="Search page names" /></label>
+    </details>
     {!CONFIGURABLE_NAV_ITEMS.some(matchesSearch) && <p role="status">No pages match your search.</p>}
     <div className="account-overview__nav-groups">
       {PAGE_GROUPS.map(group => {
@@ -211,6 +216,6 @@ export default function NavigationSettingsSection({ preferences, onSave, canEdit
     </div>
 
     {error && <p className="account-overview__error-text">{error}</p>}
-    {canEdit && <div className="navigation-settings__save-bar"><p role="status">{dirty ? 'You have unsaved navigation changes.' : savedMessage || 'Your navigation is up to date.'}</p><button type="button" className="button" disabled={saving || !dirty} onClick={save}>{saving ? 'Saving…' : 'Save navigation settings'}</button></div>}
+
   </section>
 }

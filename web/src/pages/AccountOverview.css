@@ -651,3 +651,28 @@
 }
 .account-overview__plan-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .875rem; color: #475569; }
 .account-overview__plan-summary strong { padding: 4px 10px; border-radius: 20px; background: #fff; color: #3730a3; text-transform: capitalize; }
+
+
+/* Keep the desktop tabs; use a compact native picker on narrow screens. */
+.account-overview__section-picker { display: none; }
+.navigation-settings__defaults { margin-block: 16px; padding: 0 12px 8px; border: 1px solid #e2e8f0; border-radius: 12px; }
+.navigation-settings__defaults > summary { min-height: 44px; padding-block: 11px; box-sizing: border-box; font-weight: 650; cursor: pointer; }
+.navigation-settings__defaults > summary:focus-visible { outline: 3px solid #c7d2fe; outline-offset: 2px; }
+.navigation-settings__choice { position: relative; min-height: 44px; }
+.navigation-settings__choice > input[type='checkbox'] { position: absolute; inline-size: 1px; block-size: 1px; opacity: 0; }
+.navigation-settings__switch { position: relative; flex: 0 0 36px; height: 22px; border: 1px solid #64748b; border-radius: 99px; background: #e2e8f0; }
+.navigation-settings__switch::before { content: ''; position: absolute; width: 14px; height: 14px; top: 3px; left: 3px; border-radius: 50%; background: #475569; }
+.navigation-settings__choice > input:checked + .navigation-settings__switch { border-color: #4338ca; background: #4338ca; }
+.navigation-settings__choice > input:checked + .navigation-settings__switch::before { transform: translateX(14px); background: #fff; }
+.navigation-settings__choice > input:focus-visible + .navigation-settings__switch { outline: 3px solid #818cf8; outline-offset: 3px; }
+.navigation-settings__choice > input:disabled + .navigation-settings__switch { opacity: .55; }
+.navigation-settings__save-bar { position: static; margin-top: 12px; }
+@media (max-width: 700px) {
+  .account-overview__tabs--sections { display: none; }
+  .account-overview .account-overview__section-picker { display: grid; gap: 6px; margin-block: 12px; font-weight: 650; }
+  .account-overview__section-picker select { min-height: 44px; width: 100%; min-width: 0; padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 10px; background: #fff; color: #0f172a; font-size: 16px; }
+  .navigation-settings__search { margin-top: 12px; }
+  .navigation-settings__save-bar { position: sticky; inset-block-start: 8px; inset-block-end: auto; padding: 10px 12px; gap: 6px; }
+  .navigation-settings__save-bar .button { width: auto; }
+  .navigation-settings__row { padding-block: 4px; }
+}
