@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   owner: true,
   storeId: 'test-store',
   write: vi.fn(),
+  readiness: vi.fn(),
   read: vi.fn(),
   banks: vi.fn(),
   publish: vi.fn(),
@@ -22,7 +23,8 @@ vi.mock('../components/ToastProvider', () => ({ useToast: () => ({ publish: stat
 vi.mock('firebase/functions', () => ({
   httpsCallable: (_: unknown, name: string) => name === 'createPaystackMerchantSubaccount'
     ? state.write
-    : name === 'fetchPaystackMerchantSubaccount' ? state.read : state.banks,
+    : name === 'fetchPaystackMerchantSubaccount' ? state.read
+      : name === 'fetchFoundationDonationReadiness' ? state.readiness : state.banks,
 }))
 import PaymentSettlement from './PaymentSettlement'
 
@@ -76,4 +78,46 @@ it('never loads or edits payout details as staff', () => {
   expect(screen.queryByRole('button', { name: 'Review payout details' })).toBeNull()
   expect(state.read).not.toHaveBeenCalled()
   expect(state.write).not.toHaveBeenCalled()
+})
+
+it('shows a verified site and split only after the owner requests a read-only check', async () => {
+  const user = userEvent.setup()
+  state.readiness.mockResolvedValueOnce({ data: { ready: true, siteOrigin: 'https://example.org', commissionPercent: 0 } })
+  render(<PaymentSettlement />)
+  expect(state.readiness).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Check donation setup' }))
+  expect(await screen.findByText('Website and payout account verified.')).toBeTruthy()
+  expect(screen.getByRole('status').textContent).toContain('100% to the payout account')
+  expect(state.readiness).toHaveBeenCalledExactlyOnceWith({ storeId: 'test-store' })
+  expect(state.write).not.toHaveBeenCalled()
+})
+
+it('shows next steps on missing routing and clears them when the workspace changes', async () => {
+  const user = userEvent.setup()
+  state.readiness.mockResolvedValueOnce({ data: { ready: false, reason: 'payout-not-linked' } })
+  const { rerender } = render(<PaymentSettlement />)
+  await user.click(screen.getByRole('button', { name: 'Check donation setup' }))
+  expect(await screen.findByText(/rather than creating a duplicate/)).toBeTruthy()
+  state.storeId = 'other-store'
+  rerender(<PaymentSettlement />)
+  expect(screen.queryByText(/rather than creating a duplicate/)).toBeNull()
+})
+
+it('never shows the readiness control or calls it for staff', () => {
+  state.owner = false
+  render(<PaymentSettlement />)
+  expect(screen.queryByRole('button', { name: 'Check donation setup' })).toBeNull()
+  expect(state.readiness).not.toHaveBeenCalled()
+})
+
+it('holds donation setup as unverified when Paystack is unavailable or returns an invalid result', async () => {
+  const user = userEvent.setup()
+  state.readiness.mockRejectedValueOnce(new Error('Unavailable'))
+    .mockResolvedValueOnce({ data: { ready: true, siteOrigin: 'http://example.org', commissionPercent: -15 } })
+  render(<PaymentSettlement />)
+  await user.click(screen.getByRole('button', { name: 'Check donation setup' }))
+  expect(await screen.findByText(/Paystack verification is unavailable/)).toBeTruthy()
+  await user.click(screen.getByRole('button', { name: 'Check donation setup' }))
+  expect(await screen.findByText(/Try checking again or contact Sedifex support/)).toBeTruthy()
+  expect(screen.queryByText('Website and payout account verified.')).toBeNull()
 })
