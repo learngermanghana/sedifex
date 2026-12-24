@@ -1,4 +1,5 @@
 import * as functions from 'firebase-functions/v1'
+import { awaitsOnlineBookingPayment, onlineBookingHoldExpired, BOOKING_CHECKOUT_HOLD_MS } from './paidBookingVisibility'
 import { paymentErrorFields } from './paymentDiagnostics'
 import { defineString } from 'firebase-functions/params'
 import { createHash } from 'crypto'
@@ -503,7 +504,8 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         res.status(200).json({ok:true,storeId,serviceId,date,timezone:'Africa/Accra',times:[]})
         return
       }
-      const policy = nativeBook && service
+      const paidOnly = asObject(settings.get('publicBooking')).paidOnlineBookingsOnly === true && (service ? service.price > 0 : toNumber(p.priceMinor ?? p.amountMinor ?? p.price ?? p.sellingPrice ?? p.salePrice ?? p.amount ?? p.fee) > 0)
+      const policy = paidOnly ? appointmentPolicy(directAvailability(settings), serviceId, true) : nativeBook && service
         ? publicAppointmentPolicy(directAvailability(settings), serviceId, service.appointmentMode)
         : weeklyAvailability(settings,serviceId)
       const day = policy.strict ? await appointmentsForDay(storeId,date).get() : null
@@ -705,7 +707,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       if (serviceId) query = query.where('serviceId', '==', serviceId)
 
       const snapshot = await query.limit(200).get()
-      const bookings = snapshot.docs.map(doc => ({ id: doc.id, ...(doc.data() as Record<string, unknown>) }))
+      const bookings = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })).filter(booking => !awaitsOnlineBookingPayment(booking))
       res.status(200).json({ ok: true, storeId, status: status || null, serviceId: serviceId || null, bookings })
       return
     }
@@ -713,6 +715,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
     const submitted = asObject(req.body) as BookingRequestBody
     let body = submitted
     let selectedPublicMode: PublicAppointmentMode | undefined
+    let publicServiceSettings: FirebaseFirestore.DocumentSnapshot | undefined
     if (publicServiceRequest) {
       const id = clean(submitted.serviceId, 180)
       if (!/^[A-Za-z0-9_-]{1,180}$/.test(id) || !clean(submitted.idempotencyKey, 120)
@@ -727,6 +730,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         res.status(409).json({ error: 'public-service-unavailable', message: 'This service cannot be booked directly.' }); return
       }
       selectedPublicMode = service.appointmentMode
+      publicServiceSettings = settings
       body = { serviceId: id, serviceName: service.name, quantity: 1, customer: submitted.customer,
         idempotencyKey: submitted.idempotencyKey, sourceChannel: 'client_website',
         bookingDate: clean(submitted.bookingDate, 40), bookingTime: clean(submitted.bookingTime, 40), notes: clean(submitted.notes, 2000),
@@ -793,7 +797,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       ? 'awaiting_verification' : submittedPaymentStatus || 'pending'
     const paymentCollectionMode = clean(body.paymentCollectionMode ?? body.paymentOption, 120)
     const paymentOption = clean(body.paymentOption, 80)
-    const depositAmount = toNumber(body.depositAmount, 0)
+    const submittedDepositAmount = toNumber(body.depositAmount, 0)
     const amountOutstanding = toNumber(body.amountOutstanding, toNumber(body.paymentAmount, 0))
     const serviceName = clean(body.serviceName, 240)
     const requestedStatus = clean(body.status, 80).toLowerCase()
@@ -828,6 +832,10 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         res.status(409).json({ error: 'idempotency-key-conflict' })
         return
       }
+      if (onlineBookingHoldExpired(booking)) {
+        res.status(409).json({ error: 'appointment-unavailable', message: 'This checkout hold expired. Choose a time again.' })
+        return
+      }
       const payable = !['paid', 'cancelled', 'completed'].includes(clean(booking.paymentStatus, 40))
         && !['cancelled', 'completed'].includes(clean(booking.bookingStatus, 40))
       const recovery = payable && booking.paymentInitializationStatus === 'failed'
@@ -839,6 +847,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         paymentReference: booking.paymentReference ?? null,
         paymentInitializationStatus: booking.paymentInitializationStatus,
         paymentStatus: booking.paymentStatus,
+        ...(booking.requireVerifiedOnlinePayment === true ? { requiresPaymentBeforeBooking: true, holdUntilMs: booking.onlineBookingHoldUntilMs } : {}),
         bookingStatus: booking.bookingStatus,
         paymentRecoveryRequired: payable && booking.paymentInitializationStatus === 'failed',
         recoveryUrl: recovery?.url ?? null,
@@ -879,6 +888,21 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       return
     }
 
+    // Public and authenticated website POSTs share this switch; local/manual
+    // bookings and explicit capacity-based event slots do not use this path.
+    const paymentVisibilitySettings = !slotId && paymentAmount > 0
+      ? publicServiceSettings ?? await defaultDb.collection('storeSettings').doc(storeId).get() : null
+    const gated = Boolean(paymentVisibilitySettings &&
+      asObject(paymentVisibilitySettings.get('publicBooking')).paidOnlineBookingsOnly === true &&
+      attributes.quoteRequired !== true)
+    if (gated && (submittedDepositAmount > 0 || ['deposit', 'partial', 'deposit_only', 'part_payment'].includes(paymentOption.toLowerCase()))) {
+      res.status(400).json({ error: 'full-online-payment-required', message: 'This store requires the full service price during online booking.' })
+      return
+    }
+    if (gated && (!validEmail(customerEmail) || !requestKey || !['GHS', 'USD'].includes(clean(attributes.currency, 20).toUpperCase() || 'GHS'))) {
+      res.status(400).json({ error: 'online-booking-checkout-required', message: 'Online booking requires a valid email, checkout currency and an idempotency key.' })
+      return
+    }
     const now = admin.firestore.FieldValue.serverTimestamp()
     const slotRef = slotId ? storeRef.collection('integrationAvailabilitySlots').doc(slotId) : null
     let resolvedServiceId = serviceId
@@ -900,7 +924,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
 
     const reference = `IB-${bookingRef.id.slice(0, 16).toUpperCase()}`
     const initializePayment = shouldInitializeBookingPayment({
-      initializePayment: body.initializePayment,
+      initializePayment: gated || body.initializePayment,
       paymentAmount,
       customerEmail,
     })
@@ -910,15 +934,17 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
     let paymentInitializationError: string | null = null
 
     const effectivePaymentStatus = initializePayment ? 'pending' : paymentStatus
-    const effectivePaymentMethod = initializePayment ? (paymentMethod || 'paystack') : paymentMethod
+    const effectivePaymentMethod = gated ? 'paystack' : initializePayment ? (paymentMethod || 'paystack') : paymentMethod
     const effectivePaymentCollectionMode = initializePayment ? 'online_checkout' : paymentCollectionMode
     const effectiveAmountOutstanding = initializePayment ? paymentAmount : amountOutstanding
+    const depositAmount = gated ? 0 : submittedDepositAmount
 
     const bookingRecord: Record<string, unknown> = {
       bookingId: bookingRef.id,
       reference,
       storeId,
       ...(requestFingerprint ? { requestFingerprint } : {}),
+      ...(gated ? { requireVerifiedOnlinePayment: true, onlineBookingHoldUntilMs: Date.now() + BOOKING_CHECKOUT_HOLD_MS } : {}),
       customerId: customerRef.id,
       serviceId: resolvedServiceId,
       serviceName: resolvedServiceName || null,
@@ -990,10 +1016,15 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         const snapshot = await tx.get(bookingRef)
         if (snapshot.exists) return snapshot.data()!
       }
+      const policySettings = paymentVisibilitySettings
+        ? await tx.get(defaultDb.collection('storeSettings').doc(storeId)) : null
+      if (policySettings && (asObject(policySettings.get('publicBooking')).paidOnlineBookingsOnly === true && attributes.quoteRequired !== true) !== gated) {
+        throw new Error('service-changed')
+      }
       let appointmentSettings: FirebaseFirestore.DocumentSnapshot | undefined
       if (publicServiceRequest) {
         const [settings, product, store, linked] = await Promise.all([
-          tx.get(defaultDb.collection('storeSettings').doc(storeId)),
+          policySettings ?? tx.get(defaultDb.collection('storeSettings').doc(storeId)),
           tx.get(defaultDb.collection('products').doc(appointmentServiceId)),
           tx.get(storeRef), tx.get(serviceSlots(storeId, appointmentServiceId)),
         ])
@@ -1009,12 +1040,14 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       let appointmentGuard: FirebaseFirestore.DocumentReference | null = null
       let appointmentDuration: number | null = null
       if (!slotRef && (bookingDate || bookingTime)) {
-        const settings = appointmentSettings ?? await tx.get(defaultDb.collection('storeSettings').doc(storeId))
-        const policy = publicServiceRequest && selectedPublicMode
-          ? publicAppointmentPolicy(directAvailability(settings), appointmentServiceId, selectedPublicMode)
-          : weeklyAvailability(settings,appointmentServiceId)
+        const settings = appointmentSettings ?? policySettings ?? await tx.get(defaultDb.collection('storeSettings').doc(storeId))
+        const policy = gated ? appointmentPolicy(directAvailability(settings), appointmentServiceId, true)
+          : publicServiceRequest && selectedPublicMode
+            ? publicAppointmentPolicy(directAvailability(settings), appointmentServiceId, selectedPublicMode)
+            : weeklyAvailability(settings,appointmentServiceId)
         if (policy.enforce || publicServiceRequest) {
-          if ((publicServiceRequest && !directoryEnabled(settings)) || (publicServiceRequest && selectedPublicMode
+          if ((publicServiceRequest && !directoryEnabled(settings)) || (gated ? !appointmentTimes(policy, bookingDate, Date.now()).includes(bookingTime)
+            : publicServiceRequest && selectedPublicMode
             ? !validPublicAppointment(selectedPublicMode, settings, appointmentServiceId, bookingDate, bookingTime)
             : !validWeeklyTime(settings,bookingDate,bookingTime,appointmentServiceId))) throw new Error('appointment-unavailable')
           appointmentDuration = policy.duration
@@ -1058,7 +1091,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
     Object.assign(bookingRecord, { serviceId: resolvedServiceId, serviceName: resolvedServiceName || null })
     if (bookingDate) invalidateAppointmentDay(storeId,bookingDate)
 
-    const publicPaymentLink = publicRequest
+    const publicPaymentLink = publicRequest || gated
       ? await getOrCreateBookingPaymentLink(storeId, bookingRef.id).catch(() => null)
       : null
     if (initializePayment) {
@@ -1116,6 +1149,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       ...(!publicRequest ? { booking: bookingRecord } : {}),
       paymentUrl: initializedPayment?.paymentUrl || null,
       checkoutUrl: initializedPayment?.paymentUrl || null,
+      ...(gated ? { requiresPaymentBeforeBooking: true, holdUntilMs: bookingRecord.onlineBookingHoldUntilMs } : {}),
       paymentReference: initializedPayment?.paymentReference || null,
       paymentInitializationStatus: bookingRecord.paymentInitializationStatus,
       paymentRecoveryRequired: bookingRecord.paymentInitializationStatus === 'failed',

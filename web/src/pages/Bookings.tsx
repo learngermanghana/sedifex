@@ -413,7 +413,9 @@ export default function Bookings() {
         b.paymentReference ||
         `${(b.customerPhone || b.customerEmail || "unknown").toLowerCase()}|${b.serviceId}|${b.bookingDate || ""}|${b.bookingTime || ""}`;
 
+      const hidden = (data: Record<string, unknown>) => data.requireVerifiedOnlinePayment === true && !data.verifiedOnlinePaymentAt;
       storeSnapshot?.forEach((docSnap) => {
+        if (hidden(docSnap.data())) return;
         const booking = hydrateBooking(
           docSnap.id,
           docSnap.data() as Record<string, unknown>,
@@ -423,6 +425,7 @@ export default function Bookings() {
         merged.set(makeKey(booking), booking);
       });
       rootSnapshot?.forEach((docSnap) => {
+        if (hidden(docSnap.data())) return;
         const booking = hydrateBooking(
           docSnap.id,
           docSnap.data() as Record<string, unknown>,
@@ -439,6 +442,8 @@ export default function Bookings() {
       });
 
       const mergeOrderBooking = (id: string, data: Record<string, unknown>) => {
+        // The canonical booking is released only after verification; no order shadow.
+        if (data.requireVerifiedOnlinePayment === true) return;
         const recordType = normalizeStatus(
           data.recordType ?? data.orderType ?? data.order_type,
           "",
@@ -588,6 +593,11 @@ export default function Bookings() {
     setSearch('');
   };
 
+  const timeReleased = (booking: BookingRecord) =>
+    booking.sourceRecord.onlineBookingTimeReleased === true
+    && booking.sourceRecord.releasedBookingDate === booking.bookingDate
+    && booking.sourceRecord.releasedBookingTime === booking.bookingTime
+    && booking.bookingStatus !== "confirmed";
   const mayDelete = (booking: BookingRecord) => booking.sourcePath !== "order" && !booking.paymentReference && !booking.duplicateMerged && ["payment_pending", "pending", "unpaid", "failed"].includes(booking.paymentStatus) && (recordAmounts(booking.sourceRecord).received ?? 0) === 0 && !booking.sourceRecord.payment && !booking.sourceRecord.paymentInitializationStatus && !booking.sourceRecord.paymentConfirmedAt && !booking.sourceRecord.payment_confirmed_at;
   const handleDeleteBooking = async (booking: BookingRecord) => {
     if (!storeId || !mayDelete(booking) || !window.confirm("Permanently delete this unpaid booking? This cannot be undone.")) return;
@@ -636,7 +646,7 @@ export default function Bookings() {
         </header>
 
         <nav ref={sectionNav} className="booking-main-tabs" aria-label="Booking sections">{(["bookings","settings","share"] as const).map(value => <button type="button" key={value} data-booking-section={value} aria-pressed={section === value} onClick={() => setSection(value)}>{value === "bookings" ? "Bookings" : value === "settings" ? "Settings" : "Share link"}</button>)}<Link to="/bookings/new" className="booking-manual-tab">Add booking</Link></nav>
-        {section === "settings" && <BookingPublicSettings />}
+        {section === "settings" && <BookingPublicSettings canManagePaymentVisibility={canManageNotifications} />}
         {section === "share" && <section className="booking-share-panel"><h2>Your booking link</h2><p>Share this link so customers can select a service and book directly.</p><input aria-label="Your booking link" readOnly value={bookingUrl}/><div className="booking-share-actions"><button type="button" className="btn btn-secondary" disabled={!bookingUrl} onClick={async () => { try { await navigator.clipboard.writeText(bookingUrl); setCopyMessage("Link copied."); } catch { setCopyMessage("Select and copy the link manually."); } }}>Copy link</button>{bookingUrl && <><a className="btn btn-secondary" href={bookingUrl} target="_blank" rel="noreferrer">Preview page</a><a className="btn btn-secondary" href={"https://wa.me/?text=" + encodeURIComponent(bookingUrl)} target="_blank" rel="noreferrer">WhatsApp</a></>}</div><p role="status">{copyMessage}</p></section>}
         {section === "bookings" && <>
         <div className="booking-control-summary" aria-label="Summary of loaded bookings">
@@ -777,10 +787,10 @@ export default function Bookings() {
                         <StatusBadge status={b.bookingStatus} kind="booking" />
                         {hasAttendanceConfirmation(b.sourceRecord || {}) && <small>Customer attendance confirmed</small>}
                         <small>
-                          {b.paymentStatus === "paid" &&
-                          b.bookingStatus === "pending"
-                            ? "Paid - waiting for store confirmation"
-                            : ""}
+                          {timeReleased(b)
+                            ? "Paid after hold expired · arrange a time"
+                            : b.paymentStatus === "paid" && ["pending", "pending_approval"].includes(b.bookingStatus)
+                              ? "Paid · awaiting confirmation" : ""}
                         </small>
 
                       </td>
@@ -796,6 +806,7 @@ export default function Bookings() {
               {visible.map((b) => (
                 <article key={`${b.id}-card`} className="bookings-card">
                   <h3>{b.serviceName}</h3>
+                  {timeReleased(b) && <p>Paid after hold expired · arrange a time</p>}
                   <p>
                     {b.customerId ? (
                       <Link className="bookings-page__customer-link" to={`/customers/${encodeURIComponent(b.customerId)}`}>

@@ -1,3 +1,4 @@
+import { awaitsOnlineBookingPayment, paidBookingReleasedTime } from './paidBookingVisibility'
 import { isSilentOwnerBooking } from './chatgptOwnerBookingPolicy'
 import { releaseCancelledBookingCapacity } from './bookingCapacity'
 import { getOrCreateBookingPaymentLink } from './bookingPaymentLinks'
@@ -330,7 +331,7 @@ async function queueBookingEmail(
     reference: eventReference(bookingId, eventType, data, options.referenceSuffix),
     customer: customerFromBooking(data),
     payment: paymentFromBooking(data),
-    data: { ...notificationData(bookingId, data), paidConfirmedAutomation: options.paidConfirmedAutomation === true, portalUrl: options.portalUrl || null, ...(options.paymentUrl !== undefined ? { paymentUrl: options.paymentUrl } : {}) },
+    data: { ...notificationData(bookingId, data), onlineBookingTimeReleased: paidBookingReleasedTime(data), paidOnlineBookingAwaitingConfirmation: data.requireVerifiedOnlinePayment === true && bookingStatus(data) !== 'confirmed', paidConfirmedAutomation: options.paidConfirmedAutomation === true, portalUrl: options.portalUrl || null, ...(options.paymentUrl !== undefined ? { paymentUrl: options.paymentUrl } : {}) },
     customerOnly: options.customerOnly === true,
     forceStoreAlert: options.forceStoreAlert === true,
   })
@@ -405,7 +406,14 @@ async function handleBookingEmailTransitions(
     return
   }
 
-  if (await isSilentOwnerBooking(storeId, bookingId, after, before)) return
+  if (awaitsOnlineBookingPayment(after) || await isSilentOwnerBooking(storeId, bookingId, after, before)) return
+  if (after.requireVerifiedOnlinePayment === true && !before.verifiedOnlinePaymentAt) {
+    // Stable reference: the queue deduplicates trigger retries per recipient.
+    await queueBookingEmail(storeId, bookingId, 'booking.payment_confirmed', after, {
+      forceStoreAlert: true, referenceSuffix: 'online-paid',
+    })
+    return
+  }
 
   const isCreate = !Object.keys(before).length
   const beforeBookingStatus = bookingStatus(before)
@@ -527,6 +535,7 @@ async function runReminderForBooking(storeId: string, bookingId: string, data: R
   const latest = await defaultDb.collection('stores').doc(storeId).collection('integrationBookings').doc(bookingId).get()
   if (!latest.exists) return false
   data = latest.data() as RecordMap
+  if (awaitsOnlineBookingPayment(data)) return false
   if (await isSilentOwnerBooking(storeId, bookingId, data)) return false
   const status = bookingStatus(data)
   if (!['confirmed', 'rescheduled'].includes(status)) return false

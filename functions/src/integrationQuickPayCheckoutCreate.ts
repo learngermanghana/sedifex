@@ -1,3 +1,4 @@
+import { onlineBookingHoldExpired } from './paidBookingVisibility'
 import { addStaffQuickPayAssignment, resolveQuickPayStaff } from './staffQuickPay'
 import * as functions from 'firebase-functions/v1'
 import { createHash } from 'crypto'
@@ -805,6 +806,9 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
     }
     const booking = (await defaultDb.collection('stores').doc(storeId).collection('integrationBookings').doc(bookingId).get()).data()
     currentBooking = booking
+    if (booking && onlineBookingHoldExpired(booking)) {
+      return { status: 409, body: { ok: false, error: 'booking-hold-expired' } }
+    }
     const payment = getRecord(booking?.payment)
     const total = numberValue(booking?.paymentAmount ?? booking?.amount ?? payment.amount)
     const status = clean(booking?.paymentStatus ?? booking?.payment_status ?? payment.status, 80).toLowerCase()
@@ -1174,6 +1178,7 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
     source_label: sourceLabel,
     bookingId: bookingId || null,
     booking_id: bookingId || null,
+    ...(currentBooking?.requireVerifiedOnlinePayment === true ? { requireVerifiedOnlinePayment: true } : {}),
     customer: {
       name: customer.name || null,
       email: customer.email,

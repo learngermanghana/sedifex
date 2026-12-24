@@ -66,6 +66,7 @@ function bookingMirror(db: Firestore, storeId: string, source: unknown, bookingI
     : db.collection('stores').doc(storeId).collection(name).doc(bookingId)
 }
 function isBooking(s: Row, source: unknown) {
+  if (s.requireVerifiedOnlinePayment === true && (str(source).endsWith('Orders') || !s.verifiedOnlinePaymentAt)) return false
   return !str(source).endsWith('Orders') || ['service_booking','booking'].includes(s.recordType) || s.itemType === 'service' || !!s.bookingDate || !!s.booking?.preferredDate
 }
 function view(bookingId: string, source: string, s: Row) {

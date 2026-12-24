@@ -86,6 +86,21 @@ describe('Service details through the real MCP endpoint',()=>{
     expect(m.get('integrationBookings/booked')).toMatchObject({paymentAmount:100,serviceName:'Coaching'})
     expect(content(await apply(ticket.previewRevision))).toMatchObject({duplicate:true,saved:true})
   })
+  it('reports the paid-only rule without changing it and rejects a preview if it changes', async () => {
+    const old = { publicBooking: { paidOnlineBookingsOnly: true, availability: { start: '10:00' } } }
+    const m = database({ 'storeSettings/shop': old })
+    const list = content(await call('list_services', { storeId: 'shop' }))
+    expect(list.bookingPolicy).toMatchObject({ paidOnlineBookingsOnly: true, paymentConfirmsAppointment: false })
+    const first = content(await preview())
+    expect(first.bookingPolicy).toMatchObject({ thisServiceRequiresVerifiedPayment: true, existingBookingsChanged: false })
+    m.put('storeSettings/shop', { publicBooking: { ...old.publicBooking, paidOnlineBookingsOnly: false } })
+    expect(error(await apply(first.previewRevision))).toMatch(/booking policy changed/)
+    m.put('storeSettings/shop', old)
+    const fresh = content(await preview())
+    expect(content(await apply(fresh.previewRevision))).toMatchObject({ saved: true, bookingPolicyChanged: false })
+    expect(m.get('storeSettings/shop')).toEqual(old)
+    expect(m.get('integrationBookings/booked')?.paymentAmount).toEqual(100)
+  })
   it('requires owner, the dedicated edit scope, and exact confirmation',async()=>{
     const m=database(), ticket=content(await preview())
     auth.scope='services:read services:write services:publish'

@@ -199,16 +199,18 @@ async function runChargeFailedTest() {
   assert.deepStrictEqual(events[0].data.data, body.data)
 }
 
-async function runVerifiedBookingTest() {
+async function runVerifiedBookingTest(paidOnly = false, expired = false) {
   const store = 'store-booking'
   const reference = 'IB-BOOKING-TEST'
   const bookingId = 'booking-test'
   const path = `stores/${store}/integrationBookings/${bookingId}`
   const mirror = `integrationBookings/${bookingId}`
-  const booking = { storeId: store, paymentStatus: 'pending', paymentAmount: 100, amountOutstanding: 100 }
+  const booking = { storeId: store, paymentStatus: 'pending', paymentAmount: 100, amountOutstanding: 100,
+    bookingStatus: 'pending_approval', bookingDate: '2027-01-04', bookingTime: '14:00', currency: 'GHS',
+    ...(paidOnly ? { requireVerifiedOnlinePayment: true, onlineBookingHoldUntilMs: Date.now() + (expired ? -10000 : 100000) } : {}) }
   currentDefaultDb = new MockFirestore({
     [path]: booking, [mirror]: booking,
-    [`checkoutIntents/${reference}`]: { storeId: store, bookingId, amountMinor: 10200, currency: 'GHS' },
+    [`checkoutIntents/${reference}`]: { storeId: store, bookingId, amountMinor: 10200, currency: 'GHS', listedAmount:100, listedCurrency:'GHS' },
   })
   const originalTransaction = currentDefaultDb.runTransaction.bind(currentDefaultDb)
   currentDefaultDb.runTransaction = handler => originalTransaction(tx => {
@@ -235,8 +237,23 @@ async function runVerifiedBookingTest() {
   }
   await deliver(100)
   assert.equal(currentDefaultDb.getDoc(path).paymentStatus, 'pending')
+  if (paidOnly) {
+    const intentPath = `checkoutIntents/${reference}`
+    const intent = currentDefaultDb.getRaw(intentPath)
+    currentDefaultDb.setRaw(intentPath, { ...intent, listedAmount: 50 })
+    await deliver(10200)
+    assert.equal(currentDefaultDb.getDoc(path).paymentStatus, 'pending')
+    assert.equal(currentDefaultDb.getDoc(path).verifiedOnlinePaymentAt, undefined)
+    currentDefaultDb.setRaw(intentPath, intent)
+  }
   await deliver(10200)
   assert.equal(currentDefaultDb.getDoc(path).paymentStatus, 'paid')
+  assert.equal(currentDefaultDb.getDoc(path).bookingStatus, 'pending_approval')
+  if (paidOnly) {
+    assert.ok(currentDefaultDb.getDoc(path).verifiedOnlinePaymentAt)
+    assert.ok(currentDefaultDb.getDoc(mirror).verifiedOnlinePaymentAt)
+    assert.equal(Boolean(currentDefaultDb.getDoc(path).onlineBookingTimeReleased), expired)
+  }
   assert.equal(currentDefaultDb.getDoc(mirror).amountOutstanding, 0)
   await deliver(10200)
   assert.equal(currentDefaultDb.listCollection(`stores/${store}/integrationPaymentEvents`).length, 1)
@@ -246,6 +263,8 @@ async function run() {
   await runChargeSuccessTest()
   await runChargeFailedTest()
   await runVerifiedBookingTest()
+  await runVerifiedBookingTest(true)
+  await runVerifiedBookingTest(true, true)
 }
 
 run()

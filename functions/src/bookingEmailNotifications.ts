@@ -120,6 +120,7 @@ function isPaymentSettled(data: RecordMap) {
 }
 
 function isUnpaidBooking(data: RecordMap) {
+  if (data.requireVerifiedOnlinePayment === true) return false
   const status = bookingStatus(data)
   if (['cancelled', 'canceled', 'completed', 'complete'].includes(status)) return false
   if (isPaymentSettled(data)) return false

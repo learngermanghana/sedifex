@@ -73,9 +73,9 @@ stub('../lib/integrationQuickPayCheckoutCreate', { createMerchantCheckout: async
 stub('../lib/bookingPaymentLinks', { getOrCreateBookingPaymentLink: async () => ({ url: 'https://pay.sedifex.com/booking-payment/test-token' }) })
 const { v1IntegrationBookings } = require('../lib/integrationBookings')
 
-async function post(body, direct = false) {
+async function post(body, direct = false, website = false) {
   const result = {}
-  const req = { method: 'POST', query: { storeId, [direct ? 'publicService' : 'publicSlot']: '1' }, body, get: () => '', ip: '203.0.113.1' }
+  const req = { method: 'POST', query: website ? { storeId } : { storeId, [direct ? 'publicService' : 'publicSlot']: '1' }, body, get: name => website && name === 'x-api-key' ? 'sample-website-key' : '', ip: '203.0.113.1' }
   const res = { set() {}, status(code) { result.status = code; return this }, json(data) { result.data = data } }
   await v1IntegrationBookings(req, res)
   return result
@@ -335,6 +335,48 @@ async function run() {
   assert.equal(noDate.status,200)
   assert.equal(noDate.data.paymentInitializationStatus,'initialized')
   assert.equal((await post({...late,idempotencyKey:randomUUID()},true)).status,400)
+
+  // The setting is prospective and shared by the native page and API sites.
+  assert.equal(row.requireVerifiedOnlinePayment, undefined)
+  db.setRaw('storeSettings/store-a',{...currentStore, integrationApiKey:'sample-website-key',publicBooking:{enabled:true,paidOnlineBookingsOnly:true,availability:{}}})
+  const nativeRequest = {...direct,idempotencyKey:randomUUID(),customer:{name:'Paid-only native',email:'paid-native@example.test'}}
+  const gatedNative = await post(nativeRequest,true)
+  assert.equal(gatedNative.status,200)
+  assert.equal(gatedNative.data.requiresPaymentBeforeBooking,true)
+  const websiteBody = {serviceId:'direct',serviceName:'Direct consultation',paymentAmount:90,bookingDate:date,bookingTime:'11:00',
+    idempotencyKey:randomUUID(),customer:{name:'Paid-only website',email:'paid-website@example.test'},
+    paymentMethod:'cash',paymentStatus:'paid',status:'confirmed',initializePayment:false}
+  assert.equal((await post({...websiteBody,idempotencyKey:undefined},false,true)).status,400)
+  const gatedWebsite = await post(websiteBody,false,true)
+  assert.equal(gatedWebsite.status,200)
+  assert.equal(gatedWebsite.data.requiresPaymentBeforeBooking,true)
+  const websitePath = 'stores/store-a/integrationBookings/'+gatedWebsite.data.bookingId
+  const held = db.getRaw(websitePath)
+  assert.equal(held.bookingStatus,'pending_approval')
+  assert.equal(held.paymentStatus,'pending')
+  assert.equal(held.paymentMethod,'paystack')
+  assert.equal(db.getRaw('integrationBookings/'+gatedWebsite.data.bookingId).requireVerifiedOnlinePayment,true)
+  const competing = {...websiteBody,idempotencyKey:randomUUID(),customer:{name:'Another buyer',email:'paid-website-2@example.test'}}
+  assert.equal((await post(competing,false,true)).status,409)
+  db.setRaw(websitePath,{...held,onlineBookingHoldUntilMs:Date.now()-1})
+  assert.equal((await post(websiteBody,false,true)).status,409)
+  const afterExpiry = {...competing,idempotencyKey:randomUUID(),customer:{name:'After expiry',email:'paid-website-3@example.test'}}
+  assert.equal((await post(afterExpiry,false,true)).status,200)
+  const free = await post({...websiteBody,paymentAmount:0,bookingTime:'12:00',idempotencyKey:randomUUID(),
+    customer:{name:'Free service',email:'free-website@example.test'}},false,true)
+  assert.equal(free.status,200)
+  assert.equal(free.data.requiresPaymentBeforeBooking,undefined)
+
+  const { awaitsOnlineBookingPayment, matchesFullOnlineBookingPayment, paidBookingReleasedTime } = require('../lib/paidBookingVisibility')
+  assert.equal(awaitsOnlineBookingPayment({...held,paymentStatus:'paid',paymentConfirmedAt:MockTimestamp.now()}),true)
+  assert.equal(awaitsOnlineBookingPayment({...held,verifiedOnlinePaymentAt:MockTimestamp.now()}),false)
+  const checkout = {storeId,bookingId:gatedWebsite.data.bookingId,listedAmount:90,listedCurrency:'GHS',amountMinor:9100,currency:'GHS'}
+  assert.equal(matchesFullOnlineBookingPayment(held,checkout,storeId,checkout.bookingId,9100,'GHS'),true)
+  for (const mismatch of [{amountMinor:9000},{listedAmount:50},{storeId:'another'},{bookingId:'other'},{currency:'USD'}]) {
+    assert.equal(matchesFullOnlineBookingPayment(held,{...checkout,...mismatch},storeId,checkout.bookingId,9100,'GHS'),false)
+  }
+  assert.equal(paidBookingReleasedTime({...held,onlineBookingTimeReleased:true,releasedBookingDate:date,releasedBookingTime:'11:00'}),true)
+  assert.equal(paidBookingReleasedTime({...held,onlineBookingTimeReleased:true,releasedBookingDate:date,releasedBookingTime:'10:00'}),false)
 
 }
 run().then(() => console.log('public booking, duplicate prevention and recovery passed')).catch(error => {

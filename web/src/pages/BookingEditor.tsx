@@ -593,6 +593,11 @@ export default function BookingEditor() {
         if (!isCreateMode) {
           const current = (await transaction.get(storeBooking)).data()
           if (!current) throw new Error('The booking was removed. Reopen Bookings.')
+          if (current.requireVerifiedOnlinePayment === true && !current.verifiedOnlinePaymentAt)
+            throw new Error('Wait for Paystack to verify this payment before editing the booking.')
+          if (current.onlineBookingTimeReleased === true && normalizedStatus === 'confirmed'
+            && payload.bookingDate === current.releasedBookingDate && payload.bookingTime === current.releasedBookingTime)
+            throw new Error('This checkout hold expired. Arrange a new appointment time before confirming.')
           const currentConfirmedAt = current.paymentConfirmedAt ?? current.payment_confirmed_at ?? null
           if (JSON.stringify(currentConfirmedAt) !== JSON.stringify(existingPaymentConfirmedAt)
             || normalizePaymentStatus(current, recordValue(current.payment)) !== (JSON.parse(formBaseline) as BookingFormState).paymentStatus) {

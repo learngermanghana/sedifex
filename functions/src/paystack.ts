@@ -1,3 +1,4 @@
+import { onlineBookingHoldExpired, matchesFullOnlineBookingPayment } from './paidBookingVisibility'
 import { recordMerchantPaymentLink } from './merchantPaymentLinkSettlement'
 import { recordFoundationPayment } from './foundationPayment'
 import { verifyPaystackWebhookSignature } from './paystackWebhookSignature'
@@ -306,6 +307,7 @@ async function updateIntegrationOrderFromPaystackEvent(evtType: string, data: Pa
 
   const isBookingPaymentLink = /^BP-[a-f0-9]{48}$/.test(reference)
   const linkedBookingId = toTrimmedString(metadata.bookingId)
+  let verifiedPaidBookingId: string | null = null
   if (linkedBookingId) {
     const bookingRef = defaultDb.collection('stores').doc(storeId).collection('integrationBookings').doc(linkedBookingId)
     const [booking, intent] = await Promise.all([bookingRef.get(), loadCheckoutIntent(reference, storeId)])
@@ -313,12 +315,21 @@ async function updateIntegrationOrderFromPaystackEvent(evtType: string, data: Pa
     if (current?.paymentConfirmedAt && current.paymentReference === reference) return true
     const claimId = crypto.createHash('sha256').update(JSON.stringify([storeId, linkedBookingId])).digest('hex')
     const claim = (await defaultDb.collection('bookingCheckoutClaims').doc(claimId).get()).data()
-    if (current && (isBookingPaymentLink || intent || claim)) {
+    if (current && (isBookingPaymentLink || intent || claim || current.requireVerifiedOnlinePayment === true)) {
       const expected = intent ?? (claim?.reference === reference ? claim : null)
       if (!expected || toTrimmedString(expected.bookingId ?? expected.booking_id) !== linkedBookingId
         || data.amount !== Number(expected.amountMinor) || data.currency !== expected.currency) {
         functions.logger.error('Booking payment did not match its checkout', { storeId, reference })
         return true
+      }
+      if (isSuccess && current.requireVerifiedOnlinePayment === true) {
+        // The checkout intent binds the full listed balance and also the exact
+        // amount/currency charged (which can include conversion and processing).
+        if (!matchesFullOnlineBookingPayment(current, intent, storeId, linkedBookingId, data.amount, data.currency)) {
+          functions.logger.error('Paid-only booking did not match the full saved price', { storeId, reference })
+          return true
+        }
+        verifiedPaidBookingId = linkedBookingId
       }
       if (!isSuccess) {
         const intentRef = defaultDb.collection('checkoutIntents').doc(reference)
@@ -555,6 +566,16 @@ async function updateIntegrationOrderFromPaystackEvent(evtType: string, data: Pa
     await defaultDb.runTransaction(async tx => {
       const [booking, mirror] = await tx.getAll(bookingRef, mirrorRef)
       if (!booking.exists || booking.get('paymentConfirmedAt')) return
+      if (booking.get('requireVerifiedOnlinePayment') === true && isSuccess) {
+        if (verifiedPaidBookingId !== bookingId) return
+        bookingUpdate.verifiedOnlinePaymentAt = now
+        const current = booking.data()!
+        if (current.bookingDate && current.bookingTime && onlineBookingHoldExpired(current)) {
+          bookingUpdate.onlineBookingTimeReleased = true
+          bookingUpdate.releasedBookingDate = current.bookingDate
+          bookingUpdate.releasedBookingTime = current.bookingTime
+        }
+      }
       if (isSuccess) {
         bookingUpdate.amountOutstanding = 0
         bookingUpdate.amountReceived = Number(booking.get('paymentAmount') ?? amount)
