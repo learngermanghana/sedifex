@@ -1,0 +1,85 @@
+name: GitHub prebuilt production release
+
+on:
+  workflow_dispatch:
+    inputs:
+      promote:
+        description: Promote the staged deployment after smoke test
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prebuilt-production
+  cancel-in-progress: false
+
+env:
+  VERCEL_ORG_ID: team_vYAAqPf7zycxvsCSqqPFo5qc
+  VERCEL_PROJECT_ID: prj_tQuJqEOCYGzYBvLgWoHLPjFBrVPI
+  VERCEL_CLI_VERSION: ${{ vars.VERCEL_CLI_VERSION }}
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install pinned dependencies
+        working-directory: web
+        run: |
+          npm install --global npm@11.6.0
+          npm ci
+      - name: Run release checks
+        working-directory: web
+        run: |
+          npm exec vitest run src/hooks/useStorePreferenceSync.test.tsx src/components/StatusBadge.test.tsx src/utils/itemImages.test.ts src/utils/itemCategories.test.ts
+          npm run test:chatgpt
+          npm run check:chatgpt-contract
+      - name: Install reviewed Vercel CLI
+        run: |
+          set -euo pipefail
+          [[ "$VERCEL_CLI_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Set VERCEL_CLI_VERSION to a reviewed exact version"; exit 1; }
+          npm install -g "vercel@$VERCEL_CLI_VERSION"
+      - name: Pull production configuration
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: vercel pull --yes --environment=production
+      - name: Build on GitHub
+        run: vercel build --prod
+      - name: Stage prebuilt production release
+        id: stage
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          set -euo pipefail
+          url="$(vercel deploy --prebuilt --prod --skip-domain)"
+          [[ "$url" =~ ^https://[a-zA-Z0-9.-]+\.vercel\.app$ ]]
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Smoke test staged release
+        env:
+          DEPLOYMENT_URL: ${{ steps.stage.outputs.url }}
+          BYPASS: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$BYPASS" ]]; then
+            curl --fail --silent --show-error --retry 3 -H "x-vercel-protection-bypass: $BYPASS" "$DEPLOYMENT_URL/" -o /dev/null
+          else
+            curl --fail --silent --show-error --retry 3 "$DEPLOYMENT_URL/" -o /dev/null
+          fi
+      - name: Promote tested deployment
+        if: inputs.promote
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DEPLOYMENT_URL: ${{ steps.stage.outputs.url }}
+        run: vercel promote "$DEPLOYMENT_URL"
