@@ -36,7 +36,7 @@ function balance(data: Row) {
   const raw = [data.amountOutstanding, data.amount_outstanding, data.payment?.amountOutstanding, data.payment?.amount_outstanding]
     .filter(value => value != null)
   const explicit = raw.map(value => typeof value === 'number' || typeof value === 'string' && /^\d+(?:\.\d{1,2})?$/.test(value.trim()) ? Number(value) : NaN)
-  if (explicit.some(n => !Number.isFinite(n) || n < 0)) return null
+  if (explicit.some(n => !Number.isFinite(n) || n < 0 || Math.abs(n * 100 - Math.round(n * 100)) > 1e-7)) return null
   const values = [...explicit, ...(amounts.outstanding == null ? [] : [amounts.outstanding])]
   const cents = values.map(n => Math.round(n * 100))
   const current = cents[0]
@@ -110,7 +110,7 @@ export function reviewUnpaidBookings(rows: BookingRecord[], basis: 'booked' | 's
     bookings.push(booking)
     if (!draft) continue
     const emails = unique(records.flatMap(({ data }) => [data.customer?.email, data.customerEmail]).map(value => str(value).toLowerCase()).filter(Boolean))
-    if (emails.length !== 1 || emails[0].length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emails[0])) {
+    if (emails.length !== 1 || emails[0].length > 254 || !/^[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(emails[0])) {
       recipientNeedsReview++
       continue
     }
