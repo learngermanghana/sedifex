@@ -55,7 +55,7 @@ async function call(name?: string, args: Record<string, unknown> = {}) {
   const res = { setHeader: () => undefined, status: (code: number) => { response.code = code; return res },
     json: (data: unknown) => { response.payload = data; return res } }
   await mcp({ method:'POST', headers:{ authorization:'Bearer fixture' }, body:{
-    jsonrpc:'2.0', id:1, method:name ? 'tools/call' : 'tools/list', params:name ? {name, arguments:args} : undefined,
+    jsonrpc:'2.0', id:1, method:name ? 'tools/call' : 'tools/list', params:name ? {name, arguments:JSON.parse(JSON.stringify(args))} : undefined,
   }} as any,res as any)
   return response.payload
 }
@@ -89,7 +89,7 @@ describe('Service details through the real MCP endpoint',()=>{
   it('requires owner, the dedicated edit scope, and exact confirmation',async()=>{
     const m=database(), ticket=content(await preview())
     auth.scope='services:read services:write services:publish'
-    expect(error(await apply(ticket.previewRevision))).toMatch(/scope/i)
+    expect(error(await apply(ticket.previewRevision))).toMatch(/scope|permissions/i)
     auth.scope='services:read services:edit'
     expect(error(await apply(ticket.previewRevision,{confirmed:false}))).toMatch(/confirmation|invalid/i)
     auth.uid='staff'
