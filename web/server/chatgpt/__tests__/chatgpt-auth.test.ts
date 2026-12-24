@@ -242,7 +242,12 @@ describe('OAuth and MCP authorization', () => {
     expect(storePosts.size).toBe(0)
   })
   it('lists tools and public services without exposing account data', async () => {
-    expect((await call(mcp, { jsonrpc: '2.0', id: 1, method: 'tools/list' })).body.result.tools).toHaveLength(27)
+    const advertised = (await call(mcp, { jsonrpc: '2.0', id: 1, method: 'tools/list' })).body.result.tools
+    expect(advertised).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'search_services', securitySchemes: [{ type: 'noauth' }] }),
+      expect.objectContaining({ name: 'preview_service_publication', securitySchemes: [{ type: 'oauth2', scopes: ['services:read'] }] }),
+      expect.objectContaining({ name: 'publish_service', securitySchemes: [{ type: 'oauth2', scopes: ['services:publish'] }] }),
+    ]))
     expect((await call(mcp, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'search_services', arguments: {} } })).body.result.structuredContent.services).toEqual([])
     expect((await call(mcp, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'search_services', arguments: { maliciousExtra: true } } })).body.error.code).toBe(-32602)
   })

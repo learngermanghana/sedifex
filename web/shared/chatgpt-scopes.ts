@@ -10,6 +10,7 @@ export const scopeDescriptions = {
   'stores:read': 'Find stores you own or are assigned to as staff.',
   'services:read': 'View services for stores you own or are assigned to as staff.',
   'services:write': 'Create unpublished services.',
+  'services:publish': 'Publish existing services you own to your website or Sedifex Book after your approval.',
   'bookings:read': 'View appointments you created through ChatGPT.',
   'bookings:write': 'Request appointments and changes to your own appointments.',
   'navigation:read': 'View dashboard navigation and preview proposed changes for stores you own.',
