@@ -19,7 +19,7 @@ const denied = async (p: Promise<unknown>) => expect(p).rejects.toMatchObject({ 
     try {
       await setDoc(doc(owner.db, 'teamMembers', owner.uid), { uid: owner.uid, storeId, role: 'owner' })
       await setDoc(doc(owner.db, 'stores', storeId), { storeId, ownerUid: owner.uid })
-      for (const collection of ['chatgpt_oauth_codes', 'chatgpt_oauth_sessions', 'chatgpt_oauth_refresh', 'chatgpt_tool_requests', 'chatgpt_rate_limits', 'chatgpt_booking_accounts']) {
+      for (const collection of ['chatgpt_oauth_codes', 'chatgpt_oauth_sessions', 'chatgpt_oauth_refresh', 'chatgpt_tool_requests', 'chatgpt_rate_limits', 'chatgpt_booking_accounts', 'chatgpt_student_previews', 'chatgpt_student_contact_claims']) {
         const ref = doc(owner.db, collection, 'secret')
         await denied(getDoc(ref)); await denied(setDoc(ref, { uid: owner.uid })); await denied(deleteDoc(ref))
       }
@@ -37,6 +37,17 @@ const denied = async (p: Promise<unknown>) => expect(p).rejects.toMatchObject({ 
         await denied(updateDoc(ref, { storeId: outsider.uid }))
         await deleteDoc(ref)
       }
+      const student = doc(owner.db, 'students', 'sample-' + owner.uid)
+      const foreignStudent = doc(outsider.db, 'students', student.id)
+      await setDoc(student, { storeId, name: 'Sample student' })
+      expect((await getDoc(student)).exists()).toBe(true)
+      await updateDoc(student, { course: 'Course label only' })
+      await denied(getDoc(foreignStudent))
+      await denied(setDoc(doc(outsider.db, 'students', 'forged-' + owner.uid), { storeId, name: 'Not allowed' }))
+      await denied(updateDoc(foreignStudent, { name: 'Not allowed' }))
+      await denied(updateDoc(student, { storeId: outsider.uid }))
+      await denied(deleteDoc(foreignStudent))
+      await deleteDoc(student)
       const blog = doc(owner.db, 'blogPosts', 'blog-' + owner.uid)
       await setDoc(blog, { storeId, title: 'Test', status: 'draft' })
       await denied(getDoc(doc(outsider.db, 'blogPosts', blog.id)))

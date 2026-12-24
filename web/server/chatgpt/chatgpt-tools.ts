@@ -2,6 +2,7 @@ import { INDUSTRY_ENABLED_MODULE_PRESETS, NAV_ITEMS, resolveNavigation, type Ind
 import { canReadAsStaff, getStaffStoreId, storeOwner } from './chatgpt-store-access.js'
 import { serviceDetailTools, executeServiceDetailTool } from './chatgpt-service-details.js'
 import { customerTools, executeCustomerTool } from './chatgpt-customers.js'
+import { studentTools, executeStudentTool } from './chatgpt-students.js'
 import { businessTools, executeBusinessTool } from './chatgpt-business.js'
 import { customerBalanceTools, executeCustomerBalanceTool } from './chatgpt-customer-balance.js'
 import { createHash, randomUUID } from 'node:crypto'
@@ -73,6 +74,7 @@ function tool(name: string, description: string, properties: Args, required: str
 export const tools = [
   ...businessTools,
   ...customerTools,
+  ...studentTools,
   ...serviceDetailTools,
   tool('list_stores', 'Find stores you own or are assigned to as active staff. Staff may read inventory, services and bookings for their assigned store; staff can record offline sales and manage eligible appointments; other business changes remain owner-only.', {}, [], 'stores:read'),
   ...customerBalanceTools,
@@ -259,6 +261,7 @@ function bookingResult(bookingId: string, data: Args) {
 export async function executeTool(db: Firestore, name: string, args: Args, uid?: string): Promise<Args> {
   if (serviceDetailTools.some(tool => tool.name === name)) return executeServiceDetailTool(db, name, args, uid)
   if (customerTools.some(tool => tool.name === name)) return executeCustomerTool(db, name, args, uid)
+  if (studentTools.some(tool => tool.name === name)) return executeStudentTool(db, name, args, uid)
   if (businessTools.some(tool => tool.name === name)) return executeBusinessTool(db, name, args, uid)
   if (name === 'get_customer_recorded_balance') return executeCustomerBalanceTool(db, args, uid)
   if (name === 'search_services') {
