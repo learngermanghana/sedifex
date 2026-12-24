@@ -20,6 +20,8 @@ beforeEach(() => {
 })
 function mount() { render(<MemoryRouter><AuthPage /></MemoryRouter>) }
 it('creates an account with only personal credentials and preserves verification', async () => {
+  const initialized = vi.fn()
+  window.addEventListener('sedifex:workspace-initialized', initialized, { once: true })
   mount(); const user = userEvent.setup()
   await user.click(screen.getByRole('tab', { name: 'Sign up free' }))
   const form = within(screen.getByRole('form', { name: 'Sign up form' }))
@@ -34,6 +36,7 @@ it('creates an account with only personal credentials and preserves verification
   expect(state.create).toHaveBeenCalledWith(expect.anything(), 'felix@example.com', 'Password1!')
   expect(state.initialize).toHaveBeenCalledWith({ firstSignupEmail: 'felix@example.com', ownerName: 'Felix Asadu', signupRole: 'owner' }, null)
   expect(state.onboarding).not.toHaveBeenCalled()
+  expect(initialized).toHaveBeenCalledWith(expect.objectContaining({ detail: { uid: 'owner' } }))
 })
 it('keeps login and workspace resolution working', async () => {
   mount(); const user = userEvent.setup(); const form = within(screen.getByRole('form', { name: 'Log in form' }))
