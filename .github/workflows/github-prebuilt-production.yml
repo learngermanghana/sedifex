@@ -1,6 +1,8 @@
 name: GitHub prebuilt production release
 
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
     inputs:
       promote:
@@ -12,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: prebuilt-production
+  group: prebuilt-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -21,8 +23,42 @@ env:
   VERCEL_CLI_VERSION: ${{ vars.VERCEL_CLI_VERSION }}
 
 jobs:
+  validate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VITE_FB_API_KEY: fictional-ci-key
+      VITE_FB_AUTH_DOMAIN: sedifex-ci.firebaseapp.com
+      VITE_FB_PROJECT_ID: sedifex-ci
+      VITE_FB_STORAGE_BUCKET: sedifex-ci.appspot.com
+      VITE_FB_APP_ID: 1:123456789:web:ci
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install pinned dependencies
+        working-directory: web
+        run: |
+          npm install --global npm@11.6.0
+          npm ci
+      - name: Run release checks
+        working-directory: web
+        run: |
+          npm exec vitest run src/hooks/useStorePreferenceSync.test.tsx src/components/StatusBadge.test.tsx src/utils/itemImages.test.ts src/utils/itemCategories.test.ts
+          npm run test:chatgpt
+          npm run check:chatgpt-contract
+      - name: Build without deployment credentials
+        working-directory: web
+        run: npm run build
+
   release:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 45
@@ -30,7 +66,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22'
           cache: npm
