@@ -81,6 +81,42 @@ async function post(body, direct = false) {
   return result
 }
 
+async function checkShortBookingCatalog() {
+  const original = db.collection
+  const settings = db.getRaw('storeSettings/store-a')
+  db.setRaw('bookingCheckoutClaims/publicBookingLinks/aliases/slug:short-sample', { slug: 'short-sample', storeId })
+  const emptySlots = { where: () => emptySlots, orderBy: () => emptySlots, limit: () => emptySlots,
+    get: async () => ({ docs: [], size: 0 }) }
+  db.collection = name => name === 'stores' ? { doc: id => {
+    const ref = original(name).doc(id)
+    ref.collection = () => emptySlots
+    return ref
+  } } : name === 'products' ? emptySlots : original(name)
+  const probe = async (slug, shortLink = '1') => {
+    const result = {}
+    await v1IntegrationBookings({ method: 'GET', query: { publicCatalog: '1', shortLink, slug }, get: () => '' }, {
+      set() {}, status(code) { result.status = code; return this }, json(data) { result.data = data },
+    })
+    return result
+  }
+  try {
+    const named = await probe('short-sample')
+    assert.equal(named.status, 200)
+    assert.equal(named.data.storeId, storeId)
+    assert.equal((await probe('~store-a', '0')).data.storeId, storeId)
+    assert.equal((await probe('~store-a')).status, 404)
+    assert.equal((await probe('nonexistent')).status, 404)
+    // A valid name reservation is not itself a publication signal.
+    db.setRaw('storeSettings/store-a', { publicBooking: { enabled: false } })
+    assert.equal((await probe('short-sample')).status, 404)
+    db.setRaw('storeSettings/store-a', {})
+    assert.equal((await probe('short-sample')).status, 404)
+  } finally {
+    db.setRaw('storeSettings/store-a', settings)
+    db.collection = original
+  }
+}
+
 async function checkAvailability() {
   const originalCollection = db.collection
   const now = Date.now()
@@ -181,6 +217,7 @@ async function checkDirectory() {
 }
 async function run() {
   await checkDirectory()
+  await checkShortBookingCatalog()
   const first = {
     slotId: 'slot-a', idempotencyKey: randomUUID(), customer: { name: 'Example A', email: 'a@example.test' },
     paymentAmount: 0.01, paymentStatus: 'paid',
