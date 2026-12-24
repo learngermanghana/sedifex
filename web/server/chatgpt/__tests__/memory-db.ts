@@ -1,5 +1,10 @@
 // Transactional test double: enforces reads before writes and rolls back failures.
 import type { Firestore } from 'firebase-admin/firestore'
+function deepMerge(old: Record<string, any>, update: Record<string, any>): Record<string, any> {
+  const plain = (v: unknown) => v !== null && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype
+  return { ...old, ...Object.fromEntries(Object.entries(update).map(([key, value]) =>
+    [key, plain(value) && Object.keys(value).length && plain(old[key]) ? deepMerge(old[key], value) : value])) }
+}
 export function memoryDb(seed: Record<string, Record<string, any>> = {}) {
   let records = new Map(Object.entries(seed)), serial = 0, queue = Promise.resolve()
   function snapshot(path: string) { return { id: path.split('/').pop()!, exists: records.has(path), data: () => records.get(path) } }
@@ -14,14 +19,14 @@ export function memoryDb(seed: Record<string, Record<string, any>> = {}) {
     let release!: () => void
     const previous = queue; queue = new Promise<void>(resolve => { release = resolve }); await previous
     const pending: any[] = []; let written = false
-    const tx = { get: async (r: any) => { if (written) throw Error('Firestore read after write'); return snapshot(r.path) }, create: (r: any, data: any) => { written = true; pending.push(['create', r.path, data]) }, update: (r: any, data: any) => { written = true; pending.push(['update', r.path, data]) }, set: (r: any, data: any, opts?: any) => { written = true; pending.push([opts?.merge ? 'merge' : 'set', r.path, data]) }, delete: (r: any) => { written = true; pending.push(['delete', r.path]) } }
+    const tx = { get: async (r: any) => { if (written) throw Error('Firestore read after write'); return r.path ? snapshot(r.path) : r.get() }, create: (r: any, data: any) => { written = true; pending.push(['create', r.path, data]) }, update: (r: any, data: any) => { written = true; pending.push(['update', r.path, data]) }, set: (r: any, data: any, opts?: any) => { written = true; pending.push([opts?.merge ? 'merge' : 'set', r.path, data]) }, delete: (r: any) => { written = true; pending.push(['delete', r.path]) } }
     try {
       const result = await fn(tx), next = new Map(records)
       for (const [op, path, data] of pending) {
         if (op === 'create' && next.has(path)) throw Error('Already exists')
         if (op === 'update' && !next.has(path)) throw Error('Not found')
         if (op === 'delete') next.delete(path)
-        else next.set(path, op === 'merge' || op === 'update' ? { ...next.get(path), ...data } : data)
+        else next.set(path, op === 'merge' ? deepMerge(next.get(path) || {}, data) : op === 'update' ? { ...next.get(path), ...data } : data)
       }
       records = next; return result
     } finally { release() }

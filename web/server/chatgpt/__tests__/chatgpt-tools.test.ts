@@ -15,6 +15,17 @@ function setup(capacity = 2) {
 const args = { storeId: 'shop', listingId: 'listing', slotId: 'slot', quantity: 1, expectedUnitPrice: 100, expectedCurrency: 'GHS', expectedStartAt: start, expectedEndAt: end, expectedTimezone: 'Africa/Accra', customerName: 'Test Customer', customerEmail: 'customer@example.com', customerPhone: '+233241234567', requestId: 'booking_0001', confirmed: true }
 const blog = { storeId: 'shop', title: 'Helpful massage advice', content: 'A useful article.', requestId: 'blog_0001', confirmed: true }
 describe('ChatGPT tools', () => {
+  it('rejects service hours for staff, foreign IDs, linked events and invalid times', async () => {
+    const m = setup()
+    m.put('products/foreign', { storeId: 'elsewhere', itemType: 'service' })
+    const args = { storeId: 'shop', serviceIds: ['service'] }
+    await expect(executeTool(m.db, 'get_service_appointment_hours', args, 'staff')).rejects.toThrow(/owner/i)
+    await expect(executeTool(m.db, 'get_service_appointment_hours', { ...args, serviceIds: ['foreign'] }, 'merchant')).rejects.toThrow(/unavailable/i)
+    await expect(executeTool(m.db, 'get_service_appointment_hours', args, 'merchant')).rejects.toThrow(/event slots/i)
+    await expect(executeTool(m.db, 'preview_service_appointment_hours', { storeId: 'shop', changes: [{ serviceId: 'service', duration: 20 }] }, 'merchant')).rejects.toThrow(/invalid/i)
+    await expect(executeTool(m.db, 'preview_service_appointment_hours', { storeId: 'shop', changes: [{ serviceId: 'service', days: [] }] }, 'merchant')).rejects.toThrow(/invalid/i)
+    await expect(executeTool(m.db, 'preview_service_appointment_hours', { storeId: 'shop', changes: [{ serviceId: 'service', price: 20 }] }, 'merchant')).rejects.toThrow(/only/i)
+  })
   it('uses current Sedifex business terminology in the exposed tool descriptions and consent scopes', () => {
     expect(tools.length).toBeGreaterThan(0)
     expect(tools.map(tool => tool.description).join(' ')).not.toMatch(/\bmerchant\b/i)

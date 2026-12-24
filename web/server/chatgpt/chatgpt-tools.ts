@@ -54,6 +54,16 @@ const request = { requestId: { type: 'string', description: 'Stable unique ID, 8
 const navigationIds = { type: 'array', maxItems: 30, uniqueItems: true, items: { type: 'string' } }
 const confirmation = { confirmed: { type: 'boolean', enum: [true], description: 'True only after the user approves the displayed details.' } }
 const serviceDestinations = { website: { type: 'boolean', description: 'Exact website visibility after saving.' }, sedifexBook: { type: 'boolean', description: 'Exact Sedifex Book visibility after saving.' } }
+const serviceHoursToolNames = ['get_service_appointment_hours', 'preview_service_appointment_hours', 'update_service_appointment_hours']
+const hoursDurations = [15, 30, 45, 60, 90, 120]
+const hoursWindows = [7, 14, 30, 60, 90]
+const hoursChanges = { type: 'array', maxItems: 10, items: {
+  type: 'object', additionalProperties: false, required: ['serviceId'],
+  properties: { serviceId: string, days: { type: 'array', maxItems: 7, uniqueItems: true, items: { type: 'integer', minimum: 0, maximum: 6 }, description: 'Sunday=0 through Saturday=6.' },
+    start: { type: 'string', description: 'Ghana opening time, HH:mm.' }, end: { type: 'string', description: 'Ghana closing time, HH:mm.' },
+    duration: { type: 'integer', enum: hoursDurations, description: 'Appointment length in minutes (does not edit product duration).' },
+    windowDays: { type: 'integer', enum: hoursWindows } },
+} }
 function tool(name: string, description: string, properties: Args, required: string[], scope?: string, readOnly = true, destructive = false) {
   return { name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, securitySchemes: scope ? [{ type: 'oauth2', scopes: [scope] }] : [{ type: 'noauth' }], annotations: { readOnlyHint: readOnly, destructiveHint: destructive, openWorldHint: !readOnly } }
 }
@@ -69,6 +79,9 @@ export const tools = [
   tool('create_booking', 'Request an appointment for the connected customer in an available slot. First show details from get_availability and obtain confirmation. Returns pending approval, never a confirmed appointment or payment.', { ...store, listingId: string, slotId: string, quantity: { type: 'integer', minimum: 1, maximum: 20 }, expectedUnitPrice: { type: 'number' }, expectedCurrency: string, expectedStartAt: string, expectedEndAt: string, expectedTimezone: string, customerName: string, customerEmail: string, customerPhone: string, notes: string, ...request, ...confirmation }, ['storeId', 'listingId', 'slotId', 'quantity', 'expectedUnitPrice', 'expectedCurrency', 'expectedStartAt', 'expectedEndAt', 'expectedTimezone', 'customerName', 'customerEmail', 'customerPhone', 'requestId', 'confirmed'], 'bookings:write', false),
   tool('list_my_bookings', 'View only appointments created by this connected customer through ChatGPT. Use storeId from the booking result. Follow nextCursor for more.', { ...store, cursor: string }, ['storeId'], 'bookings:read'),
   tool('request_booking_change', 'Ask the business to cancel or reschedule your own ChatGPT booking. Show requested changes and obtain confirmation. Changes require business approval; the existing appointment stays unchanged.', { ...store, bookingId: string, action: { type: 'string', enum: ['cancel', 'reschedule'] }, requestedDate: string, requestedTime: string, note: string, ...request, ...confirmation }, ['storeId', 'bookingId', 'action', 'requestId', 'confirmed'], 'bookings:write', false),
+  tool('get_service_appointment_hours', 'Read each selected direct service’s existing weekly appointment hours in Ghana time for a store you own (use exact serviceIds from list_services). Does not read customer records or modify appointments.', { ...store, serviceIds: { type: 'array', maxItems: 10, uniqueItems: true, items: string } }, ['storeId', 'serviceIds'], 'service-hours:read'),
+  tool('preview_service_appointment_hours', 'Preview new weekly appointment hours for up to 10 exact direct services in your owned store. Supply only fields the owner asked to change. Show the existing and proposed hours in Ghana time, including days, duration, and booking window, then request explicit approval. Does not change existing bookings, published events or store-wide settings.', { ...store, changes: hoursChanges }, ['storeId', 'changes'], 'service-hours:read'),
+  tool('update_service_appointment_hours', 'Save only the exact service appointment changes and previewRevision returned by preview_service_appointment_hours after displaying them to the owner and receiving explicit approval. Never set confirmed without approval. Does not change existing bookings, event slots, pricing, publication, or store defaults.', { ...store, changes: hoursChanges, previewRevision: string, ...request, ...confirmation }, ['storeId', 'changes', 'previewRevision', 'requestId', 'confirmed'], 'service-hours:write', false, true),
   tool('get_store_navigation', 'Read the dashboard pages and configurable page IDs for a store you own. This does not edit your public website or grant anyone access.', store, ['storeId'], 'navigation:read'),
   tool('preview_store_navigation', 'Preview exactly which existing Sedifex dashboard pages will be shown or hidden in your owned store. Show the owner the changes and ask for explicit approval; nothing is saved by this tool.', { ...store, show: navigationIds, hide: navigationIds }, ['storeId'], 'navigation:read'),
   tool('update_store_navigation', 'Save only the exact dashboard changes returned by preview_store_navigation after showing them to the owner and receiving explicit approval. Reuse the exact show and hide lists plus previewRevision. Never set confirmed without approval or change the public website.', { ...store, show: navigationIds, hide: navigationIds, previewRevision: string, ...request, ...confirmation }, ['storeId', 'previewRevision', 'requestId', 'confirmed'], 'navigation:write', false, true),
@@ -94,7 +107,7 @@ async function mutate(db: Firestore, uid: string, name: string, args: Args, run:
   const ref = db.collection('chatgpt_tool_requests').doc(key)
   return db.runTransaction(async tx => {
     const previous = await tx.get(ref)
-    if (['create_service', 'publish_service', 'create_blog_draft', 'update_blog_draft', 'publish_blog_post', 'update_store_navigation'].includes(name)) {
+    if (['create_service', 'publish_service', 'create_blog_draft', 'update_blog_draft', 'publish_blog_post', 'update_store_navigation', 'update_service_appointment_hours'].includes(name)) {
       const store = await tx.get(db.collection('stores').doc(id(args.storeId))), data = store.data() || {}
       if (!store.exists || storeOwner(data, id(args.storeId)) !== uid) fail('Store owner required')
     }
@@ -142,6 +155,40 @@ function navigationChange(raw: Args, uid: string, storeId: string, args: Args) {
   if (JSON.stringify(nav.current) === JSON.stringify(after)) return fail('No dashboard visibility change to save')
   const previewRevision = hash(JSON.stringify([uid, storeId, nav.profile, nav.enabled, show, hide, nav.current, after]))
   return { show, hide, enabledModules, before: nav.current, after, previewRevision }
+}
+const hoursDefault = { days: [0, 1, 2, 3, 4, 5, 6], start: '09:00', end: '17:00', duration: 30, windowDays: 30 }
+const hoursFields = ['days', 'start', 'end', 'duration', 'windowDays'] as const
+const hourTime = (value: unknown): value is string => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
+const hourDays = (value: unknown): value is number[] => Array.isArray(value) && value.length <= 7 && value.every(day => Number.isInteger(day) && day >= 0 && day <= 6)
+const ownField = (value: Args, key: string) => Object.prototype.hasOwnProperty.call(value, key)
+const serviceHoursKey = (id: string) => id.replace(/^draft-/i, '')
+function serviceHoursSelections(args: Args, mode: 'read' | 'change') {
+  const input = mode === 'read' ? args.serviceIds : args.changes
+  if (!Array.isArray(input) || input.length < 1 || input.length > 10) return fail('Select 1 to 10 exact service IDs')
+  const selected = input.map(value => {
+    const patch: Args = mode === 'read' ? { serviceId: value } : navObject(value)
+    const serviceId = id(patch.serviceId)
+    const key = serviceHoursKey(serviceId)
+    if (serviceId !== patch.serviceId || !key || serviceId.length > 180 || /^__.*__$/.test(serviceId)) return fail('Use exact service IDs from list_services')
+    const fields = Object.keys(patch).filter(k => k !== 'serviceId')
+    if (mode === 'change' && (!fields.length || fields.some(k => !(hoursFields as readonly string[]).includes(k)))) return fail('Specify only the appointment hours fields to change')
+    if ((ownField(patch, 'days') && (!hourDays(patch.days) || !patch.days.length || new Set(patch.days).size !== patch.days.length))
+      || (ownField(patch, 'start') && !hourTime(patch.start)) || (ownField(patch, 'end') && !hourTime(patch.end))
+      || (ownField(patch, 'duration') && !hoursDurations.includes(patch.duration as number))
+      || (ownField(patch, 'windowDays') && !hoursWindows.includes(patch.windowDays as number))) return fail('Invalid hours, weekdays, appointment length, or booking window')
+    return { serviceId, key, patch: Object.fromEntries(hoursFields.filter(k => ownField(patch, k)).map(k => [k, patch[k]])) }
+  })
+  if (new Set(selected.map(s => s.key)).size !== selected.length) return fail('Select each appointment service only once')
+  return selected.sort((a, b) => a.serviceId.localeCompare(b.serviceId, 'en'))
+}
+function serviceHoursView(raw: Args) {
+  const hasTimes = hourTime(raw.start) && hourTime(raw.end) && raw.start < raw.end
+  return {
+    days: Array.isArray(raw.days) ? [...new Set(raw.days.filter(day => Number.isInteger(day) && day >= 0 && day <= 6))].sort((a, b) => a - b) : hoursDefault.days,
+    start: hasTimes ? raw.start as string : hoursDefault.start, end: hasTimes ? raw.end as string : hoursDefault.end,
+    duration: hoursDurations.includes(Number(raw.duration)) ? Number(raw.duration) : hoursDefault.duration,
+    windowDays: hoursWindows.includes(Number(raw.windowDays)) ? Number(raw.windowDays) : hoursDefault.windowDays,
+  }
 }
 const servicePreviewWindowMs = 10 * 60_000
 function servicePublication(data: Args, args: Args, storeId: string) {
@@ -228,6 +275,85 @@ export async function executeTool(db: Firestore, name: string, args: Args, uid?:
     return { stores: [...refs.values()] }
   }
   const storeId = id(args.storeId), storeRef = db.collection('stores').doc(storeId)
+  if (serviceHoursToolNames.includes(name)) {
+    if (!uid) return fail('Connect Sedifex first')
+    const owner = await storeRef.get()
+    if (!owner.exists || storeOwner(owner.data() || {}, storeId) !== uid) return fail('Store owner required')
+    const mode = name === 'get_service_appointment_hours' ? 'read' : 'change'
+    const selections = serviceHoursSelections(args, mode)
+    const prefs = db.collection('storeSettings').doc(storeId)
+    async function assess(tx?: Transaction) {
+      const snapshot = await (tx ? tx.get(prefs) : prefs.get())
+      const publicBooking = navObject(snapshot.data()?.publicBooking)
+      const availability = navObject(publicBooking.availability)
+      const overrides = navObject(availability.serviceOverrides)
+      const services = await Promise.all(selections.map(async ({ serviceId, key, patch }) => {
+        const product = db.collection('products').doc(serviceId)
+        const data = (await (tx ? tx.get(product) : product.get())).data()
+        if (!data || data.storeId !== storeId || data.itemType !== 'service'
+          || ['archived', 'deleted', 'removed'].includes(str(data.status).toLowerCase())) return fail('Service is unavailable in the selected store')
+        const alias = key === serviceId ? 'draft-' + key : key
+        // A legacy alias must not let this change the effective schedule of a
+        // second, real service. Keep document ownership checks exact.
+        if (mode === 'change' && alias.length <= 180 && !/^__.*__$/.test(alias)) {
+          const twin = db.collection('products').doc(alias)
+          const related = (await (tx ? tx.get(twin) : twin.get())).data()
+          if (related?.storeId === storeId && related.itemType === 'service') {
+            return fail('Two service records use the same appointment alias. Review them in Sedifex before changing either service’s hours.')
+          }
+        }
+        const slots = storeRef.collection('integrationAvailabilitySlots')
+        // Exact product identity for ownership. Check both exact and historical
+        // normalized slot references to avoid reinterpreting an event as hours.
+        for (const linkedId of [...new Set([serviceId, key, 'draft-' + key])]) {
+          const query = slots.where('serviceId', '==', linkedId).limit(1)
+          if (!(await (tx ? tx.get(query) : query.get())).empty) return fail('This service uses scheduled event slots. Manage its dates and times in Sedifex.')
+        }
+        const hasOverride = ownField(overrides, serviceId) || ownField(overrides, alias)
+        const override = navObject(ownField(overrides, serviceId) ? overrides[serviceId] : ownField(overrides, alias) ? overrides[alias] : undefined)
+        const before = serviceHoursView({ ...availability, ...override })
+        const after = { ...before, ...patch }
+        if (hourDays(after.days)) after.days = [...after.days].sort((a, b) => a - b)
+        if (mode === 'change') {
+          const toMinutes = (v: string) => Number(v.slice(0, 2)) * 60 + Number(v.slice(3))
+          if (!after.days.length || toMinutes(after.end) - toMinutes(after.start) < after.duration) return fail('Choose at least one working day and hours long enough for one appointment')
+        }
+        return { serviceId, name: str(data.name) || serviceId, hasOverride, before, after, override }
+      }))
+      const current = { enabled: publicBooking.enabled !== false, enforcedForWebsite: availability.enforceWebsiteAvailability === true || availability.preventDoubleBooking === true,
+        preventDoubleBooking: availability.preventDoubleBooking === true, blockedDates: availability.blockedDates ?? [], blockedTimes: availability.blockedTimes ?? [] }
+      const previewRevision = hash(JSON.stringify([uid, storeId, current, services]))
+      return { current, services, previewRevision }
+    }
+    const shape = (assessment: Awaited<ReturnType<typeof assess>>) => ({
+      storeId, timezone: 'Africa/Accra', ...assessment.current,
+      services: assessment.services.map(({ override: _override, ...service }) => service),
+    })
+    const previews = db.collection('chatgpt_service_hours_previews')
+    if (name === 'update_service_appointment_hours') {
+      if (typeof args.previewRevision !== 'string' || !/^[a-f0-9-]{36}$/.test(args.previewRevision)) return fail('Get a fresh preview and approval before saving hours')
+      const previewRef = previews.doc(args.previewRevision)
+      return mutate(db, uid, name, args, async tx => {
+        const preview = (await tx.get(previewRef)).data()
+        const expiresAt = Date.parse(iso(preview?.expiresAt) || '')
+        if (!preview || !Number.isFinite(expiresAt) || expiresAt <= Date.now()) return fail('The preview is missing or expired; get a fresh preview and approval')
+        const state = await assess(tx)
+        if (preview.fingerprint !== state.previewRevision) return fail('Appointment hours changed or no longer match the preview; get a fresh preview and approval')
+        if (state.services.every(s => JSON.stringify(s.before) === JSON.stringify(s.after))) return fail('No appointment hours change to save')
+        const overridesToSave = Object.fromEntries(state.services.filter(s => JSON.stringify(s.before) !== JSON.stringify(s.after))
+          .map(s => [s.serviceId, { ...s.override, ...s.after }]))
+        tx.set(prefs, { publicBooking: { availability: { serviceOverrides: overridesToSave } } }, { merge: true })
+        tx.delete(previewRef)
+        return { ...shape(state), saved: true, availabilityRefreshSeconds: 60 }
+      })
+    }
+    const state = await assess()
+    if (mode === 'read') return shape(state)
+    if (state.services.every(s => JSON.stringify(s.before) === JSON.stringify(s.after))) return fail('No appointment hours change to preview')
+    const previewRevision = randomUUID(), expiresAt = new Date(Date.now() + servicePreviewWindowMs)
+    await previews.doc(previewRevision).create({ fingerprint: state.previewRevision, expiresAt })
+    return { ...shape(state), changes: selections.map(s => ({ serviceId: s.serviceId, ...s.patch })), previewRevision, expiresAt: expiresAt.toISOString(), saved: false }
+  }
   if (name === 'get_store_navigation' || name === 'preview_store_navigation' || name === 'update_store_navigation') {
     if (!uid) return fail('Connect Sedifex first')
     const ownerSnap = await storeRef.get()
