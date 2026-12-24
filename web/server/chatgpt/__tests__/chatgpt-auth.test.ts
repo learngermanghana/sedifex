@@ -4,7 +4,7 @@ import { jwtVerify } from 'jose'
 import { memoryDb } from './memory-db'
 const mock = vi.hoisted(() => ({ db: undefined as any, user: { uid: 'customer', disabled: false, tokensValidAfterTime: '2020-01-01T00:00:00Z' } }))
 vi.mock('../../../api/_firebase-admin.js', () => ({ db: () => mock.db, getAdmin: () => ({}) }))
-vi.mock('firebase-admin/auth', () => ({ getAuth: () => ({ getUser: async () => mock.user, verifyIdToken: async () => ({ uid: 'customer', auth_time: Math.floor(Date.now() / 1000) }) }) }))
+vi.mock('firebase-admin/auth', () => ({ getAuth: () => ({ getUser: async () => mock.user, verifyIdToken: async () => ({ uid: mock.user.uid, auth_time: Math.floor(Date.now() / 1000) }) }) }))
 // Use real JWT signing and verification, but avoid external JWKS network calls.
 vi.mock('jose', async importOriginal => {
   const actual = await importOriginal<typeof import('jose')>()
@@ -37,7 +37,7 @@ async function connect(scope = 'bookings:read bookings:write') {
   return { result, body }
 }
 beforeEach(() => {
-  mock.db = memoryDb().db; mock.user.disabled = false
+  mock.db = memoryDb().db; mock.user.uid = 'customer'; mock.user.disabled = false
   for (const [k, v] of Object.entries({ SEDIFEX_OAUTH_ISSUER: issuer, SEDIFEX_MCP_OAUTH_ISSUER: issuer, SEDIFEX_MCP_RESOURCE_URL: resource, SEDIFEX_MCP_JWKS_URL: issuer + '/jwks', SEDIFEX_OAUTH_PRIVATE_KEY: privateKey.export({ format: 'pem', type: 'pkcs8' }).toString(), SEDIFEX_OAUTH_KEY_ID: 'test', SEDIFEX_OAUTH_CLIENT_ID: 'client', SEDIFEX_OAUTH_REDIRECT_URI: 'https://chatgpt.example/callback?existing=1', SEDIFEX_MCP_TEST_UIDS: 'customer' })) vi.stubEnv(k, v)
 })
 afterEach(() => {
@@ -254,6 +254,47 @@ describe('OAuth and MCP authorization', () => {
     expect(db.get('stores/shop/integrationBookings/prior')).toEqual({ serviceId: 'consult', bookingTime: '09:00' })
     expect(db.get('products/draft-consult')?.price).toBe(100)
     expect(db.get(previewRef)).toBeUndefined()
+  })
+  it('pilots a single service as owner and blocks the same OAuth scopes for active staff', async () => {
+    const db = memoryDb({
+      'stores/shop': { ownerUid: 'customer' },
+      'teamMembers/staff': { uid: 'staff', role: 'staff', status: 'active', storeId: 'shop' },
+      'products/lesson': { storeId: 'shop', itemType: 'service', name: 'Lesson', price: 40 },
+      'stores/shop/integrationBookings/visit': { storeId: 'shop', serviceName: 'Lesson', bookingStatus: 'pending_approval' },
+    })
+    mock.db = db.db
+    vi.stubEnv('SEDIFEX_MCP_TEST_UIDS', 'customer,staff')
+    const scopes = 'service-hours:read service-hours:write services:read'
+    const ownerToken = (await connect(scopes)).result.body.access_token
+    mock.user.uid = 'staff'
+    const staffToken = (await connect(scopes)).result.body.access_token
+    const run = (name: string, args: Record<string, unknown>, token: string) => call(mcp, { jsonrpc: '2.0', id: 1,
+      method: 'tools/call', params: { name, arguments: args } }, 'Bearer ' + token)
+    const storeId = 'shop'
+    expect((await run('list_services', { storeId }, staffToken)).body.result.structuredContent.services[0].serviceId).toBe('lesson')
+    const change = { storeId, changes: [{ serviceId: 'lesson', start: '11:00' }] }
+    const read = await run('get_service_appointment_hours', { storeId, serviceIds: ['lesson'] }, staffToken)
+    expect(read.body.result).toMatchObject({ isError: true })
+    expect(JSON.stringify(read.body.result)).toContain('Store owner required')
+    expect((await run('preview_service_appointment_hours', change, staffToken)).body.result.isError).toBe(true)
+    mock.user.uid = 'customer'
+    const preview = (await run('preview_service_appointment_hours', change, ownerToken)).body.result.structuredContent
+    expect(preview.services[0]).toMatchObject({ serviceId: 'lesson', before: { start: '09:00' }, after: { start: '11:00' } })
+    const save = { ...change, previewRevision: preview.previewRevision, requestId: 'single-owner-approve', confirmed: true }
+    // A service migration between preview and confirmation must not change
+    // the effective hours of either real product through the alias fallback.
+    db.put('products/draft-lesson', { storeId, itemType: 'service', name: 'An actual second service' })
+    expect((await run('update_service_appointment_hours', save, ownerToken)).body.result.isError).toBe(true)
+    expect(db.get('storeSettings/shop')).toBeUndefined()
+    // A legacy twin in another tenant is not a collision for this store.
+    db.put('products/draft-lesson', { storeId: 'another-store', itemType: 'service' })
+    mock.user.uid = 'staff'
+    expect((await run('update_service_appointment_hours', save, staffToken)).body.result.isError).toBe(true)
+    expect(db.get('storeSettings/shop')).toBeUndefined()
+    mock.user.uid = 'customer'
+    expect((await run('update_service_appointment_hours', save, ownerToken)).body.result.structuredContent.saved).toBe(true)
+    expect(db.get('storeSettings/shop')?.publicBooking.availability.serviceOverrides.lesson.start).toBe('11:00')
+    expect(db.get('stores/shop/integrationBookings/visit')?.bookingStatus).toBe('pending_approval')
   })
   it('limits authenticated tool traffic across requests', async () => {
     const { result } = await connect('bookings:read')
