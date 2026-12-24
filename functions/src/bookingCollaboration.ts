@@ -2,6 +2,7 @@ import { resendBookingCustomerEmail } from './bookingEmailAutomation'
 import * as functions from 'firebase-functions/v1'
 import { admin, defaultDb } from './firestore'
 import { verifyBookingPaymentOnDemand } from './paystack'
+import { bookingSlugClaim, bookingSlugForStore, bookingSlugFromName, claimedBookingStore, validBookingSlug } from './bookingSlugs'
 
 function text(value: unknown, max: number) {
   return typeof value === 'string' ? value.trim().slice(0, max) : ''
@@ -27,6 +28,49 @@ export const manageBookingCollaboration = functions.https.onCall(async (data, co
   const staff = member?.uid === uid && member.role === 'staff' && member.storeId === storeId
   if (!storeSnap.exists || (!owner && !staff)) throw new functions.https.HttpsError('permission-denied', 'You cannot access this store.')
   const action = data?.action
+  if (action === 'bookingLink' || action === 'claimBookingLink') {
+    if (!owner || storeId.length > 180) throw new functions.https.HttpsError('permission-denied', 'Only store owners can manage their booking link.')
+    const registry = bookingSlugForStore(defaultDb, storeId)
+    const storeSettings = defaultDb.collection('storeSettings')
+    const [registered, settings] = await defaultDb.getAll(registry, storeSettings.doc(storeId))
+    const existing = registered.get('slug')
+    const websiteSlug = settings.get('websiteBuilder.slug')
+    const suggestedSlug = settings.get('websiteBuilder.status') === 'published' && validBookingSlug(websiteSlug)
+      ? websiteSlug
+      : bookingSlugFromName(storeSnap.get('displayName') || storeSnap.get('storeName') || storeSnap.get('name') || '')
+    if (action === 'bookingLink') return { slug: validBookingSlug(existing) ? existing : null, suggestedSlug }
+    const slug = data?.slug
+    if (!validBookingSlug(slug)) throw new functions.https.HttpsError('invalid-argument', 'Use 3–63 lowercase letters, numbers or single hyphens. Some names are reserved.')
+    return defaultDb.runTransaction(async tx => {
+      // Recheck live store membership, publication settings and both uniqueness
+      // records inside the same transaction as the reservation.
+      const [freshStore, freshMember, currentSettings, currentLink, claim, websites] = await Promise.all([
+        tx.get(store), tx.get(members.doc(uid)), tx.get(storeSettings.doc(storeId)),
+        tx.get(registry), tx.get(bookingSlugClaim(defaultDb, slug)),
+        tx.get(storeSettings.where('websiteBuilder.slug', '==', slug).limit(20)),
+      ])
+      const role = freshMember.data()
+      if (!freshStore.exists || role?.uid !== uid || role.role !== 'owner'
+        || (role.storeId !== storeId && (!role.storeId || role.storeId !== freshStore.get('parentStoreId')))) {
+        throw new functions.https.HttpsError('permission-denied', 'Only store owners can manage their booking link.')
+      }
+      const current = currentLink.get('slug')
+      if (currentLink.exists) {
+        if (current === slug && claimedBookingStore(claim.data(), slug) === storeId) return { slug }
+        throw new functions.https.HttpsError('failed-precondition', 'This store already has a permanent booking link.')
+      }
+      if (currentSettings.get('publicBooking.enabled') === false) {
+        throw new functions.https.HttpsError('failed-precondition', 'Turn on the public booking page before reserving a link.')
+      }
+      if (claim.exists || websites.size >= 20 || websites.docs.some(site =>
+        site.id !== storeId && site.get('websiteBuilder.status') === 'published')) {
+        throw new functions.https.HttpsError('already-exists', 'That booking link is already in use. Choose a different name.')
+      }
+      tx.create(bookingSlugClaim(defaultDb, slug), { slug, storeId })
+      tx.create(registry, { slug, storeId })
+      return { slug }
+    })
+  }
   if (action === 'health') {
     if (!owner) throw new functions.https.HttpsError('permission-denied', 'Only store owners can view integration diagnostics.')
     const [recent, settings] = await Promise.all([
