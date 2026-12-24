@@ -113,7 +113,7 @@ export default function App() {
   }, [])
 
   useSessionHeartbeat(user)
-  useOnboardingRedirect(user)
+  const onboardingRedirect = useOnboardingRedirect(user, storeAccessStatus === 'ready' && !isPublicRoute)
   useQueueMessageToasts()
 
   const appStyle: React.CSSProperties = { minHeight: '100dvh' }
@@ -172,6 +172,8 @@ export default function App() {
         </div>
       </main>
     )
+  } else if (onboardingRedirect !== 'idle') {
+    content = <main className="app" style={appStyle}><div className="app__card"><p role="status">Preparing your workspace…</p></div></main>
   } else if (!user && !isPublicRoute) {
     content = <AuthPage />
   } else {
