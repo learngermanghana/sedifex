@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { FieldValue, Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore'
+import { onlineBookingPolicy } from './chatgpt-online-booking-policy.js'
 import { storeOwner } from './chatgpt-store-access.js'
 import { ToolError } from './chatgpt-tools.js'
 
@@ -18,8 +19,8 @@ function tool(name: string, description: string, properties: Row, required: stri
     annotations: { readOnlyHint, destructiveHint: !readOnlyHint, openWorldHint: !readOnlyHint } }
 }
 export const serviceDetailTools = [
-  tool('preview_service_details', 'Preview an existing owned consultation service’s proposed name, price, or both. Use its exact service ID from list_services. Show before and after including currency, then ask the owner to confirm. Does not save the catalog change. Existing bookings and checkout offers are not edited.', proposal, required, 'services:read', true),
-  tool('update_service_details', 'Update only the exact name and/or price approved by the store owner after preview_service_details. Pass the same proposal, preview token and a stable requestId. Never confirm unseen details. Does not change currency, availability, visibility, or existing bookings or payment links. Never claim an independent website has updated.', { ...proposal, previewRevision: string, requestId: string, confirmed: {type:'boolean', enum:[true]} }, [...required,'previewRevision','requestId','confirmed'], 'services:edit', false),
+  tool('preview_service_details', 'Preview an existing owned consultation service’s proposed name, price, or both. Use its exact service ID from list_services. Show before and after including currency and whether paid direct online bookings follow the store’s Paystack verification rule, then ask the owner to confirm. Does not save the catalog change. Existing bookings and checkout offers are not edited.', proposal, required, 'services:read', true),
+  tool('update_service_details', 'Update only the exact name and/or price approved by the store owner after preview_service_details. Pass the same proposal, preview token and a stable requestId. Never confirm unseen details. Does not change the store’s paid-only booking setting, currency, availability, visibility, existing bookings or payment links. Never claim an independent website has updated.', { ...proposal, previewRevision: string, requestId: string, confirmed: {type:'boolean', enum:[true]} }, [...required,'previewRevision','requestId','confirmed'], 'services:edit', false),
 ]
 const exactId = (value: unknown) => /^[\w-]{1,180}$/.test(str(value)) ? str(value) : fail('Invalid exact service or store ID')
 const numericMoney = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) &&
@@ -68,7 +69,7 @@ function displayAmounts(data: Row, price: number, nextPrice: number, currency: s
 async function calculate(db: Firestore, tx: Transaction | undefined, uid: string, storeId: string, serviceId: string, args: Row) {
   const storeRef = db.collection('stores').doc(storeId), ref = db.collection('products').doc(serviceId)
   const read = (r: typeof ref) => tx ? tx.get(r) : r.get()
-  const [store, snap] = await Promise.all([read(storeRef), read(ref)])
+  const [store, snap, settings] = await Promise.all([read(storeRef), read(ref), read(db.collection('storeSettings').doc(storeId))])
   if (!store.exists || storeOwner(store.data() || {}, storeId) !== uid) fail('Store owner required')
   const d = snap.data() || {}
   if (!snap.exists || d.storeId !== storeId || d.itemType !== 'service') return fail('Service not found')
@@ -122,10 +123,12 @@ async function calculate(db: Firestore, tx: Transaction | undefined, uid: string
   const projections = (data: Row) => ({ priceGhs: data.priceGhs ?? null, priceUsd: data.priceUsd ?? null })
   const before = {name, price, currency, ...projections(d)}
   const after = {name:nextName, price:nextPrice, currency, ...projections({...d, ...money})}
-  const fingerprint = hash([uid,storeId,serviceId, args.name ?? null,args.price ?? null,
+  const bookingPolicy = onlineBookingPolicy(settings.data() || {})
+  const serviceBookingPolicy = { ...bookingPolicy, thisServiceRequiresVerifiedPayment: price > 0 && bookingPolicy.paidOnlineBookingsOnly }
+  const fingerprint = hash([uid,storeId,serviceId, args.name ?? null,args.price ?? null, serviceBookingPolicy,
     snap.updateTime ? [snap.updateTime.seconds, snap.updateTime.nanoseconds] : d.updatedAt ?? null,
     listing.updateTime ? [listing.updateTime.seconds, listing.updateTime.nanoseconds] : display.updatedAt ?? null, publicId, before, after, patch, listingPatch])
-  return { ref, listingRef: listing.exists ? listingRef : null, patch, listingPatch, before, after, fingerprint }
+  return { ref, listingRef: listing.exists ? listingRef : null, patch, listingPatch, before, after, fingerprint, bookingPolicy: serviceBookingPolicy }
 }
 export async function executeServiceDetailTool(db: Firestore, name: string, args: Row, uid?: string): Promise<Row> {
   if (!uid) return fail('Connect Sedifex first')
@@ -136,7 +139,7 @@ export async function executeServiceDetailTool(db: Firestore, name: string, args
     const previewRevision = randomUUID(), expiresAtMs = Date.now() + 10 * 60_000
     await previews.doc(previewRevision).create({ fingerprint: change.fingerprint, expiresAt: Timestamp.fromMillis(expiresAtMs) })
     return { storeId, serviceId, before: change.before, after: change.after, previewRevision,
-      expiresAt: new Date(expiresAtMs).toISOString(), saved: false, affectsExistingBookings: false }
+      expiresAt: new Date(expiresAtMs).toISOString(), saved: false, affectsExistingBookings: false, bookingPolicy: change.bookingPolicy }
   }
   if (args.confirmed !== true || !/^[\w-]{8,100}$/.test(str(args.requestId)) ||
       !/^[a-f0-9-]{36}$/.test(str(args.previewRevision))) return fail('A fresh preview and explicit approval with a stable request ID are required')
@@ -154,13 +157,13 @@ export async function executeServiceDetailTool(db: Firestore, name: string, args
     if (!(receipt?.expiresAt instanceof Timestamp) || receipt.expiresAt.toMillis() <= Date.now())
       fail('Preview is missing or expired; review again')
     const change = await calculate(db, tx, uid, storeId, serviceId, args)
-    if (receipt?.fingerprint !== change.fingerprint) fail('The service, public listing or price projection changed; review again')
+    if (receipt?.fingerprint !== change.fingerprint) fail('The service, public listing, price projection or booking policy changed; review again')
     const timestamp = FieldValue.serverTimestamp()
     tx.update(change.ref, {...change.patch, updatedAt:timestamp})
     if (change.listingRef) tx.update(change.listingRef, {...change.listingPatch,updatedAt:timestamp})
     tx.delete(preview)
     const outcome = {storeId,serviceId,before:change.before,after:change.after,saved:true,affectsExistingBookings:false,
-      publicProjectionSaved: !!change.listingRef, externalWebsiteVerified:false}
+      publicProjectionSaved: !!change.listingRef, externalWebsiteVerified:false, bookingPolicy: change.bookingPolicy, bookingPolicyChanged: false}
     tx.create(request,{uid,storeId,fingerprint:requestFingerprint,result:outcome,createdAt:timestamp})
     return outcome
   })

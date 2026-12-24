@@ -15,6 +15,9 @@ type BookingPayment = {
   contactPhone: string
   currency: string
   paid: boolean
+  holdExpired?: boolean
+  timeReleased?: boolean
+  awaitingConfirmation?: boolean
   payable: boolean
   checkoutUrl: string | null
 }
@@ -110,7 +113,11 @@ export default function PublicBookingPayment() {
             <p>Booking {payment.reference}</p>
             <p>Total {money(payment.amount)}</p>
             <p>Outstanding <strong>{money(payment.outstanding)}</strong></p>
-            {payment.paid && <p>Your payment has been confirmed.</p>}
+            {payment.paid && <p>{payment.timeReleased
+              ? 'Payment received. The checkout hold expired, so the business needs to arrange a time with you.'
+              : payment.awaitingConfirmation ? 'Payment received. Your appointment is awaiting confirmation.'
+                : 'Your payment has been confirmed.'}</p>}
+            {payment.holdExpired && !payment.paid && <p>This checkout hold expired. If you have not paid, go back and choose a new time. If you already paid, do not pay again; wait for verification or contact the business.</p>}
             {!payment.paid && returning && (
               <>
                 <p role="status">{checking ? 'Checking payment confirmation…' : 'Payment confirmation is still pending. If you were charged, contact the business before trying again.'}</p>

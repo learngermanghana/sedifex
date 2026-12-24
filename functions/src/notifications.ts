@@ -269,7 +269,14 @@ export async function queueBrandedNotification(payload: NotificationPayload) {
   const itemName = getDataItemName(payload.data)
   const copy = payload.eventType === 'booking.payment_confirmed' && payload.data?.paidConfirmedAutomation === true
     ? { customerTitle: 'Booking paid and confirmed', customerIntro: `Your payment for ${itemName} has been verified and your booking with ${brand.storeName} is confirmed.`, adminTitle: 'Booking paid and confirmed', adminAction: 'Prepare to deliver the booked service.' }
-    : eventCopy(payload.eventType, brand.storeName, itemName, payload.data?.paymentVerified === true)
+    : payload.eventType === 'booking.payment_confirmed' && payload.data?.paidOnlineBookingAwaitingConfirmation === true
+      ? { customerTitle: 'Booking payment received', customerIntro: payload.data.onlineBookingTimeReleased === true
+          ? 'Your payment was verified, but your checkout hold expired. The business needs to arrange a time with you.'
+          : 'Your payment was verified. Your appointment still awaits confirmation.',
+        adminTitle: 'New paid booking', adminAction: payload.data.onlineBookingTimeReleased === true
+          ? 'The checkout hold expired before verification. Arrange a new time with the customer; do not ask them to pay again.'
+          : 'Review and confirm the appointment.' }
+      : eventCopy(payload.eventType, brand.storeName, itemName, payload.data?.paymentVerified === true)
   const rows = detailRows(payload, itemName)
   const customerName = text(payload.customer?.name, 160) || 'there'
   const reference = text(payload.reference ?? payload.payment?.reference, 220) || `${payload.eventType}-${Date.now()}`
@@ -364,7 +371,7 @@ export const notifyIntegrationOrderStatus = functions.firestore.document('integr
   const data = change.after.data() as Record<string, unknown>
   const before = change.before.exists ? change.before.data() as Record<string, unknown> : null
   const storeId = text(data.storeId ?? data.merchantId, 180)
-  if (!storeId) return
+  if (!storeId || data.requireVerifiedOnlinePayment === true) return
   const payment = paymentFromOrder(data)
   const reference = text(context.params.reference, 220) || payment.reference
   const orderStatus = text(data.orderStatus ?? data.order_status ?? data.status, 80).toLowerCase()

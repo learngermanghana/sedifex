@@ -1,3 +1,4 @@
+import { onlineBookingHoldExpired, paidBookingReleasedTime } from './paidBookingVisibility'
 import * as functions from 'firebase-functions/v1'
 import { createHash, randomBytes } from 'crypto'
 import { defaultDb } from './firestore'
@@ -36,7 +37,8 @@ function bookingDetails(booking: RecordData) {
   const amount = Number(booking.paymentAmount ?? booking.amount ?? booking.total ?? payment.amount ?? 0)
   const requestedCurrency = (str(booking.currency ?? record(booking.attributes).currency ?? payment.currency) || 'GHS').toUpperCase()
   const currency = /^[A-Z]{3}$/.test(requestedCurrency) ? requestedCurrency : 'GHS'
-  const paid = ['paid', 'success', 'successful', 'succeeded', 'settled', 'verified'].includes(status) || payment.confirmed === true
+  const paid = booking.requireVerifiedOnlinePayment === true ? Boolean(booking.verifiedOnlinePaymentAt)
+    : ['paid', 'success', 'successful', 'succeeded', 'settled', 'verified'].includes(status) || payment.confirmed === true
   const cancelled = [appointment, str(booking.status).toLowerCase()].some(value =>
     ['cancelled', 'canceled', 'completed', 'deleted', 'declined', 'rejected'].includes(value))
   const partial = ['partial', 'partially_paid', 'payment_partial', 'deposit_paid', 'part_paid'].includes(status)
@@ -148,9 +150,15 @@ export const openBookingPaymentLink = functions.https.onCall(async (data, contex
       await tx.getAll(store, booking, mirror, state)
     const current = readBooking(bookingSnap, mirrorSnap, storeId)
     const details = bookingDetails(current)
+    const holdExpired = onlineBookingHoldExpired(current)
     if (!storeSnap.exists) throw new functions.https.HttpsError('not-found', 'This business is unavailable.')
     const summary = {
       ...details,
+      payable: details.payable && !holdExpired,
+      ...(current.requireVerifiedOnlinePayment === true ? {
+        holdExpired, timeReleased: paidBookingReleasedTime(current),
+        awaitingConfirmation: current.bookingStatus !== 'confirmed',
+      } : {}),
       business: str(storeSnap.get('storeName') ?? storeSnap.get('name')) || 'Sedifex',
       service: str(current.serviceName ?? current.itemName) || 'Service booking',
       contactEmail: str(storeSnap.get('email') ?? storeSnap.get('ownerEmail')),
@@ -164,7 +172,7 @@ export const openBookingPaymentLink = functions.https.onCall(async (data, contex
     if (previous?.token !== token || (details.payable && (previous.amount !== details.outstanding || previous.currency !== details.currency))) {
       throw new functions.https.HttpsError('failed-precondition', 'The booking details changed. Ask the business for the latest payment link.')
     }
-    if (data?.start !== true || !details.payable) return { summary }
+    if (data?.start !== true || !summary.payable) return { summary }
 
     const originalBookingReference = str(current.reference)
     const reference = str(previous.checkoutReference)
@@ -180,7 +188,9 @@ export const openBookingPaymentLink = functions.https.onCall(async (data, contex
     const linkedCheckouts = checkoutRecords.map(snapshot => snapshot.data()).filter(candidate =>
       candidate && candidate.storeId === storeId && (candidate.bookingId ?? candidate.booking_id) === bookingId)
     if (linkedCheckouts.some(candidate => candidate?.paymentStatus === 'paid' || candidate?.payment_status === 'paid')) {
-      return { summary: { ...summary, paid: true, payable: false, outstanding: 0 } }
+      return { summary: current.requireVerifiedOnlinePayment === true
+        ? { ...summary, payable: false }
+        : { ...summary, paid: true, payable: false, outstanding: 0 } }
     }
     for (const candidate of linkedCheckouts) {
       if (!candidate) continue

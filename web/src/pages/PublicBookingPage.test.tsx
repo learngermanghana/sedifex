@@ -39,9 +39,11 @@ describe('public appointment defaults', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Example Guest' } })
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'guest@example.test' } })
-    bookingFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, reference: 'TEST-REF', recoveryUrl: 'https://pay.sedifex.com/booking-payment/example' }) })
+    bookingFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, reference: 'TEST-REF', requiresPaymentBeforeBooking: true, recoveryUrl: 'https://pay.sedifex.com/booking-payment/example' }) })
     fireEvent.click(screen.getByRole('button', { name: 'Book and continue to payment' }))
     expect(await screen.findByRole('link',{name:'Continue to payment'})).toBeTruthy()
+    expect(screen.getByRole('heading',{name:'Payment required to submit booking'})).toBeTruthy()
+    expect(screen.queryByRole('heading',{name:'Booking saved'})).toBeNull()
     expect(bookingFetch).toHaveBeenCalledTimes(3)
     const [url, options] = bookingFetch.mock.calls[2]
     expect(url).toContain('publicService=1')

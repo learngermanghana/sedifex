@@ -59,6 +59,19 @@ describe('Bookings first-booking setup', () => {
     expect(setDoc).not.toHaveBeenCalled()
   })
 
+  it('hides an online checkout attempt even if its status is paid, then shows a verified payment', async () => {
+    const rows = [
+      { id: 'held', data: () => ({ requireVerifiedOnlinePayment: true, bookingStatus: 'pending_approval', paymentStatus: 'paid', serviceName: 'Hidden checkout' }) },
+      { id: 'verified', data: () => ({ requireVerifiedOnlinePayment: true, verifiedOnlinePaymentAt: new Date(), bookingStatus: 'pending_approval', paymentStatus: 'paid', serviceName: 'Verified checkout' }) },
+    ]
+    getDocs.mockImplementation(async (path: string) => path === 'stores/test/store/integrationBookings' ? page(rows) : page())
+    showBookings()
+    await screen.findByRole('tab', { name: 'All (1)' })
+    expect(screen.queryByText('Hidden checkout')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Verified checkout').length).toBeGreaterThan(0)
+    expect(screen.getByText('Paid · awaiting confirmation')).toBeInTheDocument()
+  })
+
   it('keeps the filters-only empty state instead of showing setup', async () => {
     showBookings()
     await screen.findByRole('heading', { name: 'No bookings yet' })

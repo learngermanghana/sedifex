@@ -13,7 +13,7 @@ type Catalog = {
   contactEmail: string; contactPhone: string; bookingPolicy: string
 }
 type BookingResult = {
-  ok?: boolean; reference?: string; checkoutUrl?: string; recoveryUrl?: string
+  ok?: boolean; reference?: string; checkoutUrl?: string; recoveryUrl?: string; requiresPaymentBeforeBooking?: boolean
   error?: string; message?: string; paymentInitializationStatus?: string
 }
 
@@ -93,7 +93,7 @@ export default function PublicBookingPage() {
       const result = await response.json() as BookingResult
       if (!response.ok || !result.ok) {
         if (['appointment-unavailable','invalid-appointment','service-changed'].includes(result.error || '')) {
-          setBookingTime(''); setAvailable(null); setAvailabilityRevision(n=>n+1); setStep(2)
+          pendingRequest.current = null; setBookingTime(''); setAvailable(null); setAvailabilityRevision(n=>n+1); setStep(2)
         }
         throw new Error(result.message || 'The booking could not be saved. Check availability or contact the business.')
       }
@@ -234,9 +234,9 @@ export default function PublicBookingPage() {
         {saved && (
           <div className="sbp-empty" role="status">
             <span className="sbp-calendar" aria-hidden="true">✓</span>
-            <h2>Booking saved</h2>
+            <h2>{saved.requiresPaymentBeforeBooking ? 'Payment required to submit booking' : 'Booking saved'}</h2>
             <p>Reference <strong>{saved.reference}</strong></p>
-            <p>{saved.message || 'The business will confirm your request. If payment is required, follow the payment instructions.'}</p>
+            <p>{saved.requiresPaymentBeforeBooking ? 'Your booking will be sent to the business after your payment is verified. Payment does not confirm an appointment.' : saved.message || 'The business will confirm your request. If payment is required, follow the payment instructions.'}</p>
             {(saved.recoveryUrl || saved.checkoutUrl) && <a className="sbp-primary" href={saved.recoveryUrl || saved.checkoutUrl}>Continue to payment</a>}
           </div>
         )}

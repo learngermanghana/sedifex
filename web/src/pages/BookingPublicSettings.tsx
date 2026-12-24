@@ -8,8 +8,10 @@ type Hours = { days: number[]; start: string; end: string; duration: number; win
 const defaultHours: Hours = { days: [0,1,2,3,4,5,6], start: '09:00', end: '20:00', duration: 30, windowDays: 30 }
 const defaults = {...defaultHours, defaultServiceAppointments: true, enforceWebsiteAvailability: false, preventDoubleBooking: false, blockedDates: [] as string[], blockedTimes: [] as string[], serviceOverrides: {} as Record<string, Hours>}
 const baseUrl = (import.meta.env.VITE_FIREBASE_FUNCTIONS_BASE_URL || import.meta.env.VITE_SEDIFEX_FUNCTIONS_BASE_URL || 'https://us-central1-sedifex-web.cloudfunctions.net').replace(/\/$/, '')
-export default function BookingPublicSettings() {
+export default function BookingPublicSettings({ canManagePaymentVisibility }: { canManagePaymentVisibility: boolean }) {
  const {storeId} = useActiveStore()
+ const [paidOnly,setPaidOnly] = useState(false)
+ const [originalPaidOnly,setOriginalPaidOnly] = useState(false)
  const [settings,setSettings] = useState(defaults)
  const [enabled,setEnabled] = useState(true)
  const [ready,setReady] = useState(false)
@@ -21,12 +23,12 @@ export default function BookingPublicSettings() {
  const [services,setServices] = useState<{id:string;name:string}[]>([])
  useEffect(() => {
    let active = true
-   setReady(false); setMessage(''); setSettings(defaults); setEnabled(true); setSelectedService(''); setServices([]); setBlockDate(''); setBlockTime('')
+   setReady(false); setMessage(''); setSettings(defaults); setEnabled(true); setPaidOnly(false); setOriginalPaidOnly(false); setSelectedService(''); setServices([]); setBlockDate(''); setBlockTime('')
    if(storeId) {
      getDoc(doc(db,'storeSettings',storeId)).then(s => {
        if(!active) return
        const p = s.data()?.publicBooking || {}
-       setSettings({...defaults,...p.availability}); setEnabled(p.enabled !== false); setReady(true)
+       setSettings({...defaults,...p.availability}); setEnabled(p.enabled !== false); setPaidOnly(p.paidOnlineBookingsOnly === true); setOriginalPaidOnly(p.paidOnlineBookingsOnly === true); setReady(true)
      }).catch(() => {if(active) setMessage('Could not load settings. Please refresh.')})
      getDocs(query(collection(db,'products'),where('storeId','==',storeId),where('itemType','==','service'))).then(s=>{
        if(active) setServices(s.docs.map(d=>({id:d.id,name:String(d.data().name || d.id)})))
@@ -70,7 +72,9 @@ export default function BookingPublicSettings() {
    if(!storeId || !ready || saving || !valid(settings) || !Object.values(settings.serviceOverrides).every(valid)) {setMessage('Choose working days and valid opening hours.'); return}
    setSaving(true); setMessage('')
    try {
-     await setDoc(doc(db,'storeSettings',storeId),{publicBooking:{enabled,availability:settings}},{mergeFields:['publicBooking.enabled','publicBooking.availability']})
+     const visibilityChange = paidOnly !== originalPaidOnly ? { paidOnlineBookingsOnly: paidOnly } : {}
+     await setDoc(doc(db,'storeSettings',storeId),{publicBooking:{enabled,availability:settings,...visibilityChange}},{mergeFields:['publicBooking.enabled','publicBooking.availability',...(paidOnly !== originalPaidOnly ? ['publicBooking.paidOnlineBookingsOnly'] : [])]})
+     setOriginalPaidOnly(paidOnly)
      setMessage('Booking settings saved. Website availability may take up to 60 seconds to refresh.')
    } catch {setMessage('Unable to save settings.')} finally {setSaving(false)}
  }}>
@@ -82,6 +86,8 @@ export default function BookingPublicSettings() {
  <p>Leave both options off to keep your existing website booking process.</p>
  <label className="booking-settings-toggle"><input type="checkbox" checked={settings.defaultServiceAppointments !== false} onChange={e=>setSettings(old=>({...old,defaultServiceAppointments:e.target.checked}))}/> Require appointments for bookable services by default</label>
  <p>On Sedifex Book, bookable services use saved hours or the 9:00 AM to 8:00 PM Ghana-time default. Customers can pay when booking; confirmation is separate. Item exceptions, quotes and fixed events keep their own settings.</p>
+ <label className="booking-settings-toggle"><input type="checkbox" disabled={!canManagePaymentVisibility} checked={paidOnly} onChange={e=>setPaidOnly(e.target.checked)}/> Only show online bookings after full payment</label>
+ <p>Store owners can apply this to new paid service bookings on Sedifex Book and connected websites. Payment does not confirm the appointment. Free services, manual bookings, and scheduled event slots are unchanged.</p>
  <label>Service hours<select value={selectedService} onChange={e=>setSelectedService(e.target.value)}><option value="">Default hours (all services)</option>{services.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
  {selectedService && settings.serviceOverrides[selectedService] && <button type="button" onClick={removeOverride}>Use default hours</button>}
  <legend>Available days</legend><div className="booking-weekdays">{[1,2,3,4,5,6,0].map(day=><label key={day}><input type="checkbox" checked={hours.days.includes(day)} onChange={e=>changeHours({days:e.target.checked?[...hours.days,day]:hours.days.filter(d=>d!==day)})}/>{days[day]}</label>)}</div>

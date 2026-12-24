@@ -1,3 +1,5 @@
+import { onlineBookingHoldExpired, paidBookingReleasedTime } from './paidBookingVisibility'
+
 // Shared appointment policy for website reads and authoritative booking transactions.
 // Dates and times are Ghana time (UTC). No timer, listener or scheduled cleanup.
 type Obj = Record<string, unknown>
@@ -62,6 +64,7 @@ export function appointmentTimes(policy: Policy, date: string, now: number, book
     !policy.days.includes(new Date(date+'T00:00:00Z').getUTCDay())) return []
   const serviceKey = appointmentServiceKey(serviceId)
   const busy = bookings.flatMap(b => {
+    if (onlineBookingHoldExpired(b, now) || paidBookingReleasedTime(b)) return []
     const status = String(b.bookingStatus ?? b.booking_status ?? b.status ?? '').toLowerCase()
     if (['cancelled','canceled','deleted','rejected'].includes(status) || b.cancelledAt) return []
     // Unknown/manual services conservatively block every service. Existing event slots
