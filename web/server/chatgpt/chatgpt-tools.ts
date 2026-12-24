@@ -1,3 +1,4 @@
+import { workspacePageTools, executeWorkspacePageTool, WorkspacePageError } from './chatgpt-workspace-pages.js'
 import { INDUSTRY_ENABLED_MODULE_PRESETS, NAV_ITEMS, resolveNavigation, type Industry, type NavigationSettings } from '../../src/config/navigation.js'
 import { canReadAsStaff, getStaffStoreId, storeOwner } from './chatgpt-store-access.js'
 import { serviceDetailTools, executeServiceDetailTool } from './chatgpt-service-details.js'
@@ -72,6 +73,7 @@ function tool(name: string, description: string, properties: Args, required: str
 }
 export const tools = [
   ...businessTools,
+  ...workspacePageTools,
   ...customerTools,
   ...serviceDetailTools,
   tool('list_stores', 'Find stores you own or are assigned to as active staff. Staff may read inventory, services and bookings for their assigned store; staff can record offline sales and manage eligible appointments; other business changes remain owner-only.', {}, [], 'stores:read'),
@@ -260,6 +262,10 @@ export async function executeTool(db: Firestore, name: string, args: Args, uid?:
   if (serviceDetailTools.some(tool => tool.name === name)) return executeServiceDetailTool(db, name, args, uid)
   if (customerTools.some(tool => tool.name === name)) return executeCustomerTool(db, name, args, uid)
   if (businessTools.some(tool => tool.name === name)) return executeBusinessTool(db, name, args, uid)
+  if (name === 'get_store_workspace_page') {
+    try { return await executeWorkspacePageTool(db, args, uid) }
+    catch (error) { if (error instanceof WorkspacePageError) return fail(error.message); throw error }
+  }
   if (name === 'get_customer_recorded_balance') return executeCustomerBalanceTool(db, args, uid)
   if (name === 'search_services') {
     const query = text(args.query, 120, false).toLowerCase()
