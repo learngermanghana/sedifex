@@ -1,10 +1,11 @@
+import { Timestamp } from 'firebase-admin/firestore'
 import { afterEach, expect, it, vi } from 'vitest'
 import { executeTool, tools } from '../chatgpt-tools'
 import { accraWeek } from '../chatgpt-unpaid-bookings'
 import { memoryDb } from './memory-db'
 
 const fixed = new Date('2026-12-24T08:00:00.000Z')
-const booking = { storeId:'shop', bookingStatus:'confirmed', createdAt:'2026-12-21T00:00:00.000Z',
+const booking = { storeId:'shop', bookingStatus:'confirmed', createdAt:Timestamp.fromDate(new Date('2026-12-21T00:00:00.000Z')),
   bookingDate:'2027-01-02', timezone:'Africa/Accra', serviceName:'Consultation',
   customer:{name:'Client', email:'owner-approved-address@example.com', phone:'+12025550142'},
   paymentStatus:'unpaid', paymentAmount:100, amountOutstanding:100, currency:'GHS', reference:'review-1' }
@@ -21,7 +22,7 @@ it('uses the Ghana Monday boundary and distinguishes booked from scheduled',asyn
     'stores/shop/integrationBookings/item':booking,
     'integrationBookings/item':booking,
     'integrationBookings/foreign':{...booking,storeId:'other',reference:'different'},
-    'integrationBookings/next':{...booking,createdAt:'2026-12-28T00:00:00.000Z',reference:'next'},
+    'integrationBookings/next':{...booking,createdAt:Timestamp.fromDate(new Date('2026-12-28T00:00:00.000Z')),reference:'next'},
     'stores/shop/integrationOrders/merchandise':{storeId:'shop',recordType:'physical_order',createdAt:booking.createdAt},
   })
   const result = await run(m)
@@ -49,7 +50,7 @@ it('withholds conflicting mirrors, uncertain payments and changed recipients fro
   const row = (reference:string, extra:Record<string, unknown>={}) => ({...booking,reference,...extra})
   const m = memoryDb({...store,
     'stores/shop/integrationBookings/mirror1':row('mirror'),
-    'integrationOrders/mirror2':row('mirror',{recordType:'service_booking',paymentStatus:'paid',amountOutstanding:0}),
+    'integrationOrders/mirror1':row('mirror',{createdAt:null,recordType:'service_booking',paymentStatus:'paid',amountOutstanding:0}),
     'integrationBookings/unknown':row('unknown',{paymentStatus:'manual_review'}),
     'integrationBookings/noamount':row('noamount',{amountOutstanding:null}),
     'integrationBookings/failed':row('failed',{paymentStatus:'failed'}),
@@ -68,4 +69,19 @@ it('fails closed instead of presenting a partial or unsafe batch from a capped s
   const data = Object.fromEntries(Array.from({length:401},(_,i)=>['integrationBookings/book-'+i,{...booking,reference:'reference-'+i}]))
   const m = memoryDb({...store,...data})
   expect(await run(m,true)).toMatchObject({complete:false,drafts:[],sent:false})
+})
+
+it('does not scan older rows and distinguishes the indexed result from legacy coverage', async()=>{
+  vi.useFakeTimers(); vi.setSystemTime(fixed)
+  const older = Object.fromEntries(Array.from({length:450},(_,i)=>['integrationBookings/historical-'+i,
+    {...booking,createdAt:Timestamp.fromDate(new Date('2025-12-21T00:00:00.000Z')),reference:'history-'+i}]))
+  const m=memoryDb({...store,...older,'integrationBookings/current':booking,
+    'integrationBookings/legacy':{...booking,createdAt:'2026-12-24T00:00:00.000Z',reference:'legacy'},
+    'stores/shop/integrationBookings/scheduled':{...booking,bookingDate:null,startAt:'2026-12-24T10:00:00.000Z',
+      createdAt:Timestamp.fromDate(new Date('2026-12-20T10:00:00.000Z')),reference:'scheduled'},
+  })
+  expect(await run(m)).toMatchObject({complete:true,totalMatching:1,bookings:[{bookingId:'current'}],
+    coverage:{legacyRecordsVerified:false,fields:['createdAt (Firestore Timestamp)']}})
+  expect(await run(m,false,'owner','scheduled')).toMatchObject({complete:true,totalMatching:1,
+    bookings:[{bookingId:'scheduled'}],coverage:{legacyRecordsVerified:false}})
 })
