@@ -33,7 +33,7 @@ it('creates an account with only personal credentials and preserves verification
   await waitFor(() => expect(state.verify).toHaveBeenCalledTimes(1))
   expect(state.create).toHaveBeenCalledWith(expect.anything(), 'felix@example.com', 'Password1!')
   expect(state.initialize).toHaveBeenCalledWith({ firstSignupEmail: 'felix@example.com', ownerName: 'Felix Asadu', signupRole: 'owner' }, null)
-  expect(state.onboarding).toHaveBeenCalledWith('owner', 'pending')
+  expect(state.onboarding).not.toHaveBeenCalled()
 })
 it('keeps login and workspace resolution working', async () => {
   mount(); const user = userEvent.setup(); const form = within(screen.getByRole('form', { name: 'Log in form' }))
