@@ -275,6 +275,7 @@ function notificationData(bookingId: string, data: RecordMap) {
   return {
     bookingId,
     booking_id: bookingId,
+    ...(data.appointmentPaymentAfterApproval === true ? { appointmentPaymentAfterApproval: true } : {}),
     bookingStatus: bookingStatus(data),
     booking_status: bookingStatus(data),
     paymentVerified: verifiedPaid(data),
@@ -433,7 +434,14 @@ async function handleBookingEmailTransitions(
   }
 
   if (!isCreate && afterBookingStatus === 'confirmed' && (beforeBookingStatus !== 'confirmed' || contactAdded)) {
-    tasks.push(queueBookingEmail(storeId, bookingId, 'booking.confirmed', after, { forceStoreAlert: true }))
+    const sendConfirmation = async () => {
+      const link = after.appointmentPaymentAfterApproval === true && !isVerifiedPaid
+        ? await getOrCreateBookingPaymentLink(storeId, bookingId).catch(() => null) : null
+      return queueBookingEmail(storeId, bookingId, 'booking.confirmed', after, {
+        forceStoreAlert: true, ...(link?.url ? { paymentUrl: link.url } : {}),
+      })
+    }
+    tasks.push(sendConfirmation())
   }
 
   const scheduleChanged = meaningfulScheduleChanged(before, after)

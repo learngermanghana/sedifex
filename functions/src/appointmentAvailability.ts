@@ -32,7 +32,35 @@ export function appointmentPolicy(value: unknown, serviceId = '') {
     blockedTimes: Array.isArray(raw.blockedTimes) ? raw.blockedTimes.filter((v): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v)).slice(0,500) : [],
   }
 }
+export type PublicAppointmentMode = 'none' | 'legacy_optional' | 'legacy_slots' | 'live_slots' | 'preferred_request'
+
+export function publicAppointmentMode(record: Obj, raw: Obj, serviceId: string): PublicAppointmentMode {
+  const exempt = record.enrollmentMode === 'scheduled' || record.listingType === 'course'
+    || ['course_enrollment','tour_package','quote_request'].includes(String(record.serviceKind))
+    || ['register','request_quote'].includes(String(record.salesMode))
+  const legacy = record.requiresDateTime !== false || record.enrollmentMode === 'scheduled'
+  if (exempt) return legacy ? 'legacy_slots' : 'legacy_optional'
+  if (record.appointmentRequirement === 'none') return 'none'
+  const enabled = raw.defaultServiceAppointments === true
+  // Old Items forms wrote false for every consultation without asking the
+  // owner. An explicit new per-service override is distinct from that default.
+  if (!enabled) return record.appointmentRequirement === 'required' || legacy ? 'legacy_slots' : 'legacy_optional'
+  const effective = appointmentPolicy(raw, serviceId)
+  const usableHours = Array.isArray(raw.days) && raw.days.length > 0
+    && raw.days.every(day => Number.isInteger(day) && day >= 0 && day <= 6)
+    && minutes(raw.start) >= 0 && minutes(raw.end) > minutes(raw.start)
+    && effective.days.length > 0
+  return raw.publishDefaultServiceHours === true && usableHours && effective.enforce && effective.strict ? 'live_slots' : 'preferred_request'
+}
+
 type Policy = ReturnType<typeof appointmentPolicy>
+
+export function validPreferredAppointment(policy: Policy, date: string, time: string, now: number) {
+  if (!validDate(date) || minutes(time) < 0 || policy.blockedDates.includes(date)
+    || date > new Date(now + policy.windowDays * 86400000).toISOString().slice(0, 10)) return false
+  return Date.parse(date + 'T' + time + ':00Z') > now
+    && !policy.blockedTimes.includes(date + 'T' + time)
+}
 export function appointmentTimes(policy: Policy, date: string, now: number, bookings: Obj[] = [], serviceId = '', overflow = false) {
   if (!validDate(date) || overflow || policy.blockedDates.includes(date) ||
     date > new Date(now+policy.windowDays*86400000).toISOString().slice(0,10) ||
@@ -41,9 +69,11 @@ export function appointmentTimes(policy: Policy, date: string, now: number, book
   const busy = bookings.flatMap(b => {
     const status = String(b.bookingStatus ?? b.booking_status ?? b.status ?? '').toLowerCase()
     if (['cancelled','canceled','deleted','rejected'].includes(status) || b.cancelledAt) return []
+    if (b.appointmentPaymentAfterApproval === true && !b.confirmedAt
+      && !['confirmed', 'completed'].includes(status)) return []
     // Unknown/manual services conservatively block every service. Existing event slots
     // are managed by their independent capacity counter, not appointment intervals.
-    if (b.slotId || b.slot_id || (b.serviceId && b.serviceId !== serviceId &&
+    if (b.slotId || b.slot_id || (b.serviceId && b.serviceId !== serviceId && b.serviceId !== serviceKey &&
       !(serviceKey && typeof b.serviceId === 'string' && appointmentServiceKey(b.serviceId) === serviceKey))) return []
     const start = minutes(b.bookingTime ?? b.time)
     if (start < 0) return []

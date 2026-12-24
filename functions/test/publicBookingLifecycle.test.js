@@ -291,6 +291,39 @@ async function run() {
   assert.equal(stale.data.error, 'appointment-unavailable')
   assert.deepEqual((await getTimes(prefixedId)).data.times, ['15:30'])
   assert.equal(db.getRaw(slotPath).seatsBooked, 2)
+
+  const currentStore = db.getRaw('storeSettings/store-a')
+  const product = db.getRaw('products/direct')
+  const beforePayment = attempts.length
+  db.setRaw('storeSettings/store-a',{...currentStore,publicBooking:{enabled:true,availability:{
+    defaultServiceAppointments:true,blockedDates:[new Date(Date.now()+86400000*3).toISOString().slice(0,10)],
+  }}})
+  const prefer = {...direct,idempotencyKey:randomUUID(),customer:{name:'Preferred time',email:'preferred@example.test'},bookingDate:date,bookingTime:'20:17',status:'confirmed',paymentStatus:'paid'}
+  assert.deepEqual((await getTimes('direct')).data.times, [], 'do not advertise unconfigured default hours')
+  assert.equal((await post({...prefer,bookingTime:''},true)).status,400)
+  assert.equal((await post({...prefer,bookingDate:new Date(Date.now()-86400000).toISOString().slice(0,10)},true)).status,400)
+  assert.equal((await post({...prefer,bookingTime:'24:00'},true)).status,400)
+  const wanted = await post(prefer,true)
+  assert.equal(wanted.status,200)
+  assert.equal(wanted.data.checkoutUrl,null)
+  assert.equal(wanted.data.recoveryUrl,null)
+  assert.equal(wanted.data.paymentInitializationStatus,'not_requested')
+  assert.equal(attempts.length,beforePayment)
+  const savedPreference = db.getRaw('stores/store-a/integrationBookings/'+wanted.data.bookingId)
+  assert.equal(savedPreference.appointmentPaymentAfterApproval,true)
+  assert.equal(savedPreference.bookingStatus,'pending_approval')
+  assert.equal(savedPreference.paymentStatus,'pending')
+  assert.equal(savedPreference.bookingTime,'20:17')
+  const replay = await post(prefer,true)
+  assert.equal(replay.data.reference,wanted.data.reference)
+  assert.equal(replay.data.checkoutUrl,null)
+  assert.equal(attempts.length,beforePayment)
+  db.setRaw('products/direct',{...product,appointmentRequirement:'none'})
+  const optOut = await post({...direct,idempotencyKey:randomUUID(),customer:{name:'Opt out',email:'opt-out@example.test'}},true)
+  assert.equal(optOut.status,200)
+  assert.equal(optOut.data.paymentInitializationStatus,'initialized')
+  assert.equal((await post({...prefer,idempotencyKey:randomUUID()},true)).status,400)
+  assert.equal(attempts.length,beforePayment+1)
 }
 run().then(() => console.log('public booking, duplicate prevention and recovery passed')).catch(error => {
   console.error(error)

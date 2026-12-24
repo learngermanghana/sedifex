@@ -28,7 +28,9 @@ function runNotificationCopyChecks() {
   includesAll(notifications, [
     "https://sedifex.com/automation",
     "showAutomationSettings: payload.eventType.startsWith('booking.')",
-    "paymentAlreadySettled || bookingNoLongerPayable ? null",
+    "paymentAlreadySettled || bookingNoLongerPayable || appointmentNotApproved ? null",
+    "Appointment request received",
+    "appointmentPaymentAfterApproval === true",
   ], 'store controls and payment eligibility')
   const customer = notifications.slice(notifications.indexOf('if (settings.customerEmailEnabled && customerEmail)'), notifications.indexOf('const forceStoreAlert = payload.forceStoreAlert'))
   assert.ok(!customer.includes('showAutomationSettings'), 'customers must not receive the owner settings link')

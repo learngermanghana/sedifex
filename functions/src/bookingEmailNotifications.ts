@@ -186,12 +186,14 @@ function paymentFromBooking(data: RecordMap) {
 function notificationData(bookingId: string, data: RecordMap) {
   const booking = record(data.booking)
   const originalNotes = firstText([data.notes, booking.notes], 1000)
-  const paymentNote =
-    'Payment has not been confirmed yet. This booking remains payment pending until the customer completes payment.'
+  const paymentNote = data.appointmentPaymentAfterApproval === true
+    ? 'The business will review the preferred time before requesting payment.'
+    : 'Payment has not been confirmed yet. This booking remains payment pending until the customer completes payment.'
 
   return {
     bookingId,
     booking_id: bookingId,
+    ...(data.appointmentPaymentAfterApproval === true ? { appointmentPaymentAfterApproval: true } : {}),
     bookingStatus: bookingStatus(data) || 'pending_approval',
     booking_status: bookingStatus(data) || 'pending_approval',
     status: bookingStatus(data) || 'pending',

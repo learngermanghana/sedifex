@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict')
-const { appointmentPolicy, appointmentTimes, validDate, allowAvailabilityRead, cachedTimes, rememberTimes, invalidateAppointmentDay } = require('../lib/appointmentAvailability')
+const { appointmentPolicy, appointmentTimes, validDate, allowAvailabilityRead, cachedTimes, rememberTimes, invalidateAppointmentDay, publicAppointmentMode, validPreferredAppointment } = require('../lib/appointmentAvailability')
 const now = Date.parse('2026-12-15T08:00:00Z')
 const date = '2026-12-16'
 const defaults = appointmentPolicy(undefined)
@@ -30,3 +30,24 @@ for(let i=0;i<60;i++) assert.equal(allowAvailabilityRead('test-ip',now),true)
 assert.equal(allowAvailabilityRead('test-ip',now),false)
 assert.equal(allowAvailabilityRead('test-ip',now+60000),true)
 console.log('appointment availability policy, legacy defaults, overlaps, blocks, cache and throttling passed')
+
+const legacyFalse = {itemType:'service',requiresDateTime:false}
+const optIn = {defaultServiceAppointments:true}
+const configured = {...optIn,days:[0,1,2,3,4,5,6],start:'10:00',end:'17:00',publishDefaultServiceHours:true,preventDoubleBooking:true}
+assert.equal(publicAppointmentMode(legacyFalse,{},'a'),'legacy_optional')
+assert.equal(publicAppointmentMode({}, {},'a'),'legacy_slots')
+assert.equal(publicAppointmentMode(legacyFalse,optIn,'a'),'preferred_request')
+assert.equal(publicAppointmentMode(legacyFalse,{...optIn,publishDefaultServiceHours:true,preventDoubleBooking:true},'a'),'preferred_request')
+assert.equal(publicAppointmentMode(legacyFalse,configured,'a'),'live_slots')
+assert.equal(publicAppointmentMode({...legacyFalse,appointmentRequirement:'none'},configured,'a'),'none')
+assert.equal(publicAppointmentMode({...legacyFalse,appointmentRequirement:'required'}, {},'a'),'legacy_slots')
+assert.equal(publicAppointmentMode({...legacyFalse,serviceKind:'quote_request'},configured,'a'),'legacy_optional')
+assert.equal(publicAppointmentMode({...legacyFalse,enrollmentMode:'scheduled'},configured,'a'),'legacy_slots')
+assert.equal(publicAppointmentMode({...legacyFalse,listingType:'course'},configured,'a'),'legacy_optional')
+assert(validPreferredAppointment(defaults,date,'21:45',now))
+assert(!validPreferredAppointment(appointmentPolicy({blockedTimes:[date+'T21:45']}),date,'21:45',now))
+assert(!validPreferredAppointment(defaults,date,'24:00',now))
+assert(!validPreferredAppointment(defaults,'2026-12-14','10:00',now))
+assert(appointmentTimes(policy,date,now,[{...existing[0],bookingStatus:'pending_approval',appointmentPaymentAfterApproval:true}],'a').includes('10:00'))
+assert(!appointmentTimes(policy,date,now,[{...existing[0],bookingStatus:'confirmed',appointmentPaymentAfterApproval:true}],'a').includes('10:00'))
+assert(!appointmentTimes(policy,date,now,[{...existing[0],serviceId:'draft-a'}],'draft-draft-a').includes('10:00'))

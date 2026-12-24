@@ -48,6 +48,11 @@ const bookingPath = 'stores/store-a/integrationBookings/booking-a'
 
 async function run() {
   await assert.rejects(createBookingPaymentLink.run(params, { auth: { uid: 'member-b' } }), { code: 'permission-denied' })
+  const initialBooking = db.getRaw(bookingPath)
+  db.setRaw(bookingPath, {...initialBooking, appointmentPaymentAfterApproval:true, bookingStatus:'pending_approval'})
+  await assert.rejects(createBookingPaymentLink.run(params, merchant), { code:'failed-precondition' })
+  assert.equal(db.listCollection('bookingPaymentLinkState').length,0)
+  db.setRaw(bookingPath, {...initialBooking, appointmentPaymentAfterApproval:true, bookingStatus:'confirmed'})
   const link = await createBookingPaymentLink.run(params, merchant)
   assert.equal((await createBookingPaymentLink.run(params, merchant)).url, link.url)
   const token = new URL(link.url).pathname.split('/').pop()

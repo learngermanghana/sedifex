@@ -74,6 +74,7 @@ type Draft = {
   durationMinutes: string
   location: string
   requiresDateTime: boolean
+  appointmentRequirement: '' | 'inherit' | 'required' | 'none'
   requiresNotes: boolean
   requiresDestinationOrTopic: boolean
   allowDepositPayment: boolean
@@ -149,6 +150,7 @@ const blankDraft: Draft = {
   durationMinutes: '',
   location: '',
   requiresDateTime: false,
+  appointmentRequirement: '',
   requiresNotes: false,
   requiresDestinationOrTopic: false,
   allowDepositPayment: false,
@@ -521,6 +523,8 @@ function normalizeProduct(id: string, data: Record<string, unknown>): Product {
     currency: cleanText(data.currency),
     listingType: cleanText(data.listingType) as Product['listingType'],
     serviceKind: cleanText(data.serviceKind),
+    requiresDateTime: typeof data.requiresDateTime === 'boolean' ? data.requiresDateTime : undefined,
+    appointmentRequirement: data.appointmentRequirement === 'inherit' || data.appointmentRequirement === 'required' || data.appointmentRequirement === 'none' ? data.appointmentRequirement : null,
     destination: cleanText(data.destination),
     tourStyle: cleanText(data.tourStyle),
     durationDays: cleanNumber(data.durationDays),
@@ -635,7 +639,8 @@ function buildSavePayload(draft: Draft, storeId: string, rates: CurrencyRateStat
     exclusions: isTourPackage ? cleanStringArray(draft.exclusions) : [],
     location: behavesLikeService && !isTourPackage ? (draft.branch.trim() || draft.location.trim() || null) : null,
     branch: isCourse ? draft.branch.trim() || null : null,
-    requiresDateTime: isService ? draft.requiresDateTime : null,
+    requiresDateTime: isService ? (draft.appointmentRequirement === 'required' || (!draft.appointmentRequirement && draft.requiresDateTime)) : null,
+    appointmentRequirement: isService && draft.serviceKind !== 'quote_request' ? draft.appointmentRequirement || null : null,
     requiresNotes: isService ? draft.requiresNotes : null,
     requiresDestinationOrTopic: isService ? draft.requiresDestinationOrTopic : null,
     allowDepositPayment: behavesLikeService ? draft.allowDepositPayment : null,
@@ -1008,7 +1013,8 @@ export default function ProductsServiceFirst({
       exclusions: item.exclusions?.length ? item.exclusions : [''],
       durationMinutes: typeof (item as any).durationMinutes === 'number' ? String((item as any).durationMinutes) : '',
       location: typeof (item as any).location === 'string' ? (item as any).location : '',
-      requiresDateTime: (item as any).requiresDateTime === true,
+      requiresDateTime: item.requiresDateTime !== false,
+      appointmentRequirement: item.appointmentRequirement ?? '',
       requiresNotes: (item as any).requiresNotes === true,
       requiresDestinationOrTopic: (item as any).requiresDestinationOrTopic === true,
       allowDepositPayment: (item as any).allowDepositPayment === true,
@@ -1219,6 +1225,7 @@ export default function ProductsServiceFirst({
             </div>
 
             {isService ? <div className="field"><label className="field__label" htmlFor="service-kind">Service kind</label><select id="service-kind" value={draft.serviceKind} onChange={event => updateDraft('serviceKind', event.target.value)}><option value="consultation">Consultation / appointment</option><option value="quote_request">Request quote</option></select></div> : null}
+            {isService && draft.serviceKind !== 'quote_request' ? <div className="field"><label className="field__label" htmlFor="service-appointment-rule">Appointment date/time</label><select id="service-appointment-rule" value={draft.appointmentRequirement || (draft.requiresDateTime ? 'required' : 'inherit')} onChange={event => updateDraft('appointmentRequirement', event.target.value as 'inherit' | 'required' | 'none')}><option value="inherit">Use store default</option><option value="required">Require appointment date/time</option><option value="none">No appointment required</option></select><small>Set the default for Sedifex Book in Bookings → Settings.</small></div> : null}
             {isService ? <div className="field"><label className="field__label" htmlFor="service-duration">Duration minutes</label><input id="service-duration" type="number" min="0" step="1" value={draft.durationMinutes} onChange={event => updateDraft('durationMinutes', event.target.value)} /></div> : null}
             {isService ? <div className="field"><label className="field__label" htmlFor="service-location">Branch / location</label><input id="service-location" value={draft.location} onChange={event => updateDraft('location', event.target.value)} /></div> : null}
 

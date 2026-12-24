@@ -30,6 +30,8 @@ export type Product = {
   listingType?: 'product' | 'service' | 'course' | null
   salesMode?: 'buy_now' | 'book_now' | 'register' | 'request_quote' | null
   serviceKind?: string | null
+  appointmentRequirement?: 'inherit' | 'required' | 'none' | null
+  requiresDateTime?: boolean
   destination?: string | null
   tourStyle?: string | null
   durationDays?: number | null
