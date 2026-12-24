@@ -62,6 +62,21 @@ describe('get_store_workspace_page', () => {
     expect(JSON.stringify(result)).not.toMatch(/NEVER_EXPOSE|SHOULD_NEVER|script.example|hidden@example|private.example|PRIVATE/)
   })
 
+  it('only hands off a matching student to the authenticated dashboard when enabled', async () => {
+    const { db } = fixture()
+    const args = { storeId: 'store-1', page: 'students', studentId: 'st-1' }
+    try {
+      vi.stubEnv('SEDIFEX_PRIVATE_STUDENT_CARDS_ENABLED', 'false')
+      expect(await executeWorkspacePageTool(db, args, 'owner')).toMatchObject({ available: false })
+      vi.stubEnv('SEDIFEX_PRIVATE_STUDENT_CARDS_ENABLED', 'true')
+      const result = await executeWorkspacePageTool(db, args, 'owner')
+      expect(result.studentCardUrl).toBe('https://sedifex.com/students/st-1/id-card')
+      expect(JSON.stringify(result)).not.toContain('private.example')
+      await expect(executeWorkspacePageTool(db, { ...args, studentId: 'missing' }, 'owner')).rejects.toThrow('Student not found')
+      await expect(executeWorkspacePageTool(db, args, 'staff')).rejects.toThrow('Store owner required')
+    } finally { vi.unstubAllEnvs() }
+  })
+
   it('lists future events separately from appointments and is honest about local design data', async () => {
     const { db } = fixture()
     const result = await executeWorkspacePageTool(db, { storeId: 'store-1', page: 'upcoming_events' }, 'owner')
