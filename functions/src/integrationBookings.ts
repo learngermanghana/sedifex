@@ -5,7 +5,7 @@ import { createHash } from 'crypto'
 import { admin, defaultDb } from './firestore'
 import { createMerchantCheckout } from './integrationQuickPayCheckoutCreate'
 import { getOrCreateBookingPaymentLink } from './bookingPaymentLinks'
-import { appointmentServiceKey, appointmentPolicy, appointmentTimes, validDate, APPOINTMENT_DAY_LIMIT, allowAvailabilityRead, cachedTimes, rememberTimes, invalidateAppointmentDay, publicAppointmentMode, validPreferredAppointment, type PublicAppointmentMode } from './appointmentAvailability'
+import { appointmentServiceKey, appointmentPolicy, appointmentTimes, validDate, APPOINTMENT_DAY_LIMIT, allowAvailabilityRead, cachedTimes, rememberTimes, invalidateAppointmentDay, publicAppointmentMode, publicAppointmentPolicy, type PublicAppointmentMode } from './appointmentAvailability'
 
 const INTEGRATION_CONTRACT_VERSION = defineString('INTEGRATION_CONTRACT_VERSION', {
   default: '2026-04-13',
@@ -426,7 +426,7 @@ export function publicBookService(id: string, record: Record<string, unknown>, s
   const quoteRequired = record.salesMode === 'request_quote' || record.serviceKind === 'quote_request'
   const price = quoteRequired ? 0 : Math.round((minor != null ? toNumber(minor, -100) / 100 : toNumber(record.price ?? record.sellingPrice ?? record.salePrice ?? record.amount ?? record.fee, -1)) * 100) / 100
   if (!name || price < 0 || !['GHS', 'USD'].includes(currency)) return null
-  const appointmentMode = publicAppointmentMode(record, availability, id)
+  const appointmentMode = publicAppointmentMode(record, availability)
   return { id, name, description: clean(record.description, 1200), price, currency,
     startAt: null, date: '', time: '', location: clean(record.location, 180), direct: true as const,
     quoteRequired,
@@ -439,7 +439,7 @@ function directAvailability(settings: FirebaseFirestore.DocumentSnapshot) {
 }
 function validPublicAppointment(mode: PublicAppointmentMode, settings: FirebaseFirestore.DocumentSnapshot, id: string, date: string, time: string) {
   if (mode === 'none') return !date && !time
-  if (mode === 'preferred_request') return validPreferredAppointment(weeklyAvailability(settings, id), date, time, Date.now())
+  if (mode === 'live_slots') return appointmentTimes(publicAppointmentPolicy(directAvailability(settings), id, mode), date, Date.now()).includes(time)
   return (mode === 'legacy_optional' && !date && !time) || validWeeklyTime(settings, date, time, id)
 }
 function serviceSlots(storeId: string, serviceId: string) {
@@ -474,7 +474,8 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
     const credentials = Boolean(req.get('x-api-key') || req.get('authorization'))
     const authorized = credentials && await isAuthorized(req,storeId)
     if (credentials && !authorized) { res.status(401).json({error:'unauthorized'}); return }
-    const key = [storeId,date,serviceId,authorized?'authenticated':'public'].join('|')
+    const nativeBook = !authorized && req.query.sedifexBook === '1'
+    const key = [storeId,date,serviceId,nativeBook?'sedifex-book':authorized?'authenticated':'public'].join('|')
     const respond = (times: string[]) => {
       res.set('Cache-Control',authorized?'private, max-age=60':'public, max-age=60')
       res.set('Vary','Authorization, x-api-key')
@@ -492,14 +493,15 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       if (!store.exists || (!authorized && !directoryEnabled(settings)) || (!service && !websiteService) || !(await serviceSlots(storeId,serviceId).get()).empty) {
         res.status(404).json({error:'public-service-unavailable'}); return
       }
-      // Do not advertise preferred-time inputs as bookable slots. Website
-      // integrations using their own established authenticated path are unchanged.
-      if (!authorized && (service?.appointmentMode === 'preferred_request' || service?.appointmentMode === 'none')) {
+      // The authenticated website API retains its existing availability policy.
+      if (nativeBook && service?.appointmentMode === 'none') {
         res.set('Cache-Control','no-store')
         res.status(200).json({ok:true,storeId,serviceId,date,timezone:'Africa/Accra',times:[]})
         return
       }
-      const policy = weeklyAvailability(settings,serviceId)
+      const policy = nativeBook && service
+        ? publicAppointmentPolicy(directAvailability(settings), serviceId, service.appointmentMode)
+        : weeklyAvailability(settings,serviceId)
       const day = policy.strict ? await appointmentsForDay(storeId,date).get() : null
       const times = appointmentTimes(policy,date,now,day?.docs.map(d=>d.data()) ?? [],serviceId,(day?.docs.length ?? 0)>APPOINTMENT_DAY_LIMIT)
       rememberTimes(key,now,times); respond(times)
@@ -646,7 +648,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       const service = publicBookService(doc.id, doc.data(), id, directAvailability(website!))
       if (!service) return null
       const linked = await serviceSlots(id, doc.id).get()
-      return linked.empty ? {...service, appointmentWindowDays: weeklyAvailability(website!,doc.id).windowDays} : null
+      return linked.empty ? {...service, appointmentWindowDays: publicAppointmentPolicy(directAvailability(website!), doc.id, service.appointmentMode).windowDays} : null
     }))
     const directServices = directOffers.filter((offer): offer is NonNullable<typeof offer> => offer !== null)
     if (directStoreId && !publishedSlug(website) && asObject(website.get('publicBooking')).enabled !== true && !offers.length && !directServices.length) {
@@ -724,12 +726,10 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       body = { serviceId: id, serviceName: service.name, quantity: 1, customer: submitted.customer,
         idempotencyKey: submitted.idempotencyKey, sourceChannel: 'client_website',
         bookingDate: clean(submitted.bookingDate, 40), bookingTime: clean(submitted.bookingTime, 40), notes: clean(submitted.notes, 2000),
-        paymentAmount: service.price, attributes: { currency: service.currency, publicBooking: true, appointmentRequested: Boolean(submitted.bookingDate), quoteRequired: service.quoteRequired }, initializePayment: service.price > 0 && selectedPublicMode !== 'preferred_request' }
+        paymentAmount: service.price, attributes: { currency: service.currency, publicBooking: true, appointmentRequested: Boolean(submitted.bookingDate), quoteRequired: service.quoteRequired }, initializePayment: service.price > 0 }
       const date = clean(submitted.bookingDate, 40), time = clean(submitted.bookingTime, 40)
       if (!validPublicAppointment(selectedPublicMode, settings, id, date, time)) {
-        res.status(400).json({error:'invalid-appointment',message: selectedPublicMode === 'preferred_request'
-          ? 'Choose a future preferred date and time within the booking window.'
-          : 'Choose an appointment within the business’s available hours.'}); return
+        res.status(400).json({error:'invalid-appointment',message:'Choose an appointment within the business’s available hours.'}); return
       }
       if (service.requiresNotes && !clean(submitted.notes, 2000)) { res.status(400).json({error:'missing-service-details',message:'Please provide the requested service details.'}); return }
     }
@@ -819,15 +819,12 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
     const requestFingerprint = requestKey
       ? abuseHash(JSON.stringify([serviceId, slotId, quantity, customerName, customerEmail, customerPhone, bookingDate, bookingTime, branchLocationId, paymentAmount, attributes.currency ?? null]))
       : null
-    const preferredRequest = selectedPublicMode === 'preferred_request'
     const recover = async (booking: Record<string, unknown>) => {
       if (booking.requestFingerprint !== requestFingerprint) {
         res.status(409).json({ error: 'idempotency-key-conflict' })
         return
       }
-      const approved = clean(booking.bookingStatus, 40) === 'confirmed'
-      const payable = (booking.appointmentPaymentAfterApproval !== true || approved)
-        && !['paid', 'cancelled', 'completed'].includes(clean(booking.paymentStatus, 40))
+      const payable = !['paid', 'cancelled', 'completed'].includes(clean(booking.paymentStatus, 40))
         && !['cancelled', 'completed'].includes(clean(booking.bookingStatus, 40))
       const recovery = payable && booking.paymentInitializationStatus === 'failed'
         ? await getOrCreateBookingPaymentLink(storeId, bookingRef.id).catch(() => null) : null
@@ -965,7 +962,6 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         paymentUrl: null,
       },
       attributes,
-      ...(preferredRequest ? { appointmentPaymentAfterApproval: true } : {}),
       bookingStatus: 'pending_approval',
       status: 'pending',
       syncStatus: 'not_ready',
@@ -1008,11 +1004,15 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       // Explicit event slots retain their existing capacity transaction.
       let appointmentGuard: FirebaseFirestore.DocumentReference | null = null
       let appointmentDuration: number | null = null
-      if (!slotRef && !preferredRequest && (bookingDate || bookingTime)) {
+      if (!slotRef && (bookingDate || bookingTime)) {
         const settings = appointmentSettings ?? await tx.get(defaultDb.collection('storeSettings').doc(storeId))
-        const policy = weeklyAvailability(settings,appointmentServiceId)
+        const policy = publicServiceRequest && selectedPublicMode
+          ? publicAppointmentPolicy(directAvailability(settings), appointmentServiceId, selectedPublicMode)
+          : weeklyAvailability(settings,appointmentServiceId)
         if (policy.enforce || publicServiceRequest) {
-          if ((publicServiceRequest && !directoryEnabled(settings)) || !validWeeklyTime(settings,bookingDate,bookingTime,appointmentServiceId)) throw new Error('appointment-unavailable')
+          if ((publicServiceRequest && !directoryEnabled(settings)) || (publicServiceRequest && selectedPublicMode
+            ? !validPublicAppointment(selectedPublicMode, settings, appointmentServiceId, bookingDate, bookingTime)
+            : !validWeeklyTime(settings,bookingDate,bookingTime,appointmentServiceId))) throw new Error('appointment-unavailable')
           appointmentDuration = policy.duration
           if (policy.strict) {
             appointmentGuard = storeRef.collection('appointmentDayGuards').doc(bookingDate)
@@ -1054,7 +1054,7 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
     Object.assign(bookingRecord, { serviceId: resolvedServiceId, serviceName: resolvedServiceName || null })
     if (bookingDate) invalidateAppointmentDay(storeId,bookingDate)
 
-    const publicPaymentLink = publicRequest && !preferredRequest
+    const publicPaymentLink = publicRequest
       ? await getOrCreateBookingPaymentLink(storeId, bookingRef.id).catch(() => null)
       : null
     if (initializePayment) {
@@ -1113,7 +1113,6 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       paymentUrl: initializedPayment?.paymentUrl || null,
       checkoutUrl: initializedPayment?.paymentUrl || null,
       paymentReference: initializedPayment?.paymentReference || null,
-      ...(preferredRequest ? { message: 'Your preferred time was sent for review. The business will confirm the appointment before payment.' } : {}),
       paymentInitializationStatus: bookingRecord.paymentInitializationStatus,
       paymentRecoveryRequired: bookingRecord.paymentInitializationStatus === 'failed',
       recoveryUrl: recovery?.url ?? null,

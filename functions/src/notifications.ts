@@ -155,7 +155,7 @@ function buildWebhookPayload(payload: Record<string, unknown>) {
     paymentMethod: getFirstText(payment, ['method'], 80) || undefined,
     paymentAmount: numberValue(payment.amount) ?? undefined,
     paymentReference: getFirstText(payment, ['reference'], 220) || undefined,
-    paymentConfirmed: (eventType === 'booking.confirmed' && data.appointmentPaymentAfterApproval !== true) || isSettled(payment.status),
+    paymentConfirmed: eventType === 'booking.confirmed' || isSettled(payment.status),
   }
 }
 
@@ -267,9 +267,7 @@ export async function queueBrandedNotification(payload: NotificationPayload) {
   const brand = await fetchStoreBrand(storeId)
   const settings = await ensureNotificationSettings(storeId, brand)
   const itemName = getDataItemName(payload.data)
-  const copy = payload.eventType === 'booking.received' && payload.data?.appointmentPaymentAfterApproval === true && payload.data?.paymentVerified !== true
-    ? { customerTitle: 'Appointment request received', customerIntro: `We received your preferred time for ${itemName}. ${brand.storeName} will review it before you need to pay.`, adminTitle: 'Appointment request needs review', adminAction: 'Confirm the requested time or contact the customer to offer another time.' }
-    : payload.eventType === 'booking.payment_confirmed' && payload.data?.paidConfirmedAutomation === true
+  const copy = payload.eventType === 'booking.payment_confirmed' && payload.data?.paidConfirmedAutomation === true
     ? { customerTitle: 'Booking paid and confirmed', customerIntro: `Your payment for ${itemName} has been verified and your booking with ${brand.storeName} is confirmed.`, adminTitle: 'Booking paid and confirmed', adminAction: 'Prepare to deliver the booked service.' }
     : eventCopy(payload.eventType, brand.storeName, itemName, payload.data?.paymentVerified === true)
   const rows = detailRows(payload, itemName)
@@ -279,9 +277,7 @@ export async function queueBrandedNotification(payload: NotificationPayload) {
   const customerEmail = email(payload.customer?.email)
   const paymentAlreadySettled = payload.data?.paymentVerified === true || isSettled(payload.payment?.status)
   const bookingNoLongerPayable = ['booking.payment_confirmed', 'booking.cancelled', 'booking.completed'].includes(payload.eventType)
-  const appointmentNotApproved = payload.data?.appointmentPaymentAfterApproval === true
-    && !['confirmed', 'rescheduled'].includes(getFirstText(payload.data, ['bookingStatus', 'booking_status'], 80))
-  const paymentUrl = paymentAlreadySettled || bookingNoLongerPayable || appointmentNotApproved ? null : validHttpsUrl(payload.data?.paymentUrl ?? payload.data?.payment_url ?? payload.data?.checkoutUrl ?? payload.data?.checkout_url ?? payload.data?.authorizationUrl ?? payload.data?.authorization_url)
+  const paymentUrl = paymentAlreadySettled || bookingNoLongerPayable ? null : validHttpsUrl(payload.data?.paymentUrl ?? payload.data?.payment_url ?? payload.data?.checkoutUrl ?? payload.data?.checkout_url ?? payload.data?.authorizationUrl ?? payload.data?.authorization_url)
   const portalUrl = payload.eventType.startsWith('booking.reminder_') ? validHttpsUrl(payload.data?.portalUrl) : null
   if (settings.customerEmailEnabled && customerEmail) {
     const title = copy.customerTitle

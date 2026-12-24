@@ -99,7 +99,7 @@ function buildCompatibleWebhookPayload(input: TransactionalEmailDeliveryInput): 
     paymentMethod: firstText(payment, ['method'], 80) || undefined,
     paymentAmount: numberValue(payment.amount) || undefined,
     paymentReference: firstText(payment, ['reference'], 220) || undefined,
-    paymentConfirmed: (input.eventType === 'booking.confirmed' && data.appointmentPaymentAfterApproval !== true) || ['paid', 'confirmed', 'success', 'succeeded', 'captured', 'complete', 'completed'].includes(text(payment.status, 80).toLowerCase().replace(/[\s-]+/g, '_')),
+    paymentConfirmed: input.eventType === 'booking.confirmed' || ['paid', 'confirmed', 'success', 'succeeded', 'captured', 'complete', 'completed'].includes(text(payment.status, 80).toLowerCase().replace(/[\s-]+/g, '_')),
   }
 }
 

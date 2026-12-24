@@ -44,8 +44,7 @@ function bookingDetails(booking: RecordData) {
   const received = Number(booking.amountReceived ?? booking.amount_received ?? booking.amountPaid ?? payment.amountPaid
     ?? (partial ? booking.depositPaid ?? (savedBalance == null ? booking.depositAmount ?? payment.depositAmount : amount - Number(savedBalance)) : 0) ?? 0)
   const outstanding = Number(savedBalance ?? amount - received)
-  const approved = appointment === 'confirmed' || (appointment === 'rescheduled' && Boolean(booking.confirmedAt))
-  const payable = !paid && !cancelled && (booking.appointmentPaymentAfterApproval !== true || approved)
+  const payable = !paid && !cancelled
     && ['', 'pending', 'unpaid', 'payment_pending', 'pending_payment', 'checkout_created', 'failed', 'payment_failed', 'partial', 'partially_paid', 'payment_partial', 'deposit_paid', 'part_paid'].includes(status)
     && Number.isFinite(amount) && Math.round(amount * 100) > 0 && currency === requestedCurrency
     && received >= 0 && Math.round(outstanding * 100) > 0 && Math.round((outstanding + received) * 100) === Math.round(amount * 100)
