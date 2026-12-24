@@ -32,7 +32,7 @@ test('uses the canonical public catalog and exact hosted workspace without sendi
   assert.equal(calls[0].url.origin, 'https://us-central1-sedifex-web.cloudfunctions.net')
   assert.equal(calls[0].url.pathname, '/v1IntegrationBookings')
   assert.deepEqual([...calls[0].url.searchParams], [['publicCatalog', '1'], ['slug', '~fixture_store']])
-  assert.deepEqual(calls[0].options, { method: 'GET', signal: undefined, credentials: 'omit' })
+  assert.deepEqual(calls[0].options, { method: 'GET', signal: undefined, credentials: 'omit', cache: 'no-store', redirect: 'error' })
 })
 test('uses exact service and date and keeps timezone attached to returned times', async () => {
   const { bridge, calls } = fixture({ storeId, serviceId, date, timezone: 'Africa/Accra', times: ['14:00', '15:30'] })
