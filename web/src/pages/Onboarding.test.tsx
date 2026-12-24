@@ -9,7 +9,7 @@ const state = vi.hoisted(() => ({
   activeStore: 'owner-1' as string | null,
   checking: false,
   preferences: { navigation: {
-    industry: 'shop', labelPolicy: 'shared', enabledModules: ['dashboard', 'products'],
+    industry: 'shop', labelPolicy: 'shared', enabledModules: ['dashboard', 'products', 'automations', 'media-library'],
     dashboardModules: ['summary'], primaryMetrics: [], customLabels: {}, customNavItems: [],
   } },
 }))
@@ -47,6 +47,8 @@ describe('onboarding entry', () => {
     openPlayground()
     expect(screen.getByRole('heading', { name: 'Choose the pages you need' })).toBeTruthy()
     expect(screen.queryByLabelText('Business name')).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: 'Automations' })).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: 'Media Manager' })).toBeNull()
     const menu = within(screen.getByRole('complementary', { name: 'Preview your menu' }))
     expect(menu.getByText('Dashboard', { exact: true })).toBeTruthy()
     expect(menu.getByText('Settings', { exact: true })).toBeTruthy()
