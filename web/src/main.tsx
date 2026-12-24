@@ -208,6 +208,7 @@ const router = createBrowserRouter(isBookingHost ? [
       { path: 'promo', element: <PromoSettings /> },
       { path: 'gallery', element: <GallerySettings /> },
       { path: 'media-library', element: <MediaLibraryPage /> },
+      { path: 'settings/integrations/media', element: <MediaLibraryPage /> },
       { path: 'design-studio', element: <DesignStudio /> },
       { path: 'website-hero-slides', element: <WebsiteHeroSlides /> },
       { path: 'social-links', element: <SocialLinksSettings /> },
