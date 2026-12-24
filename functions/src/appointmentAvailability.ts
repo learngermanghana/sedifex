@@ -44,6 +44,7 @@ export function appointmentTimes(policy: Policy, date: string, now: number, book
     // Unknown/manual services conservatively block every service. Existing event slots
     // are managed by their independent capacity counter, not appointment intervals.
     if (b.slotId || b.slot_id || (b.serviceId && b.serviceId !== serviceId &&
+      b.serviceId !== serviceKey &&
       !(serviceKey && typeof b.serviceId === 'string' && appointmentServiceKey(b.serviceId) === serviceKey))) return []
     const start = minutes(b.bookingTime ?? b.time)
     if (start < 0) return []

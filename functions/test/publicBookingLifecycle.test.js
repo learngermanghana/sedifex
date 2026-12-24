@@ -246,19 +246,19 @@ async function run() {
   assert.deepEqual(concurrent.map(x=>x.status).sort(),[200,409])
   assert.equal(concurrent.find(x=>x.status===409).data.error,'appointment-unavailable')
 
-  const prefixedId = 'draft-prefix-appointment'
+  const prefixedId = 'draft-draft-prefix-appointment'
   db.setRaw('products/' + prefixedId, { ...directService, requiresDateTime: true })
   db.setRaw('storeSettings/store-a', { ...db.getRaw('storeSettings/store-a'), publicBooking: {
     enabled: true, availability: {
       preventDoubleBooking: true,
       serviceOverrides: {
         [prefixedId]: { start: '14:00', end: '16:00', duration: 30 },
-        'prefix-appointment': { start: '08:00', end: '10:00', duration: 60 },
+        'draft-prefix-appointment': { start: '08:00', end: '10:00', duration: 60 },
       },
     },
   } })
   db.setRaw('stores/store-a/integrationBookings/earlier-normalized', {
-    bookingDate: date, bookingTime: '14:00', serviceId: 'prefix-appointment', appointmentDurationMinutes: 45,
+    bookingDate: date, bookingTime: '14:00', serviceId: 'draft-prefix-appointment', appointmentDurationMinutes: 45,
   })
   async function getTimes(serviceId) {
     const result = {}
@@ -271,7 +271,7 @@ async function run() {
   const prefixedAvailability = await getTimes(prefixedId)
   assert.equal(prefixedAvailability.status, 200)
   assert.deepEqual(prefixedAvailability.data.times, ['15:00', '15:30'])
-  assert.equal((await getTimes('prefix-appointment')).status, 404, 'never authorize a product by its stored alias')
+  assert.equal((await getTimes('draft-prefix-appointment')).status, 404, 'never authorize a product by its stored alias')
   const bookPrefixed = (name, bookingTime) => ({
     ...scheduled, serviceId: prefixedId, idempotencyKey: randomUUID(),
     customer: { name, email: name + '@example.test' }, bookingDate: date, bookingTime,
@@ -283,7 +283,7 @@ async function run() {
   const prefixedBooking = await post(prefixedRequest, true)
   assert.equal(prefixedBooking.status, 200)
   const prefixedRecord = db.getRaw('stores/store-a/integrationBookings/' + prefixedBooking.data.bookingId)
-  assert.equal(prefixedRecord.serviceId, 'prefix-appointment')
+  assert.equal(prefixedRecord.serviceId, 'draft-prefix-appointment')
   assert.equal(prefixedRecord.appointmentDurationMinutes, 30)
   assert.equal((await post(prefixedRequest, true)).data.reference, prefixedBooking.data.reference)
   const stale = await post(bookPrefixed('stale-availability', '15:00'), true)
