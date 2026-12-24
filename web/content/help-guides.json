@@ -157,7 +157,7 @@
         {
           "title": "Customer reminders and portal actions",
           "paragraphs": [
-            "The email reminder schedule runs at 08:00 Africa/Accra for configured reminders three, two and one calendar days before confirmed or rescheduled appointments. These are calendar-day reminders, not exact hourly countdowns. Owners can turn email or individual reminder rules off in Automations.",
+            "The email reminder schedule runs at 08:00 Africa/Accra for configured reminders three, two and one calendar days before confirmed or rescheduled appointments. These are calendar-day reminders, not exact hourly countdowns.",
             "Reminder emails include a private customer portal link when a saved customer matches the business and recipient email. Revoked links remain revoked. Unmatched bookings can receive reminders without a portal button.",
             "Customers can confirm attendance or request a new time from the portal. Attendance confirmation does not mark a payment paid or replace business approval. A changed appointment time requires a new attendance confirmation. Pending reschedule/cancellation requests need business review."
           ]
@@ -179,10 +179,7 @@
             {
               "label": "Payments",
               "url": "/settlement"
-            },
-            {
-              "label": "Automations",
-              "url": "/automation"
+
             }
           ]
         }

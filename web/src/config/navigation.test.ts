@@ -36,7 +36,7 @@ describe('resolveNavigation', () => {
     expect(items.map(item => item.id)).not.toContain('sell')
   })
 
-  it('keeps Automations hidden until the owner enables it', () => {
+  it('keeps Automations retired even in saved navigation', () => {
     const hidden = resolveNavigation({
       role: 'owner',
       workspaceProfile: {
@@ -55,7 +55,7 @@ describe('resolveNavigation', () => {
         enabledModules: ['dashboard', 'products', 'automations'],
       },
     })
-    expect(enabled.map(item => item.id)).toContain('automations')
+    expect(enabled.map(item => item.id)).not.toContain('automations')
   })
 
   it('does not restore the retired marketplace page from saved workspace settings', () => {
@@ -253,32 +253,14 @@ describe('resolveNavigation', () => {
     })
   })
 
-  it('shows the Media Manager only when selected and respects store roles', () => {
-    const base = { industry: 'shop' as const, labelPolicy: 'shared' as const }
-    const hiddenOwner = resolveNavigation({
-      role: 'owner',
-      workspaceProfile: { ...base, enabledModules: ['dashboard', 'account'] },
-    })
-    expect(hiddenOwner.some(item => item.id === 'media-library')).toBe(false)
-
-    const enabledOwner = resolveNavigation({
-      role: 'owner',
-      workspaceProfile: { ...base, enabledModules: ['dashboard', 'account', 'media-library'] },
-    })
-    expect(enabledOwner.find(item => item.id === 'media-library')).toMatchObject({
-      label: 'Media Manager',
-      target: '/media-library',
-    })
-    const staff = resolveNavigation({
-      role: 'staff',
-      workspaceProfile: { ...base, enabledModules: ['dashboard', 'account', 'media-library'] },
-    })
-    expect(staff.find(item => item.id === 'media-library')?.target).toBe('/media-library')
-    const disabledStaff = resolveNavigation({
-      role: 'staff',
-      workspaceProfile: { ...base, enabledModules: ['dashboard', 'account'] },
-    })
-    expect(disabledStaff.map(item => item.id)).not.toContain('media-library')
+  it('keeps Media Manager under Website integration, not in the sidebar', () => {
+    for (const role of ['owner', 'staff'] as const) {
+      const items = resolveNavigation({ role, workspaceProfile: {
+        industry: 'shop', labelPolicy: 'shared', enabledModules: ['dashboard', 'media-library', 'integrations'],
+        customNavItems: [{ id: 'photos', type: 'internal', label: 'Old photos', target: '/media-library?tab=albums', roles_allowed: ['owner', 'staff'], sort_order: 5 }],
+      } })
+      expect(items.some(item => ['media-library', 'photos'].includes(item.id))).toBe(false)
+    }
   })
 
 })

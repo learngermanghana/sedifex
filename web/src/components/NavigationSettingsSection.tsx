@@ -28,7 +28,7 @@ const PAGE_GROUPS: PageGroup[] = [
   { title: 'Daily work', ids: ['dashboard', 'reports', 'products', 'sell', 'customers', 'bookings'] },
   { title: 'Documents, payments & expenses', ids: ['quick-pay', 'invoices', 'receipts', 'expenses', 'settlement', 'donor-management', 'funds-ledger'] },
   { title: 'Bookings, registration & cases', ids: ['upcoming-events', 'student-registration', 'volunteers', 'support-requests'] },
-  { title: 'Website & marketing', ids: ['integrations', 'media-library', 'automations', 'blog', 'bulk-email'] },
+  { title: 'Website & marketing', ids: ['integrations', 'blog', 'bulk-email'] },
   { title: 'Settings', ids: ['account'] },
 ]
 
@@ -154,7 +154,7 @@ export default function NavigationSettingsSection({ preferences, onSave, canEdit
           <span className="navigation-settings__switch" aria-hidden="true" />
           <span>
             <strong>{item.label}</strong>
-            {isAccount ? <small className="account-overview__hint">Always available to workspace owners</small> : item.id === 'media-library' ? <small className="account-overview__hint">Upload from device or Google Drive, reuse photos and manage albums.</small> : recommended ? <small className="account-overview__hint">Recommended for {selectedIndustry.label}</small> : null}
+            {isAccount ? <small className="account-overview__hint">Always available to workspace owners</small> : recommended ? <small className="account-overview__hint">Recommended for {selectedIndustry.label}</small> : null}
           </span>
         </label>
         <span className="navigation-settings__state">{isAccount ? 'Always on' : checked ? 'Visible' : 'Hidden'}</span>

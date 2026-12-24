@@ -1,5 +1,6 @@
 import BookingIntegrationHealth from '../components/BookingIntegrationHealth'
 import React, { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { httpsCallable } from 'firebase/functions'
 import { doc, getDoc, serverTimestamp, setDoc, type Timestamp } from 'firebase/firestore'
 import { db, functions } from '../firebase'
@@ -381,6 +382,7 @@ export default function IntegrationSettingsHub({ defaultTab = 'website' }: Props
         ] as Array<[IntegrationTab, string]>).map(([id, label]) => (
           <button key={id} type="button" className={`account-overview__tab ${tab === id ? 'is-active' : ''}`} onClick={() => setTab(id)}>{label}</button>
         ))}
+        <Link className="account-overview__tab" to="/settings/integrations/media">Media Manager</Link>
       </nav>
 
       {tab === 'website' && (
