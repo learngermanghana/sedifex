@@ -3,7 +3,7 @@ import { donationPayoutCode, findDonationSiteBinding, verifyDonationPayout } fro
 
 type Data = Record<string, unknown>
 type Dependencies = {
-  loadStore: (storeId: string) => Promise<{ store: Data; dedicated: Data } | null>
+  loadStore: (storeId: string) => Promise<{ store: Data; settings: Data; dedicated: Data } | null>
   lookupPayout: (code: string) => Promise<{ status?: boolean; data?: unknown }>
 }
 
@@ -15,6 +15,21 @@ function getRollout(config: string, storeId: string): Data | null {
     const entry = (parsed as Data)[storeId]
     return entry && typeof entry === 'object' && !Array.isArray(entry) ? entry as Data : null
   } catch { return null }
+}
+
+function routingMatchesApproval(data: Data, code: string, approvedSplit: number) {
+  const raw = data.paymentRouting
+  const routing = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Data : {}
+  const blocked = (item: Data) => item.active === false || item.suspended === true
+    || ['inactive', 'disabled', 'blocked', 'suspended', 'restricted', 'sync_failed']
+      .includes(String(item.status ?? '').trim().toLowerCase())
+  const matches = (value: unknown, expected: string | number) =>
+    value == null || value === '' || value === expected
+  return !blocked(data) && !blocked(routing)
+    && [data.paystackSubaccountCode, data.paystack_subaccount_code,
+      routing.paystackSubaccountCode, routing.subaccountCode].every(value => matches(value, code))
+    && [routing.settlementMode, routing.settlement_mode].every(value => matches(value, 'subaccount'))
+    && [routing.percentageCharge, routing.percentage_charge].every(value => matches(value, approvedSplit))
 }
 
 /**
@@ -47,7 +62,8 @@ export async function checkNewDonationCheckout(
   try {
     const local = await deps.loadStore(storeId)
     const code = local ? donationPayoutCode(storeId, local.store, local.dedicated) : null
-    if (!code) return { allowed: false as const, reason: 'payout-not-linked' as const }
+    if (!local || !code || !routingMatchesApproval(local.store, code, split)
+      || !routingMatchesApproval(local.settings, code, split)) return { allowed: false as const, reason: 'payout-not-linked' as const }
 
     const lookup = await deps.lookupPayout(code)
     const live = lookup?.status === true ? verifyDonationPayout(storeId, code, lookup.data) : null
