@@ -1,4 +1,5 @@
 export const scopeDescriptions = {
+  'students:write': 'Create approved student profiles in stores you own. Does not enroll, charge, or contact students.',
   'inventory:read': 'View inventory and stock for stores you own or are assigned to as staff.',
   'inventory:write': 'Create unpublished products in stores you own.',
   'sales:read': 'Summarize recorded store sales.',
@@ -10,6 +11,7 @@ export const scopeDescriptions = {
   'customer-balances:read': 'Read the recorded Customers balance for a store you own. Does not change balances or verify payments.',
   'payments:read': 'View store booking payment links and prepare a manual refund handoff. Does not charge or refund customers.',
   'customers:write': 'Add approved new customer contact records to stores you own. Does not send messages or change balances.',
+  'workspace-pages:read': 'Read redacted student record status, funds, expenses, invoices, recorded payments, upcoming events and setup status in stores you own.',
   'stores:read': 'Find stores you own or are assigned to as staff.',
   'services:read': 'View services for stores you own or are assigned to as staff.',
   'services:write': 'Create unpublished services.',

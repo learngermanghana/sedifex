@@ -48,7 +48,7 @@ export default function BookingDirectory() {
     <main className="sb-root">
       <header className="sb-header">
         <Link to="/" className="sb-brand">Sedifex <span>Book</span></Link>
-        <a href="https://pay.sedifex.com">Make a payment</a>
+        <a href="https://sedifex.com/quick-pay">Generate a payment link</a>
       </header>
       <section className="sb-hero">
         <p className="sb-eyebrow">BOOK WITH A BUSINESS</p>

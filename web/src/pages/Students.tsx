@@ -1,4 +1,6 @@
 import SafeFirebaseImage from '../components/SafeFirebaseImage'
+import { Link } from 'react-router-dom'
+import { useMemberships } from '../hooks/useMemberships'
 import { useEffect, useMemo, useState } from 'react'
 import { collection, getDocs, limit, query, where, type Timestamp } from 'firebase/firestore'
 import { db } from '../firebase'
@@ -263,6 +265,9 @@ function StatCard({ label, value, accent }: { label: string; value: number; acce
 
 export default function Students() {
   const { storeId } = useActiveStore()
+  const { memberships } = useMemberships(storeId)
+  const canOpenPrivateCard = import.meta.env.VITE_SEDIFEX_PRIVATE_STUDENT_CARDS_ENABLED === 'true' &&
+    memberships.some(member => member.storeId === storeId && member.role === 'owner')
   const [students, setStudents] = useState<StudentRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -396,6 +401,7 @@ export default function Students() {
                           <strong style={{ color: '#0f172a' }}>{studentName(student)}</strong>
                           <br />
                           <small>{student.phone || student.email || 'No contact'}</small>
+                          {canOpenPrivateCard && <><br/><Link to={'/students/' + encodeURIComponent(student.id) + '/id-card'}>Private ID card</Link></>}
                         </div>
                       </div>
                     </td>

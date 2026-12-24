@@ -251,6 +251,14 @@ service cloud.firestore {
     // POS stock and catalogue records belong to one workspace.
     // Staff may look up/query stock, but only owners may change inventory.
     // Legacy broad authenticated fallback must exclude this collection.
+    match /students/{studentId} {
+      allow get, list: if resource.data.storeId is string && hasStoreAccess(resource.data.storeId);
+      allow create: if request.resource.data.storeId is string && hasStoreAccess(request.resource.data.storeId);
+      allow update: if resource.data.storeId is string
+        && request.resource.data.storeId == resource.data.storeId && hasStoreAccess(resource.data.storeId);
+      allow delete: if resource.data.storeId is string && hasStoreAccess(resource.data.storeId);
+    }
+
     match /products/{productId} {
       allow get, list: if resource.data.storeId is string
         && hasStoreAccess(resource.data.storeId);
@@ -454,6 +462,7 @@ service cloud.firestore {
         && topCollection != 'bookingCheckoutClaims'
         && topCollection != 'teamMembers'
         && topCollection != 'customers'
+        && topCollection != 'students'
         && topCollection != 'products'
         && topCollection != 'blogPosts'
         && topCollection != 'integrationBookings'
