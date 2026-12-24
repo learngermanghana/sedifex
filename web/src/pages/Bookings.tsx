@@ -22,6 +22,7 @@ import { useMemberships } from "../hooks/useMemberships";
 import StatusBadge from "../components/StatusBadge";
 import "./Bookings.css";
 import BookingPublicSettings from "./BookingPublicSettings";
+import BookingShareLink from "./BookingShareLink";
 
 type BookingRecord = {
   sourceRecord: Record<string, unknown>;
@@ -185,7 +186,6 @@ export default function Bookings() {
   const [section, setSection] = useState<"bookings" | "settings" | "share">("bookings");
   const sectionNav = useRef<HTMLElement>(null);
   const [search, setSearch] = useState("");
-  const [copyMessage, setCopyMessage] = useState("");
   const [deletingIds, setDeletingIds] = useState<string[]>([]);
   const [activeTab, setActiveTab] = useState<BookingView>("all");
 
@@ -637,7 +637,7 @@ export default function Bookings() {
 
         <nav ref={sectionNav} className="booking-main-tabs" aria-label="Booking sections">{(["bookings","settings","share"] as const).map(value => <button type="button" key={value} data-booking-section={value} aria-pressed={section === value} onClick={() => setSection(value)}>{value === "bookings" ? "Bookings" : value === "settings" ? "Settings" : "Share link"}</button>)}<Link to="/bookings/new" className="booking-manual-tab">Add booking</Link></nav>
         {section === "settings" && <BookingPublicSettings />}
-        {section === "share" && <section className="booking-share-panel"><h2>Your booking link</h2><p>Share this link so customers can select a service and book directly.</p><input aria-label="Your booking link" readOnly value={bookingUrl}/><div className="booking-share-actions"><button type="button" className="btn btn-secondary" disabled={!bookingUrl} onClick={async () => { try { await navigator.clipboard.writeText(bookingUrl); setCopyMessage("Link copied."); } catch { setCopyMessage("Select and copy the link manually."); } }}>Copy link</button>{bookingUrl && <><a className="btn btn-secondary" href={bookingUrl} target="_blank" rel="noreferrer">Preview page</a><a className="btn btn-secondary" href={"https://wa.me/?text=" + encodeURIComponent(bookingUrl)} target="_blank" rel="noreferrer">WhatsApp</a></>}</div><p role="status">{copyMessage}</p></section>}
+        {section === "share" && <BookingShareLink key={storeId || ""} storeId={storeId} canManage={canManageNotifications} />}
         {section === "bookings" && <>
         <div className="booking-control-summary" aria-label="Summary of loaded bookings">
           {[
