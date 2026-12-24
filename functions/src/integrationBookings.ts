@@ -5,6 +5,7 @@ import { createHash } from 'crypto'
 import { admin, defaultDb } from './firestore'
 import { createMerchantCheckout } from './integrationQuickPayCheckoutCreate'
 import { getOrCreateBookingPaymentLink } from './bookingPaymentLinks'
+import { bookingSlugClaim, claimedBookingStore, validBookingSlug } from './bookingSlugs'
 import { appointmentServiceKey, appointmentPolicy, appointmentTimes, validDate, APPOINTMENT_DAY_LIMIT, allowAvailabilityRead, cachedTimes, rememberTimes, invalidateAppointmentDay } from './appointmentAvailability'
 
 const INTEGRATION_CONTRACT_VERSION = defineString('INTEGRATION_CONTRACT_VERSION', {
@@ -573,7 +574,17 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
 
   if (req.method === 'GET' && req.query.publicCatalog === '1') {
     const slug = clean(req.query.slug, 181)
-    const directStoreId = /^~[A-Za-z0-9_-]{1,180}$/.test(slug) ? slug.slice(1) : ''
+    const shortLink = req.query.shortLink === '1'
+    if (shortLink && !validBookingSlug(slug)) {
+      res.status(404).json({ error: 'booking-page-unavailable' }); return
+    }
+    const directStoreId = shortLink
+      ? claimedBookingStore((await bookingSlugClaim(defaultDb, slug).get()).data(), slug)
+      : /^~[A-Za-z0-9_-]{1,180}$/.test(slug) ? slug.slice(1) : ''
+    // Never reinterpret an unknown short URL as a website or a raw store ID.
+    if (shortLink && !directStoreId) {
+      res.status(404).json({ error: 'booking-page-unavailable' }); return
+    }
     if (!directStoreId && !/^[a-z0-9-]+$/.test(slug)) {
       res.status(400).json({ error: 'invalid-business-slug' })
       return
