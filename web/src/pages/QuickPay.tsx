@@ -185,7 +185,8 @@ export default function QuickPay() {
 
   return <PageSection title="Payments" subtitle="Create a link and let your client pay securely through Paystack.">
     <PaymentNavigation ownerTools={ownerTools} />
-    {storeId ? (import.meta.env.VITE_SEDIFEX_MERCHANT_PAYMENT_LINKS_ENABLED === 'true'\n      ? <WorkspacePaymentLinks key={storeId} storeId={storeId} />\n      : <ReusableStorePaymentLink key={storeId} storeId={storeId} />) :
+    {storeId ? (import.meta.env.VITE_SEDIFEX_MERCHANT_PAYMENT_LINKS_ENABLED === 'true'
+      ? <WorkspacePaymentLinks key={storeId} storeId={storeId} />\n      : <ReusableStorePaymentLink key={storeId} storeId={storeId} />) :
       <p role="status">{isLoading ? 'Loading workspace…' : 'Select a workspace to create a payment link.'}</p>}
     {ownerTools ? <p className="merchant-payment-link__history"><Link to="/reports/settlement">View payment history in Reports</Link></p> : null}
   </PageSection>
