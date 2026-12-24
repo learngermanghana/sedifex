@@ -232,7 +232,7 @@ describe('AccountOverview', () => {
     await waitFor(() => expect(getDocMock).toHaveBeenCalledTimes(2))
 
     expect(screen.getAllByRole('button', { name: /^sidebar pages$/i })).toHaveLength(1)
-    expect(screen.getByRole('button', { name: /^manage sidebar pages$/i })).toBeInTheDocument()
+    expect(screen.getByText(/^manage sidebar pages$/i)).toHaveAttribute('type', 'button')
     expect(screen.getAllByRole('button', { name: /^plan & billing$/i })).toHaveLength(1)
     expect(screen.getAllByRole('button', { name: /^team & access$/i })).toHaveLength(1)
 
