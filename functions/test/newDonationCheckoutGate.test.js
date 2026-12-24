@@ -10,7 +10,7 @@ const code = 'ACCT_fixture'
 const binding = { enabled: true, siteOrigin: origin, returnUrl: origin + '/donations/return' }
 const optIn = { enabled: true, approvedCommissionPercent: 0,
   integrationKeySha256: createHash('sha256').update(integrationKey).digest('hex') }
-const local = { store: { paymentRouting: { provider: 'paystack', settlementMode: 'subaccount',
+const local = { settings: {}, store: { paymentRouting: { provider: 'paystack', settlementMode: 'subaccount',
   status: 'active', paystackSubaccountCode: code } }, dedicated: { storeId, provider: 'paystack',
     status: 'active', active: true, currency: 'GHS', subaccountCode: code } }
 const live = { subaccount_code: code, domain: 'live', currency: 'GHS', active: true, is_verified: true,
@@ -69,4 +69,13 @@ test('matching verified payout still cannot open checkout while tracking is not 
   const { check, calls } = setup()
   assert.deepEqual(await check(), { allowed: false, reason: 'payment-tracking-not-ready' })
   assert.deepEqual(calls, [['store', storeId], ['provider', code]])
+})
+
+test('rejects suspended or conflicting settings before calling Paystack', async () => {
+  for (const paymentRouting of [{status: ' SUSPENDED '}, {subaccountCode: 'ACCT_other'},
+    { settlement_mode: 'platform_collection' }, { percentage_charge: 1 }]) {
+    const { check, calls } = setup({ local: { ...local, settings: { paymentRouting } } })
+    assert.deepEqual(await check(), { allowed: false, reason: 'payout-not-linked' })
+    assert.deepEqual(calls, [['store', storeId]])
+  }
 })
