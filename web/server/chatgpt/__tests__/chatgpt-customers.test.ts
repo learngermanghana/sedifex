@@ -62,13 +62,13 @@ describe('Create new customer via MCP JSON-RPC',()=>{
     expect(customers(m)).toHaveLength(2)
   })
   it('rejects legacy case/phone formatting and booking-contact mirrors without disclosing or overwriting the match',async()=>{
-    const fixtures=[
+    const fixtures: Record<string,Record<string,unknown>>[]=[
       {'customers/legacy':{storeId:'shop',email:'CLIENT@Example.org',name:'Must not disclose'}},
       {'customers/legacy':{storeId:'shop',phone:'(024) 123-4567',name:'Must not disclose'}},
       {'stores/shop/customers/booking-contact':{phone:'00233241234567',name:'Must not disclose'}},
     ]
     for(const fixture of fixtures){
-      const m=database(fixture as Record<string,Record<string,unknown>>)
+      const m=database(fixture)
       const before=customers(m)
       const message=error(await preview())
       expect(message).toMatch(/already exists/i)
