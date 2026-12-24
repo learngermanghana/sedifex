@@ -143,6 +143,7 @@ export default function AuthPage() {
         let resolution: ResolveStoreAccessResult
         try { resolution = await resolveStoreAccess(initializedStoreId) } catch (error) { setStatus({ tone: 'error', message: getAuthErrorMessage(error, 'signup') }); await cleanupFailedSignup(); return }
         await persistSession(user, { storeId: resolution.storeId, workspaceSlug: resolution.workspaceSlug, role: resolution.role })
+        window.dispatchEvent(new CustomEvent('sedifex:workspace-initialized', { detail: { uid: user.uid } }))
 
 
         try { await user.getIdToken(true); await sendEmailVerification(user, { url: `${window.location.origin}/verify-email`, handleCodeInApp: true }) } catch (error) { console.warn('[auth] Verification setup failed', error) }
