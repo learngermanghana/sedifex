@@ -427,6 +427,7 @@ export default function MediaLibraryPage() {
       <header className="media-library__hero">
         <span className="media-library__eyebrow">Website content <span aria-hidden="true">/</span> Media Manager</span>
         <h1>Your media, all in one place.</h1>
+        <Link to="/settings/integrations/website">Back to Website integration</Link>
         <Link to="/design-studio">Open Design Studio</Link>
         <p>Upload once. Organize albums, choose pictures for products and services, and manage website galleries without leaving this page.</p>
       </header>

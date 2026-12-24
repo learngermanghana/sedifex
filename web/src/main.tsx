@@ -78,7 +78,7 @@ import BookingMappingSettings from './pages/BookingMappingSettings'
 import IntegrationWebsiteSettings from './pages/IntegrationWebsiteSettings'
 import IntegrationBookingsSettings from './pages/IntegrationBookingsSettings'
 import IntegrationEmailSettings from './pages/IntegrationEmailSettings'
-import AutomationCenter from './pages/AutomationCenter'
+import LegacyMediaManagerRedirect from './pages/LegacyMediaManagerRedirect'
 import BlogPage from './pages/BlogPage'
 import ReceiptView from './pages/ReceiptView'
 import CustomerDisplay from './pages/CustomerDisplay'
@@ -200,17 +200,18 @@ const router = createBrowserRouter(isBookingHost ? [
       { path: 'website-builder', element: <Navigate to="/settings/integrations/website" replace /> },
       { path: 'promo', element: <PromoSettings /> },
       { path: 'gallery', element: <GallerySettings /> },
-      { path: 'media-library', element: <MediaLibraryPage /> },
+      { path: 'media-library', element: <LegacyMediaManagerRedirect /> },
       { path: 'design-studio', element: <DesignStudio /> },
       { path: 'website-hero-slides', element: <WebsiteHeroSlides /> },
       { path: 'social-links', element: <SocialLinksSettings /> },
       { path: 'merchant-feed', element: <Navigate to="/sell" replace /> },
       { path: 'support', element: <Support /> },
       { path: 'blog', element: <BlogPage /> },
-      { path: 'automation', element: <AutomationCenter /> },
-      { path: 'settings/automations', element: <Navigate to="/automation" replace /> },
+      { path: 'automation', element: <Navigate to="/account" replace /> },
+      { path: 'settings/automations', element: <Navigate to="/account" replace /> },
       { path: 'settings/integrations/booking-mapping', element: <BookingMappingSettings /> },
       { path: 'settings/integrations/website', element: <IntegrationWebsiteSettings /> },
+      { path: 'settings/integrations/media', element: <MediaLibraryPage /> },
       { path: 'settings/integrations/bookings', element: <IntegrationBookingsSettings /> },
       { path: 'settings/integrations/email', element: <IntegrationEmailSettings /> },
     ]},

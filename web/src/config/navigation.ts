@@ -37,11 +37,10 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'support-requests', label: 'Support requests', type: 'module', target: '/support-requests', rolesAllowed: ['owner', 'staff'], industries: ['ngo'], sortOrder: 57 },
   { id: 'settlement', label: 'Payments', type: 'module', target: '/settlement', rolesAllowed: ['owner'], sortOrder: 58 },
   { id: 'integrations', label: 'Integrations', type: 'module', target: '/settings/integrations/website', rolesAllowed: ['owner'], sortOrder: 59 },
-  { id: 'automations', label: 'Automations', type: 'module', target: '/automation', rolesAllowed: ['owner'], sortOrder: 59.5 },
   { id: 'blog', label: 'Blog', type: 'module', target: '/blog', rolesAllowed: ['owner', 'staff'], sortOrder: 60 },
   { id: 'promo', label: 'Promo', type: 'module', target: '/promo', parentTarget: '/settings/integrations/website', hideFromPrimaryNav: true, rolesAllowed: ['owner', 'staff'], sortOrder: 61.1 },
   { id: 'design-studio', label: 'Design Studio', type: 'module', target: '/design-studio', rolesAllowed: ['owner', 'staff'], sortOrder: 60.6 },
-  { id: 'media-library', label: 'Media Manager', type: 'module', target: '/media-library', rolesAllowed: ['owner', 'staff'], sortOrder: 60.5 },
+  { id: 'media-library', label: 'Media Manager', type: 'module', target: '/settings/integrations/media', parentTarget: '/settings/integrations/website', hideFromPrimaryNav: true, rolesAllowed: ['owner', 'staff'], sortOrder: 60.5 },
   { id: 'gallery', label: 'Gallery', type: 'module', target: '/gallery', parentTarget: '/settings/integrations/website', hideFromPrimaryNav: true, rolesAllowed: ['owner', 'staff'], sortOrder: 61.2 },
   { id: 'website-hero-slides', label: 'Website Hero Slides', type: 'module', target: '/website-hero-slides', parentTarget: '/settings/integrations/website', hideFromPrimaryNav: true, rolesAllowed: ['owner', 'staff'], sortOrder: 61.3 },
   { id: 'social-links', label: 'Social links', type: 'module', target: '/social-links', parentTarget: '/settings/integrations/website', hideFromPrimaryNav: true, rolesAllowed: ['owner', 'staff'], sortOrder: 61.4 },
@@ -140,6 +139,8 @@ export function resolveNavigation(input: NavigationResolverInput): NavItem[] {
   })
   const customItems = (workspaceProfile.customNavItems ?? []).filter(item => {
     if (!item.roles_allowed.includes(role)) return false
+    const appTarget = item.target.trim().replace(/^https?:\/\/(?:www\.)?sedifex\.com(?=\/|$)/i, '')
+    if (['automations', 'media-library'].includes(item.id) || /^\/(?:automation|settings\/automations|media-library|settings\/integrations\/media)(?:[/?#]|$)/i.test(appTarget)) return false
     // Old saved custom navigation cannot resurrect the retired website editor.
     if (item.id === 'website-builder' || item.target.trim().startsWith('/website-builder')) return false
     if (item.id === 'bulk-messaging' || /^\/bulk-messaging(?:[/?#]|$)/.test(item.target.trim())) return false

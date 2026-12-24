@@ -2206,6 +2206,7 @@ export default function AccountOverview({
             <p className="account-overview__subtitle">
               Manage integration settings for website, bookings, email, and webhooks.
             </p>
+            {!isFocusedIntegrationView && <Link to="/settings/integrations/media">Media Manager</Link>}
           </div>
           <div className="account-overview__website-sync" role="status" aria-live="polite">
             {!isFocusedIntegrationView && (
