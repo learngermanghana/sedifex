@@ -113,6 +113,7 @@ const isBookingHost = window.location.hostname === 'book.sedifex.com'
 const router = createBrowserRouter(isBookingHost ? [
   { path: '/', element: <BookingDirectory /> },
   { path: '/book/:slug', element: <PublicBookingPage /> },
+  { path: '/:slug', element: <PublicBookingPage shortLink /> },
   { path: '*', element: <Navigate to="/" replace /> },
 ] : [
   { path: '/booking-directory', element: <BookingDirectory /> },
