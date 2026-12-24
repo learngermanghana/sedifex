@@ -59,7 +59,7 @@ async function call(name?: string, args: Record<string, unknown> = {}) {
   }} as any,res as any)
   return response.payload
 }
-const preview = (args=proposal) => call('preview_service_details',args)
+const preview = (args: Record<string, unknown> = proposal) => call('preview_service_details',args)
 const apply = (previewRevision: string, args: Record<string, unknown> = {}) =>
   call('update_service_details',{...proposal,previewRevision,confirmed:true,requestId:'edit-service-01',...args})
 const content = (r: any) => r.result?.structuredContent
