@@ -1,6 +1,7 @@
 import * as functions from 'firebase-functions/v1'
 import { defineString } from 'firebase-functions/params'
 import { admin, defaultDb } from './firestore'
+import { donationPayoutCode, findDonationSiteBinding, verifyDonationPayout } from './donationReadiness'
 
 const PAYSTACK_SECRET = defineString('PAYSTACK_SECRET_KEY')
 const DEFAULT_COMMISSION_PERCENT = defineString('SEDIFEX_DEFAULT_PAYSTACK_COMMISSION_PERCENT', {
@@ -462,6 +463,44 @@ export const fetchPaystackMerchantSubaccount = functions.https.onCall(
       active: liveData?.active ?? stored.active ?? null,
       isVerified: liveData?.is_verified ?? stored.isVerified ?? null,
       currency: liveData?.currency ?? stored.currency ?? null,
+    }
+  },
+)
+
+/** Readiness only. Does not initialize checkout, change routing, or write provider responses. */
+export const fetchFoundationDonationReadiness = functions.https.onCall(
+  async (rawData: { storeId?: unknown } | undefined, context) => {
+    const storeId = typeof rawData?.storeId === 'string' ? rawData.storeId : ''
+    if (!/^[A-Za-z0-9_-]{1,180}$/.test(storeId)) {
+      throw new functions.https.HttpsError('invalid-argument', 'A workspace is required.')
+    }
+    const store = await assertStoreOwner(context, storeId)
+    if (!context.auth?.token.email_verified && storeId !== context.auth?.uid
+      && store.ownerUid !== context.auth?.uid) {
+      // The legacy owner helper allows matching owner emails. For payment
+      // readiness, an unverified email cannot establish workspace ownership.
+      const member = (await defaultDb.collection('teamMembers').doc(context.auth!.uid).get()).data()
+      if (member?.storeId !== storeId || member.role !== 'owner') {
+        throw new functions.https.HttpsError('permission-denied', 'Only the workspace owner can check donation readiness.')
+      }
+    }
+    const site = findDonationSiteBinding(process.env.SEDIFEX_DONATION_SITE_BINDINGS_JSON ?? '', storeId)
+    if (!site) return { ready: false, reason: 'site-not-registered' }
+
+    const dedicated = (await defaultDb.collection('paystackSubaccounts').doc(storeId).get()).data() ?? {}
+    const code = donationPayoutCode(storeId, store, dedicated)
+    if (!code) return { ready: false, reason: 'payout-not-linked' }
+
+    try {
+      const response = await paystackRequest<PaystackSubaccountResponse>(`/subaccount/${encodeURIComponent(code)}`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(10000),
+      })
+      const result = response?.status === true ? verifyDonationPayout(storeId, code, response.data) : null
+      return result ? { ready: true, siteOrigin: site.origin, ...result }
+        : { ready: false, reason: 'payout-not-verified' }
+    } catch {
+      return { ready: false, reason: 'provider-unavailable' }
     }
   },
 )
