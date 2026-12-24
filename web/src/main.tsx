@@ -139,6 +139,7 @@ const router = createBrowserRouter(isBookingHost ? [
   { path: '/public-blog/:storeId', element: <PublicBlogPage /> },
   { path: '/public-blog/:storeId/:slug', element: <PublicBlogPage /> },
   { path: '/', element: <App />, children: [
+    { path: 'onboarding', element: <Onboarding /> },
     { element: <ShellLayout />, children: [
       { index: true, element: <Navigate to="/dashboard" replace /> },
       { path: 'dashboard', element: <DashboardHub />, children: [{ index: true, element: <Dashboard /> }] },
@@ -196,7 +197,6 @@ const router = createBrowserRouter(isBookingHost ? [
       { path: 'settlement/setup', element: <PaymentSettlement /> },
       { path: 'sell/close-day', element: <CloseDay /> },
       { path: 'close-day', element: <Navigate to="/sell/close-day" replace /> },
-      { path: 'onboarding', element: <Onboarding /> },
       { path: 'staff', element: <StaffManagement /> },
       { path: 'account', element: <CleanAccountOverview /> },
       { path: 'account/overview', element: <CleanAccountOverview /> },

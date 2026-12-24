@@ -76,44 +76,62 @@ export default function App() {
       console.warn('[auth] Unable to configure persistence', error)
     })
 
+    let activeUid: string | null = null
+    let generation = 0
+    let storeReady = false
+    const bootstrap = async (uid: string) => {
+      const request = ++generation
+      storeReady = false
+      setStoreAccessError(null)
+      setStoreAccessStatus('pending')
+      try {
+        await bootstrapStoreContext()
+        if (request !== generation || activeUid !== uid) return
+        storeReady = true
+        setStoreAccessStatus('ready')
+      } catch (error) {
+        if (request !== generation || activeUid !== uid) return
+        console.error('Store access resolution failed:', error)
+        setStoreAccessStatus('failed')
+        const message =
+          error instanceof Error && error.message
+            ? error.message
+            : 'Your Sedifex workspace is unavailable.'
+        setStoreAccessError(message)
+        if (!message.includes('trial or subscription has expired')) {
+          localStorage.removeItem('storeId')
+          localStorage.removeItem('workspaceSlug')
+        }
+      }
+    }
+    const onWorkspaceInitialized = (event: Event) => {
+      const uid = (event as CustomEvent<{ uid: string }>).detail?.uid
+      // Auth may fire before signup has created the store. Recheck the real
+      // server after initialization instead of treating the event as access.
+      if (uid && uid === activeUid && !storeReady) void bootstrap(uid)
+    }
+    window.addEventListener('sedifex:workspace-initialized', onWorkspaceInitialized)
     const unsubscribe = onAuthStateChanged(auth, nextUser => {
+      activeUid = nextUser?.uid ?? null
       setUser(nextUser)
       setIsAuthReady(true)
-
       if (!nextUser) {
+        generation += 1
+        storeReady = false
         setStoreAccessStatus(previous => (previous === 'failed' ? 'failed' : 'idle'))
         return
       }
-
-      setStoreAccessError(null)
-      setStoreAccessStatus('pending')
-
-      const bootstrap = async () => {
-        try {
-          await bootstrapStoreContext()
-          setStoreAccessStatus('ready')
-        } catch (error) {
-          console.error('Store access resolution failed:', error)
-          setStoreAccessStatus('failed')
-          const message =
-            error instanceof Error && error.message
-              ? error.message
-              : 'Your Sedifex workspace is unavailable.'
-          setStoreAccessError(message)
-          if (!message.includes('trial or subscription has expired')) {
-            localStorage.removeItem('storeId')
-            localStorage.removeItem('workspaceSlug')
-          }
-        }
-      }
-
-      void bootstrap()
+      void bootstrap(nextUser.uid)
     })
-    return unsubscribe
+    return () => {
+      generation += 1
+      window.removeEventListener('sedifex:workspace-initialized', onWorkspaceInitialized)
+      unsubscribe()
+    }
   }, [])
 
   useSessionHeartbeat(user)
-  useOnboardingRedirect(user)
+  const onboardingRedirect = useOnboardingRedirect(user, storeAccessStatus === 'ready' && !isPublicRoute)
   useQueueMessageToasts()
 
   const appStyle: React.CSSProperties = { minHeight: '100dvh' }
@@ -172,6 +190,8 @@ export default function App() {
         </div>
       </main>
     )
+  } else if (onboardingRedirect !== 'idle') {
+    content = <main className="app" style={appStyle}><div className="app__card"><p role="status">Preparing your workspace…</p></div></main>
   } else if (!user && !isPublicRoute) {
     content = <AuthPage />
   } else {

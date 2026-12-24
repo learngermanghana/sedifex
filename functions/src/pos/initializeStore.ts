@@ -86,7 +86,11 @@ export const initializeStore = functions.https.onCall(async (data, context) => {
       updatedAt: now,
     }
 
-    tx.set(teamRef, baseTeamData, { merge: true })
+    tx.set(teamRef, {
+      ...baseTeamData,
+      // Only a newly created primary workspace enters sidebar onboarding.
+      ...(newOwnerTrial && !existingMember.exists ? { onboardingFlow: 'sidebar-pages', onboardingStatus: 'pending' } : {}),
+    }, { merge: true })
 
     if (teamAliasRef) {
       tx.set(teamAliasRef, baseTeamData, { merge: true })
