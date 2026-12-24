@@ -11,7 +11,7 @@ export function appointmentServiceKey(value: string) {
   return /^draft-/i.test(value) ? value.slice(6).trim() : value
 }
 
-export function appointmentPolicy(value: unknown, serviceId = '') {
+export function appointmentPolicy(value: unknown, serviceId = '', nativePaidSlots = false) {
   const raw = object(value)
   const overrides = object(raw.serviceOverrides)
   const serviceKey = appointmentServiceKey(serviceId)
@@ -21,18 +21,41 @@ export function appointmentPolicy(value: unknown, serviceId = '') {
   const a = {...raw, ...override}
   const start = minutes(a.start), end = minutes(a.end)
   return {
-    strict: raw.preventDoubleBooking === true,
-    enforce: raw.enforceWebsiteAvailability === true || raw.preventDoubleBooking === true,
+    strict: nativePaidSlots || raw.preventDoubleBooking === true,
+    enforce: nativePaidSlots || raw.enforceWebsiteAvailability === true || raw.preventDoubleBooking === true,
     days: Array.isArray(a.days) ? a.days.filter(d => Number.isInteger(d) && d >= 0 && d <= 6) as number[] : defaults.days,
     start: start >= 0 && end > start ? String(a.start) : defaults.start,
-    end: start >= 0 && end > start ? String(a.end) : defaults.end,
+    end: start >= 0 && end > start ? String(a.end) : nativePaidSlots ? '20:00' : defaults.end,
     duration: [15,30,45,60,90,120].includes(Number(a.duration)) ? Number(a.duration) : defaults.duration,
     windowDays: [7,14,30,60,90].includes(Number(a.windowDays)) ? Number(a.windowDays) : defaults.windowDays,
     blockedDates: Array.isArray(raw.blockedDates) ? raw.blockedDates.filter((v): v is string => typeof v === 'string' && validDate(v)).slice(0,366) : [],
     blockedTimes: Array.isArray(raw.blockedTimes) ? raw.blockedTimes.filter((v): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v)).slice(0,500) : [],
   }
 }
+export type PublicAppointmentMode = 'none' | 'legacy_optional' | 'legacy_slots' | 'live_slots'
+
+export function publicAppointmentMode(record: Obj, raw: Obj): PublicAppointmentMode {
+  const exempt = record.enrollmentMode === 'scheduled' || record.listingType === 'course'
+    || ['course_enrollment','tour_package','quote_request'].includes(String(record.serviceKind))
+    || ['register','request_quote'].includes(String(record.salesMode))
+  const legacy = record.requiresDateTime !== false || record.enrollmentMode === 'scheduled'
+  if (exempt) return legacy ? 'legacy_slots' : 'legacy_optional'
+  if (record.appointmentRequirement === 'none') return 'none'
+  // A legacy false was filled by Items even when the owner never chose a rule.
+  // New explicit item exceptions are preserved, as is a store-wide opt-out.
+  if (raw.defaultServiceAppointments === false) return record.appointmentRequirement === 'required' || legacy ? 'legacy_slots' : 'legacy_optional'
+  return 'live_slots'
+}
+
 type Policy = ReturnType<typeof appointmentPolicy>
+
+export function publicAppointmentPolicy(value: unknown, serviceId: string, mode: PublicAppointmentMode): Policy {
+  if (mode !== 'live_slots') return appointmentPolicy(value, serviceId)
+  // Native Sedifex Book can take payment immediately, so use the very same
+  // strictly rechecked slots in its picker and booking transaction.
+  return appointmentPolicy(value, serviceId, true)
+}
+
 export function appointmentTimes(policy: Policy, date: string, now: number, bookings: Obj[] = [], serviceId = '', overflow = false) {
   if (!validDate(date) || overflow || policy.blockedDates.includes(date) ||
     date > new Date(now+policy.windowDays*86400000).toISOString().slice(0,10) ||
@@ -43,7 +66,7 @@ export function appointmentTimes(policy: Policy, date: string, now: number, book
     if (['cancelled','canceled','deleted','rejected'].includes(status) || b.cancelledAt) return []
     // Unknown/manual services conservatively block every service. Existing event slots
     // are managed by their independent capacity counter, not appointment intervals.
-    if (b.slotId || b.slot_id || (b.serviceId && b.serviceId !== serviceId &&
+    if (b.slotId || b.slot_id || (b.serviceId && b.serviceId !== serviceId && b.serviceId !== serviceKey &&
       !(serviceKey && typeof b.serviceId === 'string' && appointmentServiceKey(b.serviceId) === serviceKey))) return []
     const start = minutes(b.bookingTime ?? b.time)
     if (start < 0) return []

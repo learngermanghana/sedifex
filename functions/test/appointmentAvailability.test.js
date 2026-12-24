@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict')
-const { appointmentPolicy, appointmentTimes, validDate, allowAvailabilityRead, cachedTimes, rememberTimes, invalidateAppointmentDay } = require('../lib/appointmentAvailability')
+const { appointmentPolicy, appointmentTimes, validDate, allowAvailabilityRead, cachedTimes, rememberTimes, invalidateAppointmentDay, publicAppointmentMode, publicAppointmentPolicy } = require('../lib/appointmentAvailability')
 const now = Date.parse('2026-12-15T08:00:00Z')
 const date = '2026-12-16'
 const defaults = appointmentPolicy(undefined)
@@ -30,3 +30,22 @@ for(let i=0;i<60;i++) assert.equal(allowAvailabilityRead('test-ip',now),true)
 assert.equal(allowAvailabilityRead('test-ip',now),false)
 assert.equal(allowAvailabilityRead('test-ip',now+60000),true)
 console.log('appointment availability policy, legacy defaults, overlaps, blocks, cache and throttling passed')
+
+const legacyFalse = {itemType:'service',requiresDateTime:false}
+const optOut = {defaultServiceAppointments:false}
+const configured = {days:[0,1,2,3,4,5,6],start:'10:00',end:'17:00'}
+assert.equal(publicAppointmentMode(legacyFalse,{}),'live_slots')
+assert.equal(publicAppointmentMode(legacyFalse,optOut),'legacy_optional')
+assert.equal(publicAppointmentMode({...legacyFalse,appointmentRequirement:'none'},configured),'none')
+assert.equal(publicAppointmentMode({...legacyFalse,appointmentRequirement:'required'},optOut),'legacy_slots')
+assert.equal(publicAppointmentMode({...legacyFalse,serviceKind:'quote_request'},configured),'legacy_optional')
+assert.equal(publicAppointmentMode({...legacyFalse,enrollmentMode:'scheduled'},configured),'legacy_slots')
+assert.equal(publicAppointmentMode({...legacyFalse,listingType:'course'},configured),'legacy_optional')
+const paidPolicy = publicAppointmentPolicy({},'a','live_slots')
+assert.equal(paidPolicy.start,'09:00')
+assert.equal(paidPolicy.end,'20:00')
+assert.equal(paidPolicy.strict,true)
+assert.equal(appointmentTimes(paidPolicy,date,now).at(-1),'19:30')
+assert.equal(appointmentTimes(publicAppointmentPolicy(configured,'a','live_slots'),date,now).at(-1),'16:30')
+assert.equal(appointmentTimes(publicAppointmentPolicy({...configured,serviceOverrides:{a:{start:'18:00',end:'19:00',duration:30}}},'a','live_slots'),date,now).at(-1),'18:30')
+assert(!appointmentTimes(policy,date,now,[{...existing[0],serviceId:'draft-a'}],'draft-draft-a').includes('10:00'))

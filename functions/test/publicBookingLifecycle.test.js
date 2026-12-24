@@ -12,7 +12,7 @@ const db = new MockFirestore({
   'products/scheduled-service': { ...directService, requiresDateTime: true },
   'products/linked-service': directService,
   'stores/store-a/integrationAvailabilitySlots/linked': { serviceId: 'linked-service', status: 'closed' },
-  'storeSettings/store-a': { websiteBuilder: { status: 'published', slug: 'sample-store', businessName: 'Sample Store' } },
+  'storeSettings/store-a': { websiteBuilder: { status: 'published', slug: 'sample-store', businessName: 'Sample Store' }, publicBooking:{availability:{defaultServiceAppointments:false}} },
   [slotPath]: { isPublic: true, status: 'open', price: 90, currency: 'GHS', capacity: 2, seatsBooked: 0, serviceName: 'Consultation' },
   'stores/store-a/integrationAvailabilitySlots/private': { isPublic: false, status: 'open', price: 90, currency: 'GHS' },
 })
@@ -232,7 +232,7 @@ async function run() {
   // Opt-in restrictions must not affect existing default workflows.
   const duplicateTime = await post({...scheduled,idempotencyKey:randomUUID(),customer:{name:'Legacy second',email:'legacy-second@example.test'},bookingDate:date,bookingTime:'10:30'},true)
   assert.equal(duplicateTime.status,200)
-  db.setRaw('storeSettings/store-a',{...db.getRaw('storeSettings/store-a'),publicBooking:{enabled:true,availability:{preventDoubleBooking:true,enforceWebsiteAvailability:true,blockedTimes:[date+'T12:00']}}})
+  db.setRaw('storeSettings/store-a',{...db.getRaw('storeSettings/store-a'),publicBooking:{enabled:true,availability:{defaultServiceAppointments:false,preventDoubleBooking:true,enforceWebsiteAvailability:true,blockedTimes:[date+'T12:00']}}})
   const availability = {}
   await v1IntegrationBookings({method:'GET',query:{publicAppointments:'1',storeId,serviceId:'scheduled-service',date},ip:'203.0.113.2',get:()=>''},{
     set(){},status(code){availability.status=code;return this},json(data){availability.data=data}
@@ -251,6 +251,7 @@ async function run() {
   db.setRaw('storeSettings/store-a', { ...db.getRaw('storeSettings/store-a'), publicBooking: {
     enabled: true, availability: {
       preventDoubleBooking: true,
+      defaultServiceAppointments: false,
       serviceOverrides: {
         [prefixedId]: { start: '14:00', end: '16:00', duration: 30 },
         'prefix-appointment': { start: '08:00', end: '10:00', duration: 60 },
@@ -291,6 +292,50 @@ async function run() {
   assert.equal(stale.data.error, 'appointment-unavailable')
   assert.deepEqual((await getTimes(prefixedId)).data.times, ['15:30'])
   assert.equal(db.getRaw(slotPath).seatsBooked, 2)
+
+  const currentStore = db.getRaw('storeSettings/store-a')
+  const product = db.getRaw('products/direct')
+  db.setRaw('storeSettings/store-a',{...currentStore,publicBooking:{enabled:true,availability:{}}})
+  delete process.env.SEDIFEX_BOOK_DEFAULT_APPOINTMENTS_ENABLED
+  const priorForm = await post({...direct,idempotencyKey:randomUUID(),customer:{name:'Before rollout',email:'before-rollout@example.test'}},true)
+  assert.equal(priorForm.status,200,'merging the backend alone leaves old public booking requests working')
+  assert.equal(priorForm.data.paymentInitializationStatus,'initialized')
+  process.env.SEDIFEX_BOOK_DEFAULT_APPOINTMENTS_ENABLED = 'true'
+  const beforePayment = attempts.length
+  async function getNativeTimes() {
+    const out = {}
+    await v1IntegrationBookings({method:'GET',query:{publicAppointments:'1',sedifexBook:'1',storeId,serviceId:'direct',date},
+      ip:'203.0.113.7',get:()=>''},{set(){},status(code){out.status=code;return this},json(data){out.data=data}})
+    return out
+  }
+  const times = await getNativeTimes()
+  assert.equal(times.status,200)
+  assert.equal(times.data.times[0],'09:00')
+  assert.equal(times.data.times.at(-1),'19:30')
+  assert.equal((await getTimes('direct')).data.times.at(-1),'16:30','legacy availability endpoint is unchanged')
+  const late = {...direct,idempotencyKey:randomUUID(),customer:{name:'Late booking',email:'late@example.test'},bookingDate:date,bookingTime:'19:30',status:'confirmed',paymentStatus:'paid'}
+  assert.equal((await post({...late,bookingTime:'20:00'},true)).status,400)
+  assert.equal((await post({...late,bookingTime:''},true)).status,400)
+  const booked = await post(late,true)
+  assert.equal(booked.status,200)
+  assert.equal(booked.data.paymentInitializationStatus,'initialized')
+  assert.equal(attempts.length,beforePayment+1)
+  const row = db.getRaw('stores/store-a/integrationBookings/'+booked.data.bookingId)
+  assert.equal(row.bookingStatus,'pending_approval')
+  assert.equal(row.paymentStatus,'pending')
+  assert.equal(row.confirmedAt,null)
+  assert.equal(row.bookingTime,'19:30')
+  assert.equal((await post(late,true)).data.reference,booked.data.reference)
+  assert.equal(attempts.length,beforePayment+1)
+  assert(!(await getNativeTimes()).data.times.includes('19:30'))
+  assert.equal((await post({...late,idempotencyKey:randomUUID(),customer:{name:'Competing',email:'competing@example.test'}},true)).status,409)
+  assert.equal(attempts.length,beforePayment+1)
+  db.setRaw('products/direct',{...product,appointmentRequirement:'none'})
+  const noDate = await post({...direct,idempotencyKey:randomUUID(),customer:{name:'Opt out',email:'opt-out@example.test'}},true)
+  assert.equal(noDate.status,200)
+  assert.equal(noDate.data.paymentInitializationStatus,'initialized')
+  assert.equal((await post({...late,idempotencyKey:randomUUID()},true)).status,400)
+
 }
 run().then(() => console.log('public booking, duplicate prevention and recovery passed')).catch(error => {
   console.error(error)
