@@ -123,7 +123,8 @@ async function calculate(db: Firestore, tx: Transaction | undefined, uid: string
   const before = {name, price, currency, ...projections(d)}
   const after = {name:nextName, price:nextPrice, currency, ...projections({...d, ...money})}
   const fingerprint = hash([uid,storeId,serviceId, args.name ?? null,args.price ?? null,
-    snap.updateTime?.toMillis() ?? d.updatedAt ?? null, listing.updateTime?.toMillis() ?? display.updatedAt ?? null, publicId, before, after, patch, listingPatch])
+    snap.updateTime ? [snap.updateTime.seconds, snap.updateTime.nanoseconds] : d.updatedAt ?? null,
+    listing.updateTime ? [listing.updateTime.seconds, listing.updateTime.nanoseconds] : display.updatedAt ?? null, publicId, before, after, patch, listingPatch])
   return { ref, listingRef: listing.exists ? listingRef : null, patch, listingPatch, before, after, fingerprint }
 }
 export async function executeServiceDetailTool(db: Firestore, name: string, args: Row, uid?: string): Promise<Row> {
