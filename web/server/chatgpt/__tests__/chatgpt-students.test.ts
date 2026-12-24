@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Timestamp } from 'firebase-admin/firestore'
-import { memoryDb } from './memory-db'
-import mcp from '../chatgpt-mcp'
+import { memoryDb } from './memory-db.js'
+import mcp from '../chatgpt-mcp.js'
 
 const { session, holder } = vi.hoisted(() => ({
   session: { uid: 'owner', scope: 'students:write' }, holder: { db: null as unknown },
