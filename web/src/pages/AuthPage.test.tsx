@@ -18,7 +18,7 @@ beforeEach(() => {
   state.create.mockResolvedValue({ user }); state.login.mockResolvedValue({ user }); state.popup.mockResolvedValue({ user })
   state.initialize.mockResolvedValue({ storeId: 'owner' }); state.resolve.mockResolvedValue({ storeId: 'owner', role: 'owner' })
 })
-function mount() { render(<MemoryRouter><AuthPage /></MemoryRouter>) }
+function mount() { render(<MemoryRouter initialEntries={['/?auth=login']}><AuthPage /></MemoryRouter>) }
 it('creates an account with only personal credentials and preserves verification', async () => {
   const initialized = vi.fn()
   window.addEventListener('sedifex:workspace-initialized', initialized, { once: true })
