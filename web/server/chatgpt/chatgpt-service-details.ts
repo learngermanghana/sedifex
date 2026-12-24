@@ -163,5 +163,13 @@ export async function executeServiceDetailTool(db: Firestore, name: string, args
     tx.create(request,{uid,storeId,fingerprint:requestFingerprint,result:outcome,createdAt:timestamp})
     return outcome
   })
-  return result
+  const saved = (await db.collection('products').doc(serviceId).get()).data() || {}
+  const after = result.after as Row
+  const matches = saved.storeId === storeId && saved.itemType === 'service' &&
+    saved.name === after.name && saved.price === after.price && saved.currency === after.currency &&
+    (saved.priceGhs ?? null) === after.priceGhs && (saved.priceUsd ?? null) === after.priceUsd
+  return { ...result, saved: matches, ...(matches ? {} : {
+    publicProjectionSaved: false,
+    message: 'The current service no longer matches this saved revision. Review it again before acting.',
+  }) }
 }
