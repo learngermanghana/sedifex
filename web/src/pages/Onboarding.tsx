@@ -17,13 +17,13 @@ const guaranteed = ['settlement', 'design-studio']
 const groups: ReadonlyArray<[string, string[]]> = [
   ['Daily work', ['products', 'customers', 'sell', 'bookings', 'events', 'upcoming-events', 'reports']],
   ['Documents & money', ['quick-pay', 'invoices', 'receipts', 'expenses', 'donor-management', 'funds-ledger']],
-  ['More tools', ['integrations', 'automations', 'blog', 'media-library', 'bulk-email', 'students', 'student-registration', 'volunteers', 'support-requests']],
+  ['More tools', ['integrations', 'blog', 'bulk-email', 'students', 'student-registration', 'volunteers', 'support-requests']],
 ]
 
 const unique = (values: string[]) => [...new Set(values)]
 const defaults = (industry: Industry) => unique([...required, ...INDUSTRY_ENABLED_MODULE_PRESETS[industry]])
 const pickerPage = (id: string, industry: Industry) => NAV_ITEMS.find(item => item.id === id
-  && !item.hideFromPrimaryNav && (!item.industries || item.industries.includes(industry)))
+  && groups.some(([, ids]) => ids.includes(id)) && !item.hideFromPrimaryNav && (!item.industries || item.industries.includes(industry)))
 
 function WorkspacePlayground({ uid, storeId, preferences, updatePreferences }: {
   uid: string; storeId: string; preferences: StorePreferences
