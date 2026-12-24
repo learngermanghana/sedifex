@@ -46,6 +46,36 @@ Copy [`examples/sedifex-book.mjs`](examples/sedifex-book.mjs) into the website a
 
 After rendering `catalog.services` on your own site, call `book.getAppointmentTimes(selection.serviceId, selectedDate)` only for a `live-appointment` selection. Render an empty list as empty. With rapid selection changes, abort the previous fetch or ignore its response. This availability snapshot does not preselect a slot in hosted Book; customers review and select again there. The existing endpoint can cache times for up to 60 seconds. Avoid polling or hard-coded fallback time lists.
 
+## Live appointments inside an existing custom booking form
+
+Use this option only for direct appointment services. Scheduled event slots keep their existing capacity and checkout integration. Quotes and preferred-time inquiries stay labelled as requests, never confirmed appointments.
+
+**On date selection**, request `GET /v1IntegrationBookings?publicAppointments=1&storeId=YOUR_STORE_ID&serviceId=EXACT_SERVICE_ID&date=YYYY-MM-DD`. Use the selected service's exact Sedifex ID, not its display name. Render only the returned `times` in **Africa/Accra (Ghana time, UTC)**. If no times are returned, disable appointment submission and show “No available times.” Do not show preferred-time placeholders as live availability. Abort superseded requests or ignore their responses; do not poll.
+
+- **A service publicly bookable on Sedifex Book:** The existing public browser module can call the endpoint without a key.
+- **A service not listed on Sedifex Book:** Call your own same-origin website backend. Configure its exact store ID and **that store's Website API key** in server environment variables only. The backend sends the key in `x-api-key`. Never put it in client code, frontend environment variables, a URL, or a browser response. The authenticated endpoint accepts eligible same-store direct services even when they aren't listed on Sedifex Book. It does not make draft, disabled, archived, cross-store or scheduled-slot services eligible. Only enable the proxy for services your website already sells; the website itself should check service eligibility and rate-limit access rather than proxy arbitrary requests.
+- **Cache:** Don't poll. For date changes and conflict recovery, use a fresh read rather than a local cached copy. This server adapter uses no-store; return `Cache-Control: private, no-store` from your own availability route. Any optional intermediary cache must live at most 60 seconds. Sedifex itself can retain a read for up to 60 seconds, so refresh is not a reservation.
+
+Use [the server-only appointment adapter](examples/sedifex-website-appointments.server.mjs) from your existing backend routes. On submit, send the exact `serviceId`, `bookingDate`, and `bookingTime` through the existing website integration `POST /v1IntegrationBookings?storeId=YOUR_STORE_ID`. Preserve existing server-side pricing, checkout routing, and validated customer fields. Do not forward client overrides of those fields or the workspace. Keep one idempotency key across retries when the outcome is uncertain; issue a new key for the genuinely new selection.
+
+```js
+// Inside the existing SERVER booking handler only (not a browser import).
+import { createWebsiteAppointments } from './sedifex-website-appointments.server.mjs'
+const appointments = createWebsiteAppointments()
+// GET: validate that serviceId is offered on this site before querying.
+const availability = await appointments.getAppointmentTimes(serviceId, selectedDate)
+// POST: trustedBookingPayload comes from your existing validation and pricing logic.
+const result = await appointments.submitAppointment(
+  { serviceId, bookingDate: selectedDate, bookingTime: selectedTime, idempotencyKey },
+  trustedBookingPayload,
+)
+// Your existing handler maps results to sanitized client output and handles safe checkout links.
+```
+
+If Sedifex replies **HTTP 409 `appointment-unavailable`**, return HTTP 409 to your form, clear the time, show “That time is no longer available,” and let the customer reselect. The adapter refreshes once and removes the rejected time from that response even if upstream caching still included it. Do not resubmit or replace the selection automatically. Other failures stay failures, not confirmation.
+
+In Sedifex **Bookings → Settings**, enable **Apply availability to connected website bookings** to make the existing authenticated POST enforce the selected hours. Enable **Prevent overlapping online bookings for the same service** when the business needs the transaction to reject competing reservations. Without enforcement, displaying live times does not make an authenticated website POST reject times outside those hours. Without overlap protection, hours validation alone does not reserve a timeslot. Save and verify those choices per workspace before adopting the live flow.
+
 Existing integrations with a server API key can keep using the [custom booking and checkout guide](client-website-service-booking-checkout-guide.md). For that path, the store's **Apply availability to connected website bookings** setting can reject an invalid submitted time, but does not replace a static time picker. See the API guide before building a fully custom booking submission. The example above deliberately has no custom POST, redirects, credentials, or customer form.
 
-Run the offline fixtures with `node --test docs/examples/sedifex-book.test.mjs`. Before a site opts in, verify one actual public catalog and an example future appointment date without booking. Do not test real checkout without the workspace owner's go-ahead.
+Run the offline fixtures with `node --test docs/examples/sedifex-book.test.mjs docs/examples/sedifex-website-appointments.test.mjs`. Before a site opts in, verify one actual public catalog and an example future appointment date without booking. Do not test real checkout without the workspace owner's go-ahead.
