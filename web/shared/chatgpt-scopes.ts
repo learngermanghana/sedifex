@@ -7,6 +7,7 @@ export const scopeDescriptions = {
   'merchant-bookings:read': 'View appointments and customer contact details for stores you own or are assigned to as staff.',
   'owner-bookings:create': 'Create approved pending appointments for customers in stores you own, without sending notifications or collecting payments.',
   'merchant-bookings:write': 'Confirm, complete, cancel and reschedule approved store appointments; staff may only change their own or unassigned appointments.',
+  'merchant-bookings:delete': 'Permanently delete a pending unpaid booking in your own store after you review and confirm it.',
   'reminders:write': 'Send standard booking email reminders to saved customer addresses after your approval.',
   'customer-balances:read': 'Read the recorded Customers balance for a store you own. Does not change balances or verify payments.',
   'payments:read': 'View store booking payment links and prepare a manual refund handoff. Does not charge or refund customers.',

@@ -7,6 +7,8 @@ if (!endpoint || !/^https:\/\//.test(endpoint)) {
   process.exit(2)
 }
 const expected = {
+  preview_store_booking_deletion: { scope: 'merchant-bookings:read', required: ['storeId', 'bookingId'], readOnly: true },
+  delete_store_booking: { scope: 'merchant-bookings:delete', required: ['storeId', 'bookingId', 'previewRevision', 'previewAtMs', 'requestId', 'confirmed'], destructive: true },
   create_product: { scope: 'inventory:write', required: ['storeId', 'name', 'price', 'currency', 'requestId', 'confirmed'] },
   create_service: { scope: 'services:write', required: ['storeId', 'name', 'price', 'durationMinutes', 'requestId', 'confirmed'] },
   preview_service_publication: { scope: 'services:read', required: ['storeId', 'serviceId', 'website', 'sedifexBook'], readOnly: true },
@@ -37,6 +39,9 @@ try {
     if (contract.readOnly && tool.annotations?.readOnlyHint !== true) {
       failures.push(name + ': must advertise read-only preview behavior')
     }
+    if (contract.destructive && (tool.annotations?.readOnlyHint !== false || tool.annotations?.destructiveHint !== true)) {
+      failures.push(name + ': must advertise destructive behavior')
+    }
     if (!contract.readOnly && (tool.inputSchema?.properties?.confirmed?.type !== 'boolean' ||
         !tool.inputSchema?.properties?.confirmed?.enum?.includes(true))) {
       failures.push(name + ': must declare confirmed: true')
@@ -46,8 +51,8 @@ try {
     console.error('Deployed MCP contract is out of date:\n- ' + failures.join('\n- '))
     process.exitCode = 1
   } else {
-    console.log('Deployed MCP contract OK: product, service and blog tool scopes and approval requirements are present.')
-    console.log('Next: refresh/rescan the Sedifex plugin tools and reconnect with inventory:write, services:write, services:publish and blog:write.')
+    console.log('Deployed MCP contract OK: tool scopes, destructive behavior and approval requirements are present.')
+    console.log('Next: refresh/rescan the Sedifex plugin tools and reconnect with the required scopes (including merchant-bookings:delete for booking deletion).')
   }
 } catch (error) {
   console.error('Unable to check deployed MCP contract:', error.message)
