@@ -24,6 +24,7 @@ import CloseDay from './pages/CloseDay'
 import Customers from './pages/Customers'
 import CustomerCRM from './pages/CustomerCRM'
 import Students from './pages/Students'
+import StudentIdCard from './pages/StudentIdCard'
 import Bookings from './pages/Bookings'
 import EventPlanningRoute from './pages/EventPlanningRoute'
 import EventWorkspace from './pages/EventWorkspace'
@@ -166,6 +167,7 @@ const router = createBrowserRouter(isBookingHost ? [
       { path: 'customers/manage', element: <Customers /> },
       { path: 'customers/:customerId', element: <CustomerCRM /> },
       { path: 'students', element: <Students /> },
+      { path: 'students/:studentId/id-card', element: <StudentIdCard /> },
       { path: 'bookings', element: <Bookings /> },
       { path: 'event-planning', element: <EventStudioHome /> },
       { path: 'event-planning/classic', element: <EventPlanningRoute /> },

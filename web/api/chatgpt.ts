@@ -8,6 +8,7 @@ import metadata from '../server/chatgpt/chatgpt-oauth-metadata.js'
 import resource from '../server/chatgpt/chatgpt-oauth-resource.js'
 import revoke from '../server/chatgpt/chatgpt-oauth-revoke.js'
 import token from '../server/chatgpt/chatgpt-oauth-token.js'
+import privateStudentCard from '../server/students/private-student-card.js'
 
 // Single Vercel serverless function. Public paths are rewritten here so the
 // Hobby deployment stays below its 12-function limit without changing APIs.
@@ -21,6 +22,7 @@ const handlers: Record<string, (req: VercelRequest, res: VercelResponse) => unkn
   'oauth-resource': resource,
   'oauth-token': token,
   'oauth-revoke': revoke,
+  'private-student-card': privateStudentCard,
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {

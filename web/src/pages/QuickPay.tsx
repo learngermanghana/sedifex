@@ -139,6 +139,31 @@ export function PaymentLinkForm({ storeId, catalog, generate = generateLink }: {
   </section>
 }
 
+function ReusableStorePaymentLink({ storeId }: { storeId: string }) {
+  const url = 'https://pay.sedifex.com/s/' + encodeURIComponent(storeId) + '?mode=store'
+  const linkInput = useRef<HTMLInputElement>(null)
+  const [status, setStatus] = useState('')
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url)
+      setStatus('Store payment link copied.')
+    } catch {
+      linkInput.current?.focus()
+      linkInput.current?.select()
+      setStatus('Link selected. Copy it to share.')
+    }
+  }
+  return <section className="merchant-payment-link" aria-label="Store payment link">
+    <h3>Share your store payment link</h3>
+    <div className="merchant-payment-link__form">
+      <p>Customers can choose an item or service and pay securely. No booking is needed to share this link.</p>
+      <label>Store payment link<input ref={linkInput} value={url} readOnly /></label>
+      <button className="button button--primary" type="button" onClick={copy}>Copy store payment link</button>
+      <span role="status">{status}</span>
+    </div>
+  </section>
+}
+
 function WorkspacePaymentLinks({ storeId }: { storeId: string }) {
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [error, setError] = useState('')
@@ -160,7 +185,7 @@ export default function QuickPay() {
 
   return <PageSection title="Payments" subtitle="Create a link and let your client pay securely through Paystack.">
     <PaymentNavigation ownerTools={ownerTools} />
-    {storeId ? <WorkspacePaymentLinks key={storeId} storeId={storeId} /> :
+    {storeId ? (import.meta.env.VITE_SEDIFEX_MERCHANT_PAYMENT_LINKS_ENABLED === 'true'\n      ? <WorkspacePaymentLinks key={storeId} storeId={storeId} />\n      : <ReusableStorePaymentLink key={storeId} storeId={storeId} />) :
       <p role="status">{isLoading ? 'Loading workspace…' : 'Select a workspace to create a payment link.'}</p>}
     {ownerTools ? <p className="merchant-payment-link__history"><Link to="/reports/settlement">View payment history in Reports</Link></p> : null}
   </PageSection>
