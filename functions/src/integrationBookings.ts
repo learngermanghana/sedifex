@@ -426,7 +426,11 @@ export function publicBookService(id: string, record: Record<string, unknown>, s
   const quoteRequired = record.salesMode === 'request_quote' || record.serviceKind === 'quote_request'
   const price = quoteRequired ? 0 : Math.round((minor != null ? toNumber(minor, -100) / 100 : toNumber(record.price ?? record.sellingPrice ?? record.salePrice ?? record.amount ?? record.fee, -1)) * 100) / 100
   if (!name || price < 0 || !['GHS', 'USD'].includes(currency)) return null
-  const appointmentMode = publicAppointmentMode(record, availability)
+  // Back end is deployed by the main-branch merge before the web release.
+  // Keep old public booking pages compatible until rollout is explicitly enabled.
+  const appointmentMode = process.env.SEDIFEX_BOOK_DEFAULT_APPOINTMENTS_ENABLED === 'true'
+    ? publicAppointmentMode(record, availability)
+    : record.requiresDateTime !== false || record.enrollmentMode === 'scheduled' ? 'legacy_slots' : 'legacy_optional'
   return { id, name, description: clean(record.description, 1200), price, currency,
     startAt: null, date: '', time: '', location: clean(record.location, 180), direct: true as const,
     quoteRequired,

@@ -295,8 +295,13 @@ async function run() {
 
   const currentStore = db.getRaw('storeSettings/store-a')
   const product = db.getRaw('products/direct')
-  const beforePayment = attempts.length
   db.setRaw('storeSettings/store-a',{...currentStore,publicBooking:{enabled:true,availability:{}}})
+  delete process.env.SEDIFEX_BOOK_DEFAULT_APPOINTMENTS_ENABLED
+  const priorForm = await post({...direct,idempotencyKey:randomUUID(),customer:{name:'Before rollout',email:'before-rollout@example.test'}},true)
+  assert.equal(priorForm.status,200,'merging the backend alone leaves old public booking requests working')
+  assert.equal(priorForm.data.paymentInitializationStatus,'initialized')
+  process.env.SEDIFEX_BOOK_DEFAULT_APPOINTMENTS_ENABLED = 'true'
+  const beforePayment = attempts.length
   async function getNativeTimes() {
     const out = {}
     await v1IntegrationBookings({method:'GET',query:{publicAppointments:'1',sedifexBook:'1',storeId,serviceId:'direct',date},
