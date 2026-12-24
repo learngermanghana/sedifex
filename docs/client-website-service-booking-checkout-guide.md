@@ -1,6 +1,6 @@
 # Client Website Service Booking + Checkout Guide
 
-**Starting a new website?** Prefer [Standard Sedifex booking for websites](standard-website-booking.md): hosted Sedifex Book handles the final booking and payment with no integration key, and the optional read-only bridge previews the same public availability. This guide below is for existing or fully custom server integrations. A server key and a booking POST on their own do not make a fixed time picker live.
+**Starting a new website?** Prefer [Standard Sedifex booking for websites](standard-website-booking.md): hosted Sedifex Book handles the final booking and payment with no integration key, and the optional read-only bridge previews the same public availability. This guide below is for existing or fully custom server integrations. A server key and a booking POST on their own do not make a fixed time picker live. To connect date selection and handle a rejected slot safely in a custom form, follow the [custom live appointments section](standard-website-booking.md#live-appointments-inside-an-existing-custom-booking-form).
 
 Use this guide when a store website sells services and wants Sedifex to handle the booking record, customer record, checkout payment, payment verification, and optional Google Sheet sync.
 
