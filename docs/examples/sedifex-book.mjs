@@ -30,7 +30,7 @@ export function createSedifexBook({ storeId, fetch: request = globalThis.fetch }
     const url = new URL(ENDPOINT)
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value)
     let res
-    try { res = await request(url, { method: 'GET', signal, credentials: 'omit' }) }
+    try { res = await request(url, { method: 'GET', signal, credentials: 'omit', cache: 'no-store', redirect: 'error' }) }
     catch (error) {
       if (signal?.aborted || error?.name === 'AbortError') throw error
       throw new SedifexBookingError('unavailable', 'Sedifex availability could not be checked.')
