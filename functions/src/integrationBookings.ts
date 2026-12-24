@@ -895,7 +895,12 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
     const gated = Boolean(paymentVisibilitySettings &&
       asObject(paymentVisibilitySettings.get('publicBooking')).paidOnlineBookingsOnly === true &&
       attributes.quoteRequired !== true)
-    if (gated && (submittedDepositAmount > 0 || ['deposit', 'partial', 'deposit_only', 'part_payment'].includes(paymentOption.toLowerCase()))) {
+    // Some established integrations repeat the full amount in depositAmount.
+    // Normalize that historical shape without permitting an actual partial charge.
+    const partialMode = [paymentOption, paymentCollectionMode].some(value => /(^|_)(deposit|partial|installment|part_payment)($|_)/i.test(value))
+    const listedTotal = toNumber(attributes.listedAmount, paymentAmount)
+    if (gated && (partialMode || Math.round(listedTotal * 100) !== Math.round(paymentAmount * 100)
+      || (submittedDepositAmount > 0 && Math.round(submittedDepositAmount * 100) !== Math.round(paymentAmount * 100)))) {
       res.status(400).json({ error: 'full-online-payment-required', message: 'This store requires the full service price during online booking.' })
       return
     }

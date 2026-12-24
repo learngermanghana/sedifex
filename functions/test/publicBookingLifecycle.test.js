@@ -345,8 +345,11 @@ async function run() {
   assert.equal(gatedNative.data.requiresPaymentBeforeBooking,true)
   const websiteBody = {serviceId:'direct',serviceName:'Direct consultation',paymentAmount:90,bookingDate:date,bookingTime:'11:00',
     idempotencyKey:randomUUID(),customer:{name:'Paid-only website',email:'paid-website@example.test'},
-    paymentMethod:'cash',paymentStatus:'paid',status:'confirmed',initializePayment:false}
+    paymentMethod:'cash',paymentStatus:'paid',status:'confirmed',initializePayment:false,depositAmount:90}
   assert.equal((await post({...websiteBody,idempotencyKey:undefined},false,true)).status,400)
+  assert.equal((await post({...websiteBody,depositAmount:30},false,true)).data.error,'full-online-payment-required')
+  assert.equal((await post({...websiteBody,paymentOption:'deposit'},false,true)).data.error,'full-online-payment-required')
+  assert.equal((await post({...websiteBody,attributes:{listedAmount:120}},false,true)).data.error,'full-online-payment-required')
   const gatedWebsite = await post(websiteBody,false,true)
   assert.equal(gatedWebsite.status,200)
   assert.equal(gatedWebsite.data.requiresPaymentBeforeBooking,true)
@@ -355,6 +358,7 @@ async function run() {
   assert.equal(held.bookingStatus,'pending_approval')
   assert.equal(held.paymentStatus,'pending')
   assert.equal(held.paymentMethod,'paystack')
+  assert.equal(held.depositAmount,0)
   assert.equal(db.getRaw('integrationBookings/'+gatedWebsite.data.bookingId).requireVerifiedOnlinePayment,true)
   const competing = {...websiteBody,idempotencyKey:randomUUID(),customer:{name:'Another buyer',email:'paid-website-2@example.test'}}
   assert.equal((await post(competing,false,true)).status,409)
