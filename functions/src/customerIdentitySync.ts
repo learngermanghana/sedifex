@@ -1,3 +1,4 @@
+import { isSilentOwnerBooking } from './chatgptOwnerBookingPolicy'
 import * as functions from 'firebase-functions/v1'
 import { admin, defaultDb } from './firestore'
 import { upsertStoreCustomerIdentity } from './customerUpsert'
@@ -118,6 +119,8 @@ async function linkDocument(change: FirestoreChange, input: {
 }) {
   if (!change.after.exists) return null
   const data = change.after.data() as RecordMap
+  if (input.sourceTag === 'booking' && await isSilentOwnerBooking(input.storeId, change.after.id, data,
+    change.before.exists ? change.before.data() as RecordMap : {})) return null
   const resolved = await resolveCustomerId({ ...input, data })
   if (!resolved?.customerId) return null
 

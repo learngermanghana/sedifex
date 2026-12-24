@@ -4,6 +4,7 @@ export const scopeDescriptions = {
   'sales:read': 'Summarize recorded store sales.',
   'sales:write': 'Record approved offline sales and update stock for stores you own or are assigned to as staff.',
   'merchant-bookings:read': 'View appointments and customer contact details for stores you own or are assigned to as staff.',
+  'owner-bookings:create': 'Create approved pending appointments for customers in stores you own, without sending notifications or collecting payments.',
   'merchant-bookings:write': 'Confirm, complete, cancel and reschedule approved store appointments; staff may only change their own or unassigned appointments.',
   'reminders:write': 'Send standard booking email reminders to saved customer addresses after your approval.',
   'customer-balances:read': 'Read the recorded Customers balance for a store you own. Does not change balances or verify payments.',

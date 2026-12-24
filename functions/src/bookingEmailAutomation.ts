@@ -1,3 +1,4 @@
+import { isSilentOwnerBooking } from './chatgptOwnerBookingPolicy'
 import { releaseCancelledBookingCapacity } from './bookingCapacity'
 import { getOrCreateBookingPaymentLink } from './bookingPaymentLinks'
 import { bookingReminderPortal } from './bookingReminderPortal'
@@ -404,6 +405,8 @@ async function handleBookingEmailTransitions(
     return
   }
 
+  if (await isSilentOwnerBooking(storeId, bookingId, after, before)) return
+
   const isCreate = !Object.keys(before).length
   const beforeBookingStatus = bookingStatus(before)
   const afterBookingStatus = bookingStatus(after)
@@ -524,6 +527,7 @@ async function runReminderForBooking(storeId: string, bookingId: string, data: R
   const latest = await defaultDb.collection('stores').doc(storeId).collection('integrationBookings').doc(bookingId).get()
   if (!latest.exists) return false
   data = latest.data() as RecordMap
+  if (await isSilentOwnerBooking(storeId, bookingId, data)) return false
   const status = bookingStatus(data)
   if (!['confirmed', 'rescheduled'].includes(status)) return false
   const appointmentDate = bookingDate(data)

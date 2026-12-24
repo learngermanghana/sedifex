@@ -1,3 +1,4 @@
+import { isSilentOwnerBooking } from './chatgptOwnerBookingPolicy'
 import * as functions from 'firebase-functions/v1'
 import { admin, defaultDb } from './firestore'
 import { queueBrandedNotification } from './notifications'
@@ -316,7 +317,7 @@ export async function queueUnpaidBookingEmails(storeId: string, bookingId: strin
   }
 
   const current = await loadStoreScopedBooking(storeId, bookingId)
-  if (!current || !isUnpaidBooking(current)) return false
+  if (!current || !isUnpaidBooking(current) || await isSilentOwnerBooking(storeId, bookingId, current, data)) return false
   const customer = customerFromBooking(current)
   const details = notificationData(bookingId, current)
   if (customer.email) {
