@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react'
 
-type ToastTone = 'info' | 'success' | 'error'
+type ToastTone = 'info' | 'success' | 'error' | 'warning'
 
 interface ToastOptions {
   message: string

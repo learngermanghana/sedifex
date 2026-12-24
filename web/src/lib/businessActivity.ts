@@ -147,7 +147,7 @@ function buildRow(id: string, data: Record<string, unknown>, type: BusinessActiv
   const paymentStatus = asText(data.paymentStatus ?? data.payment_status ?? payment.status ?? data.status, type === 'cash' ? 'pending_cash' : type === 'pos' ? 'completed' : 'pending')
   const orderStatus = asText(data.orderStatus ?? data.order_status ?? data.bookingStatus ?? data.status, type === 'pos' ? 'completed' : 'pending')
   const customer = baseCustomer(data)
-  const storeOnly = type === 'cash' || isStoreOnlyCashRecord({ ...data, collectionName: type === 'cash' ? 'cashOrders' : '' })
+  const storeOnly = type === 'cash' || isStoreOnlyCashRecord({ ...data, collectionName: '' })
   const settlementScope: SettlementScope = type === 'pos' ? 'pos' : storeOnly ? 'store_only' : 'sedifex_settlement'
   const itemName = asText(
     data.itemName ?? data.productName ?? data.serviceName ?? item.name ?? item.itemName ?? item.productName ?? item.serviceName ?? metadata.itemName ?? metadata.manualPaymentName,

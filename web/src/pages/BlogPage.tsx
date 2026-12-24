@@ -3,6 +3,7 @@ import SafeFirebaseImage from '../components/SafeFirebaseImage'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import './BlogPage.css'
 import {
+  Timestamp,
   addDoc,
   collection,
   deleteDoc,
@@ -213,11 +214,11 @@ export default function BlogPage() {
           canonicalUrl: typeof data.canonicalUrl === 'string' ? data.canonicalUrl : null,
           ogImage: typeof data.ogImage === 'string' ? data.ogImage : null,
           tags: Array.isArray(data.tags) ? data.tags.filter((item): item is string => typeof item === 'string') : [],
-          publishAt: typeof data.publishAt?.toDate === 'function' ? data.publishAt.toDate().toISOString().slice(0, 16) : null,
+          publishAt: data.publishAt instanceof Timestamp ? data.publishAt.toDate().toISOString().slice(0, 16) : null,
           linkUrl: typeof data.linkUrl === 'string' ? data.linkUrl : null,
           imageUrl: typeof data.imageUrl === 'string' ? data.imageUrl : typeof data.ogImage === 'string' ? data.ogImage : null,
           status: data.status === 'published' || data.status === 'scheduled' || data.status === 'archived' ? data.status : 'draft',
-          updatedAt: typeof data.updatedAt?.toDate === 'function' ? data.updatedAt.toDate().toLocaleString() : null,
+          updatedAt: data.updatedAt instanceof Timestamp ? data.updatedAt.toDate().toLocaleString() : null,
         }
       }),
     )

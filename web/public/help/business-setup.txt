@@ -12,10 +12,12 @@ Your business
 
 First task and ready screen
 Choose the recommended first task or Explore the dashboard. Continue to the ready screen, then open that task. Travel opens a Service draft; School opens a Course draft. Review and save the item yourself. Setup does not publish your business publicly.
-Finish later saves your draft and opens the dashboard. Your initial onboarding ends here. No further profile setup prompt appears on Dashboard or Account. You can update your business profile at any time from Account.
+Finish later saves your draft and opens the dashboard. Your initial onboarding ends here, and no profile reminder appears on Dashboard or Account. You can update your business profile anytime in Account.
 
 Profile details after signup
-Enter your business name during initial onboarding. Contact and location details are optional and may be entered then or updated later under Account → Business details. There is no recurring dashboard or account profile checklist. You can add products, services, bank details and website integrations independently.
+The dashboard does not show an additional profile setup checklist. Products, services, payouts and website integration are separate tools you can use whenever needed.
+1. Add your business name when signing up or during the first onboarding step.
+2. You can add optional contact and location information then, or edit it later in Account → Business details.
 
 Useful pages
 Account: https://sedifex.com/account?section=workspace

@@ -517,7 +517,7 @@ function ClientBriefModal({ event, onClose, onSave }: {
 }
 
 function BriefSummary({ brief }: { brief: ClientBrief }) {
-  const details: Array<[string, string]> = [
+  const details = ([
     ['Main requirements', brief.requirements],
     ['Theme / colours', brief.themeColours],
     ['Venue requirements', brief.venueRequirements],
@@ -528,7 +528,7 @@ function BriefSummary({ brief }: { brief: ClientBrief }) {
     ['Transport', brief.transport],
     ['Accommodation', brief.accommodation],
     ['Special instructions', brief.specialInstructions],
-  ].filter(([, value]) => Boolean(value))
+  ] as Array<[string, string]>).filter(([, value]) => Boolean(value))
   const additionalTotal = brief.packageItems.reduce((sum, item) => sum + (item.pricing === 'additional' && item.amount ? item.amount : 0), 0)
 
   return (

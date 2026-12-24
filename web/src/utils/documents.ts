@@ -118,6 +118,6 @@ export function buildDocumentPdf(options: {
   paymentReference?: string
 }) {
   const pdfBytes = buildBusinessDocumentPdf(options)
-  const blob = new Blob([pdfBytes], { type: 'application/pdf' })
+  const blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' })
   return { url: URL.createObjectURL(blob), fileName: `${options.number}.pdf` }
 }

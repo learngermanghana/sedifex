@@ -108,6 +108,7 @@ function mirrorNavigationForLegacyFields(navigation: StorePreferences['navigatio
 
 function mergePreferences(raw: Record<string, unknown> | undefined | null): StorePreferences {
   const navigation = (raw?.navigation as Record<string, unknown> | undefined) ?? undefined
+  const rawDefaults = raw?.productDefaults as Partial<ProductDefaults> | undefined
   const productDefaults: ProductDefaults = {
     defaultItemType:
       raw?.productDefaults &&
@@ -118,10 +119,10 @@ function mergePreferences(raw: Record<string, unknown> | undefined | null): Stor
         ? ((raw.productDefaults as any).defaultItemType as ProductDefaults['defaultItemType'])
         : DEFAULT_PREFERENCES.productDefaults.defaultItemType,
     enableManufacturerFields:
-      raw?.productDefaults?.enableManufacturerFields === true ??
+      (typeof rawDefaults?.enableManufacturerFields === "boolean" ? rawDefaults.enableManufacturerFields : undefined) ??
       DEFAULT_PREFERENCES.productDefaults.enableManufacturerFields,
     enableNonInventoryMode:
-      raw?.productDefaults?.enableNonInventoryMode === true ??
+      (typeof rawDefaults?.enableNonInventoryMode === "boolean" ? rawDefaults.enableNonInventoryMode : undefined) ??
       DEFAULT_PREFERENCES.productDefaults.enableNonInventoryMode,
   }
 

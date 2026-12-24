@@ -137,7 +137,7 @@ export function buildReceiptPdf(options: ReceiptPayload) {
     filteredLines.push(`Change due: ${formatCurrency(options.changeDue ?? 0)}`)
 
     const pdfBytes = buildSimplePdf('Sale receipt', filteredLines)
-    const blob = new Blob([pdfBytes], { type: 'application/pdf' })
+    const blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' })
     const url = URL.createObjectURL(blob)
 
     const shareText = [
