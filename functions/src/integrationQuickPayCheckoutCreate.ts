@@ -568,14 +568,14 @@ type AuthoritativePricingLine = {
   paymentLineAmountGhs: number
 }
 
-function itemIsCheckoutAvailable(record: Record<string, unknown>) {
+export function itemIsCheckoutAvailable(record: Record<string, unknown>) {
   if (record.isWebsiteVisible === false) return false
   if (record.isPublished === false) return false
   const status = clean(record.status, 40).toLowerCase()
   return !['draft', 'archived', 'deleted', 'removed', 'hidden', 'inactive'].includes(status)
 }
 
-function getCatalogPriceMajor(record: Record<string, unknown>) {
+export function getCatalogPriceMajor(record: Record<string, unknown>) {
   const direct = numberValue(record.price ?? record.sellingPrice ?? record.salePrice ?? record.amount ?? record.fee)
   if (direct !== null && direct >= 0) return direct
   const minor = numberValue(record.priceMinor ?? record.amountMinor)
@@ -646,7 +646,7 @@ function checkoutItemRequests(body: CheckoutBody) {
   }]
 }
 
-async function resolveAuthoritativePricing(body: CheckoutBody, storeId: string) {
+async function resolveAuthoritativePricing(body: CheckoutBody, storeId: string, rootStoreProductsOnly = false) {
   const requestedItems = checkoutItemRequests(body).filter(item => item.itemId)
   if (!requestedItems.length) return null
 
@@ -654,7 +654,12 @@ async function resolveAuthoritativePricing(body: CheckoutBody, storeId: string) 
   const lines: AuthoritativePricingLine[] = []
 
   for (const requested of requestedItems) {
-    const resolved = await resolveAuthoritativeCatalogItem(storeId, requested.itemId)
+    const resolved = rootStoreProductsOnly
+      ? await defaultDb.collection('products').doc(requested.itemId).get().then(snap => {
+        const item = snap.data()
+        return item?.storeId === storeId ? { item, unavailable: !itemIsCheckoutAvailable(item) } : null
+      })
+      : await resolveAuthoritativeCatalogItem(storeId, requested.itemId)
     if (!resolved) return null
     if (resolved.unavailable) {
       throw new Error(`Item ${requested.itemId} is not available for website checkout.`)
@@ -763,7 +768,7 @@ export const integrationCheckoutCreate = functions.https.onRequest(async (req, r
   }
 })
 
-export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout = false, foundationDonation = false) {
+export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout = false, foundationDonation = false, serviceLink?: { amount: number; currency: string } | 'custom' | 'donation') {
   const storeId = getStoreId(body)
   const customer = getCustomer(body)
   const clientAmountMajor = getAmountMajor(body)
@@ -817,10 +822,19 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
       return { status: 409, body: { ok: false, error: 'booking-balance-unavailable' } }
     }
   }
-  const authoritativePricing = await resolveAuthoritativePricing(body, storeId)
+  const authoritativePricing = await resolveAuthoritativePricing(body, storeId, Boolean(serviceLink && typeof serviceLink === 'object'))
   if (bookingId && authoritativePricing && (authoritativePricing.listedCurrency !== clientListedCurrency
     || authoritativePricing.listedAmount !== clientAmountMajor)) {
     return { status: 409, body: { ok: false, error: 'booking-price-changed' } }
+  }
+  if (reference.startsWith('SPL-') && !serviceLink) {
+    return { status: 400, body: { ok: false, error: 'reserved-reference' } }
+  }
+  if (serviceLink && typeof serviceLink === 'object' && (authoritativePricing?.lines.length !== 1
+    || authoritativePricing.lines[0].itemType !== 'service'
+    || authoritativePricing.listedAmount !== serviceLink.amount
+    || authoritativePricing.listedCurrency !== serviceLink.currency)) {
+    return { status: 409, body: { ok: false, error: 'service-price-changed' } }
   }
   const amountMajor = authoritativePricing?.listedAmount ?? clientAmountMajor
   const listedCurrency = authoritativePricing?.listedCurrency ?? clientListedCurrency
@@ -858,7 +872,7 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
   const subaccount = paymentRouting.splitEnabled ? paymentRouting.paystackSubaccountCode : ''
   const platformCollection = merchantCheckout && paymentRouting.settlementMode === 'platform_collection'
   // A gift must have an active merchant payout route before opening Paystack.
-  if (foundationDonation && !subaccount) {
+  if ((foundationDonation || serviceLink === 'donation') && !subaccount) {
     return { status: 409, body: { error: 'foundation-routing-unavailable' } }
   }
   if (merchantCheckout && !subaccount && !platformCollection && !sandboxCheckout) {
@@ -1249,7 +1263,7 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
     updatedAtIso: nowIso,
   }
 
-  const matchingOrderRefs = bookingClaim || foundationDonation ? [] : await findExistingIntegrationOrderRefs(storeId, [bookingId, reference, clean(body.client_order_id ?? body.clientOrderId, 220)])
+  const matchingOrderRefs = bookingClaim || foundationDonation || serviceLink ? [] : await findExistingIntegrationOrderRefs(storeId, [bookingId, reference, clean(body.client_order_id ?? body.clientOrderId, 220)])
   if (staffUid) {
     const batch = defaultDb.batch()
     batch.create(defaultDb.collection('checkoutIntents').doc(reference), {
@@ -1260,6 +1274,10 @@ export async function createMerchantCheckout(body: CheckoutBody, sandboxCheckout
   } else if (foundationDonation) {
     await defaultDb.collection('checkoutIntents').doc(reference).create({
       ...record, foundationDonation: true, checkoutIntent: true, persistedAsOrder: false,
+    })
+  } else if (serviceLink) {
+    await defaultDb.collection('checkoutIntents').doc(reference).create({
+      ...record, merchantPaymentLink: true, checkoutIntent: true, persistedAsOrder: false,
     })
   } else if (bookingClaim) {
     await defaultDb.collection('checkoutIntents').doc(reference).create({ ...record, checkoutIntent: true, persistedAsOrder: false })

@@ -79,7 +79,7 @@ function mapReceipt(reference: string, storeId: string, data: Record<string, unk
     customer: {
       name: clean(customer.name ?? data.customerName, 220) || 'Customer',
       phone: clean(customer.phone ?? data.customerPhone, 80),
-      email: clean(customer.email ?? data.customerEmail, 220),
+      email: reference.startsWith('SPL-') ? '' : clean(customer.email ?? data.customerEmail, 220),
     },
     item: {
       name: clean(data.itemName ?? data.productName ?? data.serviceName ?? item.name ?? item.itemName ?? item.productName, 260) || 'Payment activity',

@@ -2,6 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { INDUSTRY_ENABLED_MODULE_PRESETS, resolveNavigation } from './navigation'
 
 describe('resolveNavigation', () => {
+  it('shows one Payments entry and keeps the staff entry pointed at payment links only', () => {
+    const workspaceProfile = { industry: 'shop' as const, labelPolicy: 'shared' as const, enabledModules: ['quick-pay', 'settlement'] }
+    const payments = (role: 'owner' | 'staff') => resolveNavigation({ role, workspaceProfile })
+      .filter(item => ['quick-pay', 'settlement'].includes(item.id))
+    expect(payments('owner')).toEqual([expect.objectContaining({ label: 'Payments', target: '/quick-pay' })])
+    expect(payments('staff')).toEqual([expect.objectContaining({ label: 'Payments', target: '/quick-pay' })])
+  })
+
   it('makes the free local Design Studio available to owners and staff in every industry', () => {
     for (const industry of ['shop', 'travel', 'ngo', 'school', 'event', 'cleaning'] as const) {
       for (const role of ['owner','staff'] as const) {

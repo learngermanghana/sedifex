@@ -1,4 +1,3 @@
-import PaymentNavigation from '../../components/PaymentNavigation'
 import '../AccountOverview.css'
 import { useEffect, useMemo, useState } from 'react'
 import { collection, onSnapshot, query, where } from 'firebase/firestore'
@@ -328,15 +327,14 @@ export default function SettlementReport() {
     <div className="workspace-page payment-activity">
       <section className="workspace-card">
         <p className="workspace-eyebrow">Customer payments</p>
-        <h1>Payments</h1>
+        <h1>Payment activity</h1>
         <p className="workspace-muted">Track client booking and website payments, payment status, Paystack split status, Sedifex commission, and expected payout.</p>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 16 }}>
+          <Link to="/quick-pay" className="button button--primary">Generate payment link</Link>
           <Link to="/bookings" className="button button--secondary">View bookings</Link>
-          <Link to="/settlement/setup" className="button button--primary">Payout account</Link>
         </div>
       </section>
 
-      <PaymentNavigation />
       <section className="workspace-grid workspace-grid--four">
         <article className="workspace-card"><strong>{formatMoney(totals.gross, totals.currency)}</strong><span>Gross paid/selected</span></article>
         <article className="workspace-card"><strong>{formatMoney(totals.commission, totals.currency)}</strong><span>Sedifex commission</span></article>

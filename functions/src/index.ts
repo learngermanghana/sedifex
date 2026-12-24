@@ -124,3 +124,5 @@ export { resolveStoreAccess } from './pos/resolveStoreAccess'
 
 export { previewBookingPrivacy } from './bookingPrivacy'
 export { v1FoundationDonation } from './foundationCheckout'
+
+export { listMerchantPaymentServices, createMerchantPaymentLink } from './merchantPaymentLinks'
