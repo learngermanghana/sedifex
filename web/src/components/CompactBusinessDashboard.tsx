@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type DragEvent } from 'react'
 import { collection, doc, limit, onSnapshot, orderBy, query, serverTimestamp, setDoc, where } from 'firebase/firestore'
 import { Link } from 'react-router-dom'
 import { db } from '../firebase'
+import { isReportableBookingFinancialRecord } from '../lib/bookingReportVisibility'
 import { useActiveStore } from '../hooks/useActiveStore'
 import { useStorePreferences } from '../hooks/useStorePreferences'
 import type { Industry } from '../config/navigation'
@@ -301,12 +302,12 @@ export default function CompactBusinessDashboard() {
       onSnapshot(query(collection(db, 'sales'), where('storeId', '==', storeId)), snapshot => setSales(snapshot.docs.map(item => ({ id: item.id, ...item.data() }))), () => setSales([])),
       onSnapshot(
         query(collection(db, 'integrationBookings'), where('storeId', '==', storeId)),
-        snapshot => setRootBookings(snapshot.docs.filter(item => !item.get('requireVerifiedOnlinePayment') || !!item.get('verifiedOnlinePaymentAt')).map(item => dashboardBookingRecord(item.id, item.data() as RecordData))),
+        snapshot => setRootBookings(snapshot.docs.filter(item => isReportableBookingFinancialRecord(item.data())).map(item => dashboardBookingRecord(item.id, item.data() as RecordData))),
         () => setRootBookings([]),
       ),
       onSnapshot(
         collection(db, 'stores', storeId, 'integrationBookings'),
-        snapshot => setStoreBookings(snapshot.docs.filter(item => !item.get('requireVerifiedOnlinePayment') || !!item.get('verifiedOnlinePaymentAt')).map(item => dashboardBookingRecord(item.id, item.data() as RecordData))),
+        snapshot => setStoreBookings(snapshot.docs.filter(item => isReportableBookingFinancialRecord(item.data())).map(item => dashboardBookingRecord(item.id, item.data() as RecordData))),
         () => setStoreBookings([]),
       ),
       onSnapshot(query(collection(db, 'products'), where('storeId', '==', storeId)), snapshot => setProducts(snapshot.docs.map(item => ({ id: item.id, ...item.data() }))), () => setProducts([])),
