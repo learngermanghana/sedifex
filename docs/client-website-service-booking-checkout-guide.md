@@ -1,5 +1,7 @@
 # Client Website Service Booking + Checkout Guide
 
+**Starting a new website?** Prefer [Standard Sedifex booking for websites](standard-website-booking.md): hosted Sedifex Book handles the final booking and payment with no integration key, and the optional read-only bridge previews the same public availability. This guide below is for existing or fully custom server integrations. A server key and a booking POST on their own do not make a fixed time picker live.
+
 Use this guide when a store website sells services and wants Sedifex to handle the booking record, customer record, checkout payment, payment verification, and optional Google Sheet sync.
 
 This guide is based on real integration fixes from Glittering Med Spa, Pirus Consultancy, and Kwaku Asamoah Lottery/consultation sites. The main lesson is simple: create the booking first, then create checkout with the same store id and the same store-authorized integration key.
