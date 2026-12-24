@@ -1,3 +1,4 @@
+import { isSilentOwnerBooking } from './chatgptOwnerBookingPolicy'
 import * as functions from 'firebase-functions/v1'
 import { randomBytes } from 'crypto'
 import { admin, defaultDb } from './firestore'
@@ -347,6 +348,8 @@ export const automateCustomerPortalOnBookingWrite = functions.firestore
       functions.logger.error('Blocked cross-store customer portal automation', { storeId, bookingId, embeddedStoreId: embedded })
       return null
     }
+
+    if (await isSilentOwnerBooking(storeId, bookingId, after, before)) return null
 
     try {
       const storeSnapshot = await defaultDb.collection('stores').doc(storeId).get()
