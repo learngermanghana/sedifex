@@ -169,8 +169,11 @@ function servicePublication(data: Args, args: Args, storeId: string) {
     (serviceKind === 'quote_request' && salesMode === 'request_quote'))) {
     return fail('Check the service type in Items → Edit service.')
   }
-  if (sedifexBook && (salesMode === 'request_quote' || [data.priceMinor, data.amountMinor].some(v => v != null && v !== Math.round(price * 100)))) {
-    return fail('Sedifex Book would not display this exact saved price. Check Items → Edit service.')
+  if ([data.priceMinor, data.amountMinor].some(v => v != null && v !== Math.round(price * 100))) {
+    return fail('The public listing may not display this exact saved price. Check Items → Edit service.')
+  }
+  if (sedifexBook && salesMode === 'request_quote') {
+    return fail('Quote-only services cannot be published on Sedifex Book. Check Items → Edit service.')
   }
   const alreadyPublished = data.isPublished === true && str(data.status).toLowerCase() === 'published'
   const wasWebsite = data.isWebsiteVisible === true
