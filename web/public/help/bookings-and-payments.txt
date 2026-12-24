@@ -1,6 +1,6 @@
 Sedifex: Manage bookings, reminders and payments
 Source: https://sedifex.com/help/bookings-and-payments.html
-Last updated: 2026-10-11
+Last updated: 2026-10-12
 
 Guide me step by step using these documented instructions. Do not invent endpoint names or claim an action succeeded without checking it. Ask me to clarify missing context. Never ask me to paste passwords, API keys, verification links or private customer/payment data. Use placeholders for credentials. Any action in my account requires my authorization.
 

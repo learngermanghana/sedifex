@@ -48,7 +48,7 @@ import { useStoreBilling } from '../hooks/useStoreBilling'
 import { type EscPosReceiptSize } from '../utils/escpos'
 import { PaymentMethod, buildReceiptPdf, type ReceiptLine, type ReceiptPayload, type ReceiptTender } from '../utils/receipt'
 
-type ItemType = 'product' | 'service'
+type ItemType = 'product' | 'service' | 'course'
 
 type SellCatalog = {
   storeId: string
@@ -59,6 +59,8 @@ type SellCatalog = {
 const EMPTY_PRODUCTS: Product[] = []
 
 type Product = {
+  updatedAt?: unknown
+  createdAt?: unknown
   id: string
   name: string
   sku: string | null
@@ -89,6 +91,8 @@ type ScanStatus = {
 }
 
 type Customer = {
+  updatedAt?: unknown
+  createdAt?: unknown
   id: string
   name: string
   phone: string | null
@@ -592,7 +596,7 @@ export default function Sell() {
         }
 
         hasServerSnapshot = true
-        saveCachedProducts(rows.map(r => ({ ...r, id: undefined as any })), { storeId: activeStoreId }).catch(err =>
+        saveCachedProducts<Product>(rows.map(r => ({ ...r, id: undefined as any })), { storeId: activeStoreId }).catch(err =>
           console.warn('[sell] Failed to cache products', err),
         )
         setCatalog({ storeId: activeStoreId, status: 'ready', products: rows })
@@ -702,7 +706,7 @@ export default function Sell() {
         }
       })
 
-      saveCachedCustomers(rows.map(r => ({ ...r, id: undefined as any })), { storeId: activeStoreId }).catch(err =>
+      saveCachedCustomers<Customer>(rows.map(r => ({ ...r, id: undefined as any })), { storeId: activeStoreId }).catch(err =>
         console.warn('[sell] Failed to cache customers', err),
       )
 

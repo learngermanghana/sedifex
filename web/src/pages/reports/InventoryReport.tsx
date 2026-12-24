@@ -6,7 +6,7 @@ import type { Product } from '../../types/product'
 import ReportDataTable, { type ReportColumn } from './ReportDataTable'
 import { asNumber, downloadCsv, exportReportPdf, formatMoney } from './reportUtils'
 
-type ProductRow = Product & { inventoryValue: number; status: string }
+type ProductRow = Omit<Product, "status"> & { inventoryValue: number; status: "out of stock" | "low stock" | "in stock" }
 
 export default function InventoryReport() {
   const { storeId } = useActiveStore()

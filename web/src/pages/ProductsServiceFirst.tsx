@@ -1296,7 +1296,7 @@ export default function ProductsServiceFirst({
             ) : null}
 
             {(!behavesLikeService || isCourse) ? (
-              <details className="products-page__advanced" defaultOpen={Boolean(editingId)}>
+              <details className="products-page__advanced" key={editingId ?? "new"} ref={element => { if (element && !element.dataset.initialized) { element.open = Boolean(editingId); element.dataset.initialized = "true" } }}>
                 <summary>
                   <span>Advanced details</span>
                   <small>{isCourse ? 'Requirements, starter items, certificate, and agreement' : 'SKU, stock, cost, reorder, and expiry details'}</small>

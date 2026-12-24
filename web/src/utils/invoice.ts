@@ -135,7 +135,7 @@ export function buildInvoicePdf(options: InvoicePayload) {
     filteredLines.push('Thank you for your business.')
 
     const pdfBytes = buildSimplePdf('Invoice', filteredLines)
-    const blob = new Blob([pdfBytes], { type: 'application/pdf' })
+    const blob = new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' })
     const url = URL.createObjectURL(blob)
 
     return { url, fileName: `${options.invoiceNumber}.pdf` }

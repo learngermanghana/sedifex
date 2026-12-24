@@ -775,7 +775,7 @@ export default function AccountOverview({
       }
 
       const keys = Array.isArray(payload.keys)
-        ? payload.keys.map(item => ({
+        ? payload.keys.map((item): IntegrationApiKey => ({
             id: typeof item.id === 'string' ? item.id : '',
             name: typeof item.name === 'string' ? item.name : 'Unnamed key',
             status: item.status === 'revoked' ? 'revoked' : 'active',
@@ -842,7 +842,7 @@ export default function AccountOverview({
         endpoints?: Array<Record<string, unknown>>
       }
       const endpoints = Array.isArray(payload.endpoints)
-        ? payload.endpoints.map(item => ({
+        ? payload.endpoints.map((item): WebhookEndpoint => ({
             id: typeof item.id === 'string' ? item.id : '',
             url: typeof item.url === 'string' ? item.url : '',
             status: item.status === 'revoked' ? 'revoked' : 'active',

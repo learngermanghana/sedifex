@@ -12,7 +12,7 @@ export type SocialPostProductPayload = {
   description?: string | null
   price?: number | null
   imageUrl?: string | null
-  itemType?: 'product' | 'service' | 'course' | 'made_to_order' | 'tour_package'
+  itemType?: 'product' | 'service' | 'course' | 'made_to_order' | 'tour_package' | 'digital_item'
 }
 
 export type GenerateSocialPostPayload = {
