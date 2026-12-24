@@ -10,6 +10,8 @@ assert.equal(defaults.windowDays,30)
 assert.equal(appointmentTimes(defaults,date,now).length,16)
 assert.equal(validDate('2026-02-30'),false)
 const existing = [{serviceId:'a',bookingTime:'10:00',bookingStatus:'confirmed',appointmentDurationMinutes:60}]
+assert.equal(appointmentPolicy({serviceOverrides:{"draft-a":{duration:45}}},"a").duration,45)
+assert.equal(appointmentPolicy({serviceOverrides:{a:{duration:60}}},"draft-a").duration,60)
 assert(appointmentTimes(defaults,date,now,existing,'a').includes('10:00'))
 const policy = appointmentPolicy({preventDoubleBooking:true,blockedTimes:[date+'T12:15'],serviceOverrides:{a:{duration:30,start:'10:00',end:'13:00'}}},'a')
 assert.equal(policy.enforce,true)

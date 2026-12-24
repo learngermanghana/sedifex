@@ -5,7 +5,7 @@ import { createHash } from 'crypto'
 import { admin, defaultDb } from './firestore'
 import { createMerchantCheckout } from './integrationQuickPayCheckoutCreate'
 import { getOrCreateBookingPaymentLink } from './bookingPaymentLinks'
-import { appointmentPolicy, appointmentTimes, validDate, APPOINTMENT_DAY_LIMIT, allowAvailabilityRead, cachedTimes, rememberTimes, invalidateAppointmentDay } from './appointmentAvailability'
+import { appointmentServiceKey, appointmentPolicy, appointmentTimes, validDate, APPOINTMENT_DAY_LIMIT, allowAvailabilityRead, cachedTimes, rememberTimes, invalidateAppointmentDay } from './appointmentAvailability'
 
 const INTEGRATION_CONTRACT_VERSION = defineString('INTEGRATION_CONTRACT_VERSION', {
   default: '2026-04-13',
@@ -160,9 +160,7 @@ function clean(value: unknown, max = 500) {
 
 
 function normalizeServiceId(rawValue: unknown) {
-  const value = clean(rawValue, 220)
-  if (!value) return ''
-  return value.toLowerCase().startsWith('draft-') ? value.slice(6).trim() : value
+  return appointmentServiceKey(clean(rawValue, 220))
 }
 
 function setCors(res: functions.Response) {
@@ -749,6 +747,9 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
         branchLocationName: slot.location, initializePayment: true,
       }
     }
+    // Public service lookup uses the same validated product document ID as
+    // publicAppointments GET. Keep legacy normalization for records and retries.
+    const appointmentServiceId = clean(body.serviceId, 220)
     const serviceId = normalizeServiceId(body.serviceId)
     const slotId = clean(body.slotId, 220)
     const quantity = Math.max(1, Math.floor(toNumber(body.quantity, 1)))
@@ -966,13 +967,13 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       if (publicServiceRequest) {
         const [settings, product, store, linked] = await Promise.all([
           tx.get(defaultDb.collection('storeSettings').doc(storeId)),
-          tx.get(defaultDb.collection('products').doc(serviceId)),
-          tx.get(storeRef), tx.get(serviceSlots(storeId, serviceId)),
+          tx.get(defaultDb.collection('products').doc(appointmentServiceId)),
+          tx.get(storeRef), tx.get(serviceSlots(storeId, appointmentServiceId)),
         ])
         appointmentSettings = settings
-        const current = publicBookService(serviceId, product.data() ?? {}, storeId)
+        const current = publicBookService(appointmentServiceId, product.data() ?? {}, storeId)
         if (!directoryEnabled(settings) || !store.exists || !current || !linked.empty
-          || current.price !== paymentAmount || current.currency !== checkoutCurrency || current.quoteRequired !== attributes.quoteRequired || ((current.requiresAppointment || bookingDate || bookingTime) && !validWeeklyTime(settings, bookingDate, bookingTime, serviceId))) throw new Error('service-changed')
+          || current.price !== paymentAmount || current.currency !== checkoutCurrency || current.quoteRequired !== attributes.quoteRequired || ((current.requiresAppointment || bookingDate || bookingTime) && !validWeeklyTime(settings, bookingDate, bookingTime, appointmentServiceId))) throw new Error('service-changed')
       }
       // Serialize new online appointments per store/day when opted in. Query the
       // canonical booking collection inside the same transaction, not cached data.
@@ -981,15 +982,15 @@ export const v1IntegrationBookings = functions.https.onRequest(async (req, res):
       let appointmentDuration: number | null = null
       if (!slotRef && (bookingDate || bookingTime)) {
         const settings = appointmentSettings ?? await tx.get(defaultDb.collection('storeSettings').doc(storeId))
-        const policy = weeklyAvailability(settings,serviceId)
+        const policy = weeklyAvailability(settings,appointmentServiceId)
         if (policy.enforce || publicServiceRequest) {
-          if ((publicServiceRequest && !directoryEnabled(settings)) || !validWeeklyTime(settings,bookingDate,bookingTime,serviceId)) throw new Error('appointment-unavailable')
+          if ((publicServiceRequest && !directoryEnabled(settings)) || !validWeeklyTime(settings,bookingDate,bookingTime,appointmentServiceId)) throw new Error('appointment-unavailable')
           appointmentDuration = policy.duration
           if (policy.strict) {
             appointmentGuard = storeRef.collection('appointmentDayGuards').doc(bookingDate)
             await tx.get(appointmentGuard)
             const day = await tx.get(appointmentsForDay(storeId,bookingDate))
-            const times = appointmentTimes(policy,bookingDate,Date.now(),day.docs.map(d=>d.data()),serviceId,day.docs.length>APPOINTMENT_DAY_LIMIT)
+            const times = appointmentTimes(policy,bookingDate,Date.now(),day.docs.map(d=>d.data()),appointmentServiceId,day.docs.length>APPOINTMENT_DAY_LIMIT)
             if (!times.includes(bookingTime)) throw new Error('appointment-unavailable')
           }
         }

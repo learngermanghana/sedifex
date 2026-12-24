@@ -245,6 +245,52 @@ async function run() {
   const concurrent = await Promise.all([request('concurrent-a'),request('concurrent-b')])
   assert.deepEqual(concurrent.map(x=>x.status).sort(),[200,409])
   assert.equal(concurrent.find(x=>x.status===409).data.error,'appointment-unavailable')
+
+  const prefixedId = 'draft-prefix-appointment'
+  db.setRaw('products/' + prefixedId, { ...directService, requiresDateTime: true })
+  db.setRaw('storeSettings/store-a', { ...db.getRaw('storeSettings/store-a'), publicBooking: {
+    enabled: true, availability: {
+      preventDoubleBooking: true,
+      serviceOverrides: {
+        [prefixedId]: { start: '14:00', end: '16:00', duration: 30 },
+        'prefix-appointment': { start: '08:00', end: '10:00', duration: 60 },
+      },
+    },
+  } })
+  db.setRaw('stores/store-a/integrationBookings/earlier-normalized', {
+    bookingDate: date, bookingTime: '14:00', serviceId: 'prefix-appointment', appointmentDurationMinutes: 45,
+  })
+  async function getTimes(serviceId) {
+    const result = {}
+    await v1IntegrationBookings({ method: 'GET', query: { publicAppointments: '1', storeId, serviceId, date },
+      ip: '203.0.113.2', get: () => '' }, {
+      set() {}, status(code) { result.status = code; return this }, json(data) { result.data = data },
+    })
+    return result
+  }
+  const prefixedAvailability = await getTimes(prefixedId)
+  assert.equal(prefixedAvailability.status, 200)
+  assert.deepEqual(prefixedAvailability.data.times, ['15:00', '15:30'])
+  assert.equal((await getTimes('prefix-appointment')).status, 404, 'never authorize a product by its stored alias')
+  const bookPrefixed = (name, bookingTime) => ({
+    ...scheduled, serviceId: prefixedId, idempotencyKey: randomUUID(),
+    customer: { name, email: name + '@example.test' }, bookingDate: date, bookingTime,
+  })
+  const collision = await post(bookPrefixed('legacy-overlap', '14:30'), true)
+  assert.equal(collision.status, 409)
+  assert.equal(collision.data.error, 'appointment-unavailable')
+  const prefixedRequest = bookPrefixed('prefix-customer', '15:00')
+  const prefixedBooking = await post(prefixedRequest, true)
+  assert.equal(prefixedBooking.status, 200)
+  const prefixedRecord = db.getRaw('stores/store-a/integrationBookings/' + prefixedBooking.data.bookingId)
+  assert.equal(prefixedRecord.serviceId, 'prefix-appointment')
+  assert.equal(prefixedRecord.appointmentDurationMinutes, 30)
+  assert.equal((await post(prefixedRequest, true)).data.reference, prefixedBooking.data.reference)
+  const stale = await post(bookPrefixed('stale-availability', '15:00'), true)
+  assert.equal(stale.status, 409)
+  assert.equal(stale.data.error, 'appointment-unavailable')
+  assert.deepEqual((await getTimes(prefixedId)).data.times, ['15:30'])
+  assert.equal(db.getRaw(slotPath).seatsBooked, 2)
 }
 run().then(() => console.log('public booking, duplicate prevention and recovery passed')).catch(error => {
   console.error(error)
