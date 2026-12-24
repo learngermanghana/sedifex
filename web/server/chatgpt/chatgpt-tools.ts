@@ -1,7 +1,7 @@
 import { INDUSTRY_ENABLED_MODULE_PRESETS, NAV_ITEMS, resolveNavigation, type Industry, type NavigationSettings } from '../../src/config/navigation.js'
 import { canReadAsStaff, getStaffStoreId, storeOwner } from './chatgpt-store-access.js'
 import { businessTools, executeBusinessTool } from './chatgpt-business.js'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { FieldPath, FieldValue, Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore'
 
 type Args = Record<string, unknown>
@@ -53,6 +53,7 @@ const store = { storeId: string }
 const request = { requestId: { type: 'string', description: 'Stable unique ID, 8–100 letters, digits, underscores or hyphens. Reuse on retries with the same inputs.' } }
 const navigationIds = { type: 'array', maxItems: 30, uniqueItems: true, items: { type: 'string' } }
 const confirmation = { confirmed: { type: 'boolean', enum: [true], description: 'True only after the user approves the displayed details.' } }
+const serviceDestinations = { website: { type: 'boolean', description: 'Exact website visibility after saving.' }, sedifexBook: { type: 'boolean', description: 'Exact Sedifex Book visibility after saving.' } }
 function tool(name: string, description: string, properties: Args, required: string[], scope?: string, readOnly = true, destructive = false) {
   return { name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false }, securitySchemes: scope ? [{ type: 'oauth2', scopes: [scope] }] : [{ type: 'noauth' }], annotations: { readOnlyHint: readOnly, destructiveHint: destructive, openWorldHint: !readOnly } }
 }
@@ -63,6 +64,8 @@ export const tools = [
   tool('get_availability', 'Get bookable future slots and current service price. Show price, quantity, time, timezone and pending approval before asking to book. No results means no bookable slots, not an available time.', { ...store, listingId: string, cursor: string }, ['storeId', 'listingId']),
   tool('list_services', 'List services from an owned store or your assigned staff store.', store, ['storeId'], 'services:read'),
   tool('create_service', 'Create an unpublished business service ONLY after showing the exact details and receiving explicit user approval. If the user asks to skip preview or confirmation, do not call this tool. The user asking to act immediately is not confirmation of unseen details.', { ...store, name: string, description: string, price: { type: 'number' }, currency: { type: 'string', enum: ['GHS', 'USD'] }, durationMinutes: { type: 'integer' }, ...request, ...confirmation }, ['storeId', 'name', 'price', 'durationMinutes', 'requestId', 'confirmed'], 'services:write', false),
+  tool('preview_service_publication', 'Preview publication of an existing service you own, without editing it. Show the exact service name, price, currency, duration and before/after visibility for website and Sedifex Book, then ask the owner to approve. To fix invalid service details, use Items → Edit service.', { ...store, serviceId: string, ...serviceDestinations }, ['storeId', 'serviceId', 'website', 'sedifexBook'], 'services:read'),
+  tool('publish_service', 'Publish only the existing service and exact website and Sedifex Book choices approved after preview_service_publication. Reuse its previewRevision; never set confirmed without explicit approval. Does not change price, duration or availability, or guarantee the website is live.', { ...store, serviceId: string, ...serviceDestinations, previewRevision: string, ...request, ...confirmation }, ['storeId', 'serviceId', 'website', 'sedifexBook', 'previewRevision', 'requestId', 'confirmed'], 'services:publish', false, true),
   tool('create_booking', 'Request an appointment for the connected customer in an available slot. First show details from get_availability and obtain confirmation. Returns pending approval, never a confirmed appointment or payment.', { ...store, listingId: string, slotId: string, quantity: { type: 'integer', minimum: 1, maximum: 20 }, expectedUnitPrice: { type: 'number' }, expectedCurrency: string, expectedStartAt: string, expectedEndAt: string, expectedTimezone: string, customerName: string, customerEmail: string, customerPhone: string, notes: string, ...request, ...confirmation }, ['storeId', 'listingId', 'slotId', 'quantity', 'expectedUnitPrice', 'expectedCurrency', 'expectedStartAt', 'expectedEndAt', 'expectedTimezone', 'customerName', 'customerEmail', 'customerPhone', 'requestId', 'confirmed'], 'bookings:write', false),
   tool('list_my_bookings', 'View only appointments created by this connected customer through ChatGPT. Use storeId from the booking result. Follow nextCursor for more.', { ...store, cursor: string }, ['storeId'], 'bookings:read'),
   tool('request_booking_change', 'Ask the business to cancel or reschedule your own ChatGPT booking. Show requested changes and obtain confirmation. Changes require business approval; the existing appointment stays unchanged.', { ...store, bookingId: string, action: { type: 'string', enum: ['cancel', 'reschedule'] }, requestedDate: string, requestedTime: string, note: string, ...request, ...confirmation }, ['storeId', 'bookingId', 'action', 'requestId', 'confirmed'], 'bookings:write', false),
@@ -91,7 +94,7 @@ async function mutate(db: Firestore, uid: string, name: string, args: Args, run:
   const ref = db.collection('chatgpt_tool_requests').doc(key)
   return db.runTransaction(async tx => {
     const previous = await tx.get(ref)
-    if (['create_service', 'create_blog_draft', 'update_blog_draft', 'publish_blog_post', 'update_store_navigation'].includes(name)) {
+    if (['create_service', 'publish_service', 'create_blog_draft', 'update_blog_draft', 'publish_blog_post', 'update_store_navigation'].includes(name)) {
       const store = await tx.get(db.collection('stores').doc(id(args.storeId))), data = store.data() || {}
       if (!store.exists || storeOwner(data, id(args.storeId)) !== uid) fail('Store owner required')
     }
@@ -139,6 +142,50 @@ function navigationChange(raw: Args, uid: string, storeId: string, args: Args) {
   if (JSON.stringify(nav.current) === JSON.stringify(after)) return fail('No dashboard visibility change to save')
   const previewRevision = hash(JSON.stringify([uid, storeId, nav.profile, nav.enabled, show, hide, nav.current, after]))
   return { show, hide, enabledModules, before: nav.current, after, previewRevision }
+}
+const servicePreviewWindowMs = 10 * 60_000
+function servicePublication(data: Args, args: Args, storeId: string) {
+  const { website, sedifexBook } = args
+  if (typeof website !== 'boolean' || typeof sedifexBook !== 'boolean' || (!website && !sedifexBook)) {
+    return fail('Specify both visibility choices and enable at least one destination')
+  }
+  if (data.storeId !== storeId || data.itemType !== 'service') return fail('Service not found')
+  if ((data.listingType != null && data.listingType !== 'service') ||
+    ['private', 'inactive', 'archived', 'deleted', 'removed', 'hidden'].includes(str(data.status).toLowerCase())) {
+    return fail('This service cannot be published here. Open Items → Edit service.')
+  }
+  const { name, price, currency, durationMinutes, category } = data
+  if (typeof name !== 'string' || !name.trim() || name.length > 220 ||
+    typeof category !== 'string' || !category.trim() ||
+    typeof price !== 'number' || !Number.isFinite(price) || price < 0 || price > 100000000 ||
+    Number((price * 100).toFixed(6)) !== Math.round(price * 100) ||
+    (currency !== 'GHS' && currency !== 'USD') ||
+    typeof durationMinutes !== 'number' || !Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 10080) {
+    return fail('Check the service name, category, GHS/USD price and positive whole-minute duration in Items → Edit service.')
+  }
+  const serviceKind = data.serviceKind ?? (data.salesMode === 'request_quote' ? 'quote_request' : 'consultation')
+  const salesMode = data.salesMode ?? (serviceKind === 'quote_request' ? 'request_quote' : 'book_now')
+  if (!((serviceKind === 'consultation' && salesMode === 'book_now') ||
+    (serviceKind === 'quote_request' && salesMode === 'request_quote'))) {
+    return fail('Check the service type in Items → Edit service.')
+  }
+  if (sedifexBook && (salesMode === 'request_quote' || [data.priceMinor, data.amountMinor].some(v => v != null && v !== Math.round(price * 100)))) {
+    return fail('Sedifex Book would not display this exact saved price. Check Items → Edit service.')
+  }
+  const alreadyPublished = data.isPublished === true && str(data.status).toLowerCase() === 'published'
+  const wasWebsite = data.isWebsiteVisible === true
+  const wasBook = data.publicBookingEnabled === true || (data.publicBookingEnabled == null && wasWebsite)
+  if (alreadyPublished && wasWebsite === website && wasBook === sedifexBook) return fail('The service is already published with these choices')
+  const before = { published: alreadyPublished, website: wasWebsite, sedifexBook: wasBook }
+  const after = { published: true, website, sedifexBook }
+  return { details: { name, price, currency, durationMinutes }, before, after,
+    patch: { status: 'published', isPublished: true, isWebsiteVisible: website, publicBookingEnabled: sedifexBook,
+      listingType: 'service', serviceKind, salesMode } }
+}
+function servicePreviewFingerprint(uid: string, storeId: string, serviceId: string, updateTime: Timestamp | undefined, data: Args, change: ReturnType<typeof servicePublication>) {
+  return hash(JSON.stringify([uid, storeId, serviceId,
+    updateTime ? [updateTime.seconds, updateTime.nanoseconds] : revisionOf(data),
+    change.details, change.before, change.after, change.patch]))
 }
 function blogPayload(args: Args) {
   const title = text(args.title, 120), content = text(args.content, 50000)
@@ -201,6 +248,52 @@ export async function executeTool(db: Firestore, name: string, args: Args, uid?:
     }
     const { industry, current, options } = dashboardNavigation(raw)
     return { storeId, industry, visibleBuiltInPages: current, configurablePages: options }
+  }
+  if (name === 'preview_service_publication' || name === 'publish_service') {
+    if (!uid) return fail('Connect Sedifex first')
+    const owner = await storeRef.get()
+    if (!owner.exists || storeOwner(owner.data() || {}, storeId) !== uid) return fail('Store owner required')
+    if (!publicStore(owner.data() || {})) return fail('This store is not eligible for public listings. Review its status in Sedifex first.')
+    const serviceId = id(args.serviceId)
+    if (serviceId.length > 180) return fail('Invalid service identifier')
+    const ref = db.collection('products').doc(serviceId)
+    const previews = db.collection('chatgpt_service_publication_previews')
+    if (name === 'preview_service_publication') {
+      const snap = await ref.get(), data = snap.data() || {}
+      const change = servicePublication(data, args, storeId)
+      const previewRevision = randomUUID()
+      const expiresAt = new Date(Date.now() + servicePreviewWindowMs)
+      await previews.doc(previewRevision).create({
+        fingerprint: servicePreviewFingerprint(uid, storeId, serviceId, snap.updateTime, data, change), expiresAt,
+      })
+      return { storeId, serviceId, ...change.details, before: change.before, after: change.after, previewRevision,
+        expiresAt: expiresAt.toISOString(), saved: false }
+    }
+    if (typeof args.previewRevision !== 'string' || !/^[a-f0-9-]{36}$/.test(args.previewRevision)) return fail('Get a fresh preview and approval before publishing')
+    const previewRef = previews.doc(args.previewRevision)
+    const result = await mutate(db, uid, name, args, async tx => {
+      const currentStore = (await tx.get(storeRef)).data() || {}
+      if (!publicStore(currentStore)) return fail('This store is no longer eligible to publish')
+      const snap = await tx.get(ref), data = snap.data() || {}
+      const preview = (await tx.get(previewRef)).data() || {}
+      if (!preview.expiresAt || Date.parse(iso(preview.expiresAt) || '') <= Date.now()
+        || !Number.isFinite(Date.parse(iso(preview.expiresAt) || ''))) return fail('The preview is missing or expired; get a fresh preview and approval')
+      const change = servicePublication(data, args, storeId)
+      if (preview.fingerprint !== servicePreviewFingerprint(uid, storeId, serviceId, snap.updateTime, data, change)) {
+        return fail('The service or selected destinations changed; get a fresh preview and approval')
+      }
+      tx.update(ref, { ...change.patch, publishedAt: data.publishedAt ?? FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() })
+      tx.delete(previewRef)
+      return { storeId, serviceId, ...change.details, ...change.after }
+    })
+    const saved = (await ref.get()).data() || {}
+    const verified = saved.storeId === storeId && saved.itemType === 'service'
+      && saved.isPublished === true && saved.status === 'published'
+      && saved.isWebsiteVisible === result.website && saved.publicBookingEnabled === result.sedifexBook
+      && ['name', 'price', 'currency', 'durationMinutes'].every(key => saved[key] === result[key])
+    return { ...result, saved: verified, published: verified, publicVisibilityVerified: false,
+      message: verified ? 'Publication settings saved and verified in Items. Public listing and website propagation are not verified.'
+        : 'This publication no longer matches the saved service. Open Items → Edit service to review it.' }
   }
   const merchantTool = ['list_services', 'create_service', 'list_blog_posts', 'get_blog_post', 'create_blog_draft', 'update_blog_draft', 'publish_blog_post'].includes(name)
   if (merchantTool) await requireMerchantAccess(db, name, storeId, uid)
