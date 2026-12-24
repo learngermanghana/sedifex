@@ -87,6 +87,21 @@ describe('Service publication through the MCP endpoint', () => {
     expect(memory.get(path)).toMatchObject({ isWebsiteVisible: false, publicBookingEnabled: true })
   })
 
+  it.each([{ priceMinor: 1000 }, { amountMinor: 1000 }])('rejects a conflicting minor price for either destination: %j', async conflicting => {
+    const draft = { ...seed, ...conflicting }
+    const memory = setup(draft)
+    for (const destination of [choices, { ...choices, website: false, sedifexBook: true }]) {
+      expect(toolMessage(await call('preview_service_publication', destination))).toMatch(/exact saved price/)
+    }
+    expect(memory.get(path)).toEqual(draft)
+  })
+
+  it('allows matching minor prices and keeps quote-only services off Sedifex Book', async () => {
+    setup({ ...seed, priceMinor: 5000, amountMinor: 5000, serviceKind: 'quote_request', salesMode: 'request_quote' })
+    expect(await preview()).toMatchObject({ price: 50, saved: false })
+    expect(toolMessage(await call('preview_service_publication', { ...choices, sedifexBook: true }))).toMatch(/Quote-only/)
+  })
+
   it('rejects staff and rejects an owner targeting another tenant', async () => {
     const memory = setup()
     const first = await preview()
