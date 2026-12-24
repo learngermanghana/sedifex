@@ -1,5 +1,6 @@
 import BookingIntegrationHealth from '../components/BookingIntegrationHealth'
 import React, { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { httpsCallable } from 'firebase/functions'
 import { doc, getDoc, serverTimestamp, setDoc, type Timestamp } from 'firebase/firestore'
 import { db, functions } from '../firebase'
@@ -67,7 +68,7 @@ export default function IntegrationSettingsHub({ defaultTab = 'website' }: Props
   const { storeId, isLoading, error } = useActiveStore()
   const user = useAuthUser()
   const { publish } = useToast()
-  const [tab, setTab] = useState<IntegrationTab>(defaultTab)
+  const [tab, setTab] = useState<IntegrationTab | 'overview'>(defaultTab === 'website' ? 'overview' : defaultTab)
   const [draft, setDraft] = useState<Draft>({
     websiteDomain: '',
     checkoutReturnUrl: '',
@@ -367,21 +368,47 @@ export default function IntegrationSettingsHub({ defaultTab = 'website' }: Props
 
   return (
     <section className="account-overview" aria-labelledby="integrations-title">
-      <h1 id="integrations-title">Integrations</h1>
-      <p className="account-overview__subtitle">Connect independently developed websites (Next.js, WordPress, or another framework), checkout, bookings, and third-party tools without editing Firestore.</p>
-      <p className="account-overview__hint">Building a website? <a href="/docs/integration-quickstart">Follow the developer integration guide</a> before generating a website API key. Sedifex supplies the backend; your website is built and hosted separately.</p>
-
-      <nav className="account-overview__tabs" aria-label="Integration sections">
-        {([
-          ['website', 'Website + checkout'],
-          ['api', 'API endpoints'],
-          ['booking', 'Booking sheet sync'],
-          ['email', 'Email Apps Script'],
-          ['keys', 'Website API key'],
-        ] as Array<[IntegrationTab, string]>).map(([id, label]) => (
-          <button key={id} type="button" className={`account-overview__tab ${tab === id ? 'is-active' : ''}`} onClick={() => setTab(id)}>{label}</button>
-        ))}
-      </nav>
+      <h1 id="integrations-title">Website integration</h1>
+      <p className="account-overview__subtitle">Manage what your website shows and what it connects to.</p>
+      {tab !== 'overview' ? (
+        <button type="button" className="button button--secondary" onClick={() => setTab('overview')}>
+          ← All website settings
+        </button>
+      ) : (
+        <nav aria-label="Integration sections" style={{ display: 'grid', gap: 12 }}>
+          <section className="account-overview__card" style={{ margin: 0 }}>
+            <h2>Website setup</h2>
+            <div className="account-overview__website-sync-actions">
+              <button type="button" className="button button--secondary" onClick={() => setTab('website')}>Domain and checkout URLs</button>
+              <button type="button" className="button button--secondary" onClick={() => setTab('keys')}>Website API key</button>
+            </div>
+          </section>
+          <section className="account-overview__card" style={{ margin: 0 }}>
+            <h2>Website content</h2>
+            <div className="account-overview__website-sync-actions">
+              <Link className="button button--secondary" to="/social-links">Social links</Link>
+              <Link className="button button--secondary" to="/settings/integrations/media">Media Manager</Link>
+              <Link className="button button--secondary" to="/website-hero-slides">Homepage images</Link>
+            </div>
+          </section>
+          <section className="account-overview__card" style={{ margin: 0 }}>
+            <h2>Connections</h2>
+            <div className="account-overview__website-sync-actions">
+              <button type="button" className="button button--secondary" onClick={() => setTab('booking')}>Google Sheets booking sync</button>
+              <Link className="button button--secondary" to="/settings/integrations/email">Bulk email setup</Link>
+            </div>
+          </section>
+          <details className="account-overview__card" style={{ margin: 0 }}>
+            <summary>Advanced</summary>
+            <div className="account-overview__website-sync-actions">
+              <button type="button" className="button button--secondary" onClick={() => setTab('api')}>API endpoints</button>
+              <Link className="button button--secondary" to="/settings/integrations/booking-mapping">Booking field mapping</Link>
+              <Link className="button button--secondary" to="/account?section=integrations">Webhooks and connection tests</Link>
+              <Link className="button button--secondary" to="/docs/integration-quickstart">Developer integration guide</Link>
+            </div>
+          </details>
+        </nav>
+      )}
 
       {tab === 'website' && (
         <div className="account-overview__website-sync">
@@ -391,9 +418,7 @@ export default function IntegrationSettingsHub({ defaultTab = 'website' }: Props
             <label><span>Website domain</span><input value={draft.websiteDomain} onChange={event => update('websiteDomain', event.target.value)} placeholder="https://www.example.com" /></label>
             <label><span>Checkout return URL</span><input value={draft.checkoutReturnUrl} onChange={event => update('checkoutReturnUrl', event.target.value)} placeholder="https://www.example.com/payment/return" /></label>
             <label><span>Checkout cancel URL</span><input value={draft.checkoutCancelUrl} onChange={event => update('checkoutCancelUrl', event.target.value)} placeholder="https://www.example.com/payment/return?status=cancelled" /></label>
-            <label><span>Sedifex API base URL</span><input value={draft.apiBaseUrl} onChange={event => update('apiBaseUrl', event.target.value)} /></label>
             <label><span>Checkout create URL</span><input value={draft.checkoutCreateUrl} onChange={event => update('checkoutCreateUrl', event.target.value)} /></label>
-            <label><span>Contract version</span><input value={draft.contractVersion} onChange={event => update('contractVersion', event.target.value)} /></label>
           </div>
           <div className="account-overview__website-sync-actions">
             <button type="button" className="button button--secondary" onClick={() => copy(storeId, 'Store ID')}>Copy Store ID</button>
