@@ -1,0 +1,51 @@
+# Standard Sedifex booking for websites
+
+## Start here: use Sedifex Book for completion
+
+For new website integrations, let customers browse on your site and complete booking through your workspace's **View booking page** link in Sedifex. This is the no-key option. It works for sites built on any platform, and keeps the final service, time, price, customer details and payment on Sedifex. Use the preview module below only when the site needs to show availability itself. There is no automatic migration or update to existing sites.
+
+1. Select the correct workspace in Sedifex. In **Upcoming events**, check the **Public booking directory** and copy **View booking page**. A hidden or ineligible workspace may have no available booking page. Publishing a website isn't required if the workspace otherwise has an eligible public listing.
+2. In **Items → Edit service**, publish appropriate services on **Sedifex Book**. Website visibility and Sedifex Book visibility are separate. For scheduled sessions, create an eligible future public slot with date, time, capacity, price and currency. For recurring drop-in times, set hours in **Bookings → Settings**.
+3. Verify the link as a signed-out visitor. If you use Automatic and the workspace has neither a published site, an eligible future slot nor an eligible direct service, the page can be unavailable. Enabling the directory alone does not create offers.
+4. Add your hosted link to the website only after checking the right workspace and what customers will see. Keep any existing request-only form intentionally separate and clearly labelled **Request a preferred time**.
+
+| Offering | Website should say | What Sedifex does |
+|---|---|---|
+| Scheduled slot | Show only slots from the public catalog. Keep the exact slot ID and provider price/currency; display timestamps in Ghana time (Africa/Accra) like hosted Book. | Hosted Book submits the selected public slot to the existing capacity transaction. A competitor may claim it first; only an accepted booking represents a claim. Checkout still needs payment confirmation. |
+| Direct service with appointments | Fetch available times for that exact service ID and date. Show Ghana time from the response. With no returned choices, show **No available times**. | Hosted Book validates hours again. Enable **Prevent overlapping online bookings for the same service** in Bookings → Settings if overlap checks are required; published hours alone do not reserve a time. |
+| Direct service without times | Show the service without a time picker. | Hosted Book handles booking and applicable payment. |
+| Quote or legacy inquiry | Say **Request a quote** or **Request a preferred time**. Do not label it a confirmed slot. | Quote, review and payment depend on the business's existing workflow. Time requests from legacy forms are not a live availability check. |
+
+Do not turn a booking hold, checkout initiation, or browser return into proof of payment. Use Sedifex's verified payment status. Preserve prices and currency from the catalog; don't calculate exchange rates or fees in the starter. Manual events may have a slot ID but no service product ID; never match slot or service IDs by display name.
+
+## Optional read-only availability preview on the custom site
+
+Copy [`examples/sedifex-book.mjs`](examples/sedifex-book.mjs) into the website and configure its **exact** Sedifex store ID. It uses the same public Firebase endpoint used by Sedifex Book and does not need a private key. It performs only GETs and sends neither credentials nor personal information. The generated Book link goes only to the fixed HTTPS Sedifex Book host. It does not send an untrusted return URL or redirect to an API-supplied URL.
+
+```html
+<a id="sedifex-book" hidden>Continue in Sedifex Book</a>
+<p id="booking-status" role="status"></p>
+<script type="module">
+  import { createSedifexBook } from './sedifex-book.mjs'
+  const book = createSedifexBook({ storeId: 'YOUR_EXACT_WORKSPACE_ID' })
+  const link = document.querySelector('#sedifex-book')
+  const status = document.querySelector('#booking-status')
+  try {
+    const catalog = await book.getCatalog()
+    if (catalog.state === 'empty') status.textContent = 'No online offers are listed right now.'
+    else {
+      link.href = book.bookUrl
+      link.hidden = false
+      status.textContent = 'Choose your service and review the final details in Sedifex Book.'
+    }
+  } catch (error) {
+    status.textContent = error.code === 'not-published' ? 'Online booking is not available here.' : 'Could not check online booking. Please try again later.'
+  }
+</script>
+```
+
+After rendering `catalog.services` on your own site, call `book.getAppointmentTimes(selection.serviceId, selectedDate)` only for a `live-appointment` selection. Render an empty list as empty. With rapid selection changes, abort the previous fetch or ignore its response. This availability snapshot does not preselect a slot in hosted Book; customers review and select again there. The existing endpoint can cache times for up to 60 seconds. Avoid polling or hard-coded fallback time lists.
+
+Existing integrations with a server API key can keep using the [custom booking and checkout guide](client-website-service-booking-checkout-guide.md). For that path, the store's **Apply availability to connected website bookings** setting can reject an invalid submitted time, but does not replace a static time picker. See the API guide before building a fully custom booking submission. The example above deliberately has no custom POST, redirects, credentials, or customer form.
+
+Run the offline fixtures with `node --test docs/examples/sedifex-book.test.mjs`. Before a site opts in, verify one actual public catalog and an example future appointment date without booking. Do not test real checkout without the workspace owner's go-ahead.
