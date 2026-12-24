@@ -4,6 +4,7 @@ export { handlePaystackWebhook } from './marketplacePaystackWebhook'
 export {
   createPaystackMerchantSubaccount,
   fetchPaystackMerchantSubaccount,
+  fetchFoundationDonationReadiness,
   fetchPaystackSettlementBanks,
   syncPaystackMerchantSubaccountOnStoreWrite,
 } from './paystackSubaccounts'
