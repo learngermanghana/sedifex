@@ -52,7 +52,7 @@ jobs:
         run: |
           npm exec vitest run src/hooks/useStorePreferenceSync.test.tsx src/components/StatusBadge.test.tsx src/utils/itemImages.test.ts src/utils/itemCategories.test.ts
           npm run test:chatgpt
-          npm run check:chatgpt-contract
+          npm run typecheck:chatgpt
       - name: Build without deployment credentials
         working-directory: web
         run: npm run build
@@ -81,7 +81,7 @@ jobs:
         run: |
           npm exec vitest run src/hooks/useStorePreferenceSync.test.tsx src/components/StatusBadge.test.tsx src/utils/itemImages.test.ts src/utils/itemCategories.test.ts
           npm run test:chatgpt
-          npm run check:chatgpt-contract
+          npm run typecheck:chatgpt
       - name: Install reviewed Vercel CLI
         run: |
           set -euo pipefail
