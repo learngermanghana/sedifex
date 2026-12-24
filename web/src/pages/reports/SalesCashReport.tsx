@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { collection, onSnapshot, query, where } from 'firebase/firestore'
+import { isReportableBookingFinancialRecord } from '../../lib/bookingReportVisibility'
 import { db } from '../../firebase'
 import { useActiveStore } from '../../hooks/useActiveStore'
 import ReportDataTable, { type ReportColumn } from './ReportDataTable'
@@ -175,10 +176,10 @@ export default function SalesCashReport() {
       setPosRows(snapshot.docs.map(docSnap => mapPosSale(docSnap.id, docSnap.data() as Record<string, unknown>)))
     })
     const unsubOrders = onSnapshot(query(collection(db, 'integrationOrders'), where('storeId', '==', storeId)), snapshot => {
-      setOnlineRows(snapshot.docs.map(docSnap => mapIntegrationOrder(docSnap.id, docSnap.data() as Record<string, unknown>, 'online')))
+      setOnlineRows(snapshot.docs.filter(docSnap => isReportableBookingFinancialRecord(docSnap.data())).map(docSnap => mapIntegrationOrder(docSnap.id, docSnap.data() as Record<string, unknown>, 'online')))
     })
     const unsubBookings = onSnapshot(query(collection(db, 'integrationBookings'), where('storeId', '==', storeId)), snapshot => {
-      setBookingRows(snapshot.docs.map(docSnap => mapIntegrationOrder(docSnap.id, docSnap.data() as Record<string, unknown>, 'booking')))
+      setBookingRows(snapshot.docs.filter(docSnap => isReportableBookingFinancialRecord(docSnap.data())).map(docSnap => mapIntegrationOrder(docSnap.id, docSnap.data() as Record<string, unknown>, 'booking')))
     })
     const unsubCash = onSnapshot(collection(db, 'stores', storeId, 'cashOrders'), snapshot => {
       setCashRows(snapshot.docs.map(docSnap => mapCashOrder(docSnap.id, docSnap.data() as Record<string, unknown>)))

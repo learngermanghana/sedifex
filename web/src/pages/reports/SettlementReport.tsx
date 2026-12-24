@@ -2,6 +2,7 @@ import '../AccountOverview.css'
 import { useEffect, useMemo, useState } from 'react'
 import { collection, onSnapshot, query, where } from 'firebase/firestore'
 import { Link } from 'react-router-dom'
+import { isReportableBookingFinancialRecord } from '../../lib/bookingReportVisibility'
 import { db } from '../../firebase'
 import { useActiveStore } from '../../hooks/useActiveStore'
 import ReportDataTable, { type ReportColumn } from './ReportDataTable'
@@ -219,13 +220,13 @@ export default function SettlementReport() {
       return undefined
     }
     const unsubOrders = onSnapshot(query(collection(db, 'integrationOrders'), where('storeId', '==', storeId)), snapshot => {
-      setOrders(snapshot.docs.map(docSnap => mapSettlementRow(docSnap.id, 'integrationOrders', docSnap.data() as Record<string, unknown>)).filter(row => row.sourceChannel !== 'sedifex_market'))
+      setOrders(snapshot.docs.filter(docSnap => isReportableBookingFinancialRecord(docSnap.data())).map(docSnap => mapSettlementRow(docSnap.id, 'integrationOrders', docSnap.data() as Record<string, unknown>)).filter(row => row.sourceChannel !== 'sedifex_market'))
     })
     const unsubRootBookings = onSnapshot(query(collection(db, 'integrationBookings'), where('storeId', '==', storeId)), snapshot => {
-      setRootBookings(snapshot.docs.map(docSnap => mapSettlementRow(docSnap.id, 'integrationBookings', docSnap.data() as Record<string, unknown>)).filter(row => row.sourceChannel !== 'sedifex_market'))
+      setRootBookings(snapshot.docs.filter(docSnap => isReportableBookingFinancialRecord(docSnap.data())).map(docSnap => mapSettlementRow(docSnap.id, 'integrationBookings', docSnap.data() as Record<string, unknown>)).filter(row => row.sourceChannel !== 'sedifex_market'))
     })
     const unsubStoreBookings = onSnapshot(collection(db, 'stores', storeId, 'integrationBookings'), snapshot => {
-      setStoreBookings(snapshot.docs.map(docSnap => mapSettlementRow(docSnap.id, 'integrationBookings', docSnap.data() as Record<string, unknown>)).filter(row => row.sourceChannel !== 'sedifex_market'))
+      setStoreBookings(snapshot.docs.filter(docSnap => isReportableBookingFinancialRecord(docSnap.data())).map(docSnap => mapSettlementRow(docSnap.id, 'integrationBookings', docSnap.data() as Record<string, unknown>)).filter(row => row.sourceChannel !== 'sedifex_market'))
     })
     return () => { unsubOrders(); unsubRootBookings(); unsubStoreBookings() }
   }, [storeId])

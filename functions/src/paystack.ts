@@ -378,6 +378,7 @@ async function updateIntegrationOrderFromPaystackEvent(evtType: string, data: Pa
   }
 
   if (isSuccess) {
+    if (verifiedPaidBookingId) orderUpdate.verifiedOnlinePaymentAt = now
     Object.assign(orderUpdate, paidFulfillmentUpdateFields(reference, storeId, fulfillmentType))
     orderUpdate.paymentStatus = 'paid'
     orderUpdate.payment_status = 'paid'
@@ -501,6 +502,7 @@ async function updateIntegrationOrderFromPaystackEvent(evtType: string, data: Pa
     }
 
     if (isSuccess) {
+      if (verifiedPaidBookingId) topLevelUpdate.verifiedOnlinePaymentAt = now
       Object.assign(topLevelUpdate, paidFulfillmentUpdateFields(reference, storeId, fulfillmentType))
       topLevelUpdate.paymentStatus = 'paid'
       topLevelUpdate.payment_status = 'paid'

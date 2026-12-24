@@ -252,6 +252,7 @@ async function runVerifiedBookingTest(paidOnly = false, expired = false) {
   if (paidOnly) {
     assert.ok(currentDefaultDb.getDoc(path).verifiedOnlinePaymentAt)
     assert.ok(currentDefaultDb.getDoc(mirror).verifiedOnlinePaymentAt)
+    assert.ok(currentDefaultDb.getDoc('integrationOrders/' + reference).verifiedOnlinePaymentAt)
     assert.equal(Boolean(currentDefaultDb.getDoc(path).onlineBookingTimeReleased), expired)
   }
   assert.equal(currentDefaultDb.getDoc(mirror).amountOutstanding, 0)

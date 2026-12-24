@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { collection, onSnapshot, query, where } from 'firebase/firestore'
+import { isReportableBookingFinancialRecord } from '../../lib/bookingReportVisibility'
 import { db } from '../../firebase'
 import { useActiveStore } from '../../hooks/useActiveStore'
 import ReportDataTable, { type ReportColumn } from './ReportDataTable'
@@ -160,7 +161,7 @@ export default function WebsiteSalesReport() {
       return undefined
     }
     const unsubscribe = onSnapshot(query(collection(db, 'integrationOrders'), where('storeId', '==', storeId)), snapshot => {
-      setOrders(snapshot.docs.map(docSnap => mapOrder(docSnap.id, docSnap.data() as Record<string, unknown>)).filter(order => order.sourceChannel !== 'sedifex_market').sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0)))
+      setOrders(snapshot.docs.filter(docSnap => isReportableBookingFinancialRecord(docSnap.data())).map(docSnap => mapOrder(docSnap.id, docSnap.data() as Record<string, unknown>)).filter(order => order.sourceChannel !== 'sedifex_market').sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0)))
     })
     return unsubscribe
   }, [storeId])

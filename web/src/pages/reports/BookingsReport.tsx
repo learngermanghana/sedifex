@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { collection, deleteDoc, doc, onSnapshot, query, where } from 'firebase/firestore'
+import { isReportableBookingFinancialRecord } from '../../lib/bookingReportVisibility'
 import { db } from '../../firebase'
 import { useActiveStore } from '../../hooks/useActiveStore'
 import { asNumber, asText, downloadCsv, exportReportPdf, formatDate, formatMoney, getNestedObject, normalizeSourceChannel, toDate } from './reportUtils'
@@ -195,10 +196,10 @@ export default function BookingsReport() {
   useEffect(() => {
     if (!storeId) { setRootBookings([]); setStoreBookings([]); setSelectedIds([]); setDeletingIds([]); return undefined }
     const unsubRoot = onSnapshot(query(collection(db, 'integrationBookings'), where('storeId', '==', storeId)), snapshot => {
-      setRootBookings(snapshot.docs.map(docSnap => mapBooking(docSnap.id, docSnap.data() as Record<string, unknown>, 'root')).filter(row => row.sourceChannel !== 'sedifex_market'))
+      setRootBookings(snapshot.docs.filter(docSnap => isReportableBookingFinancialRecord(docSnap.data())).map(docSnap => mapBooking(docSnap.id, docSnap.data() as Record<string, unknown>, 'root')).filter(row => row.sourceChannel !== 'sedifex_market'))
     })
     const unsubStore = onSnapshot(collection(db, 'stores', storeId, 'integrationBookings'), snapshot => {
-      setStoreBookings(snapshot.docs.map(docSnap => mapBooking(docSnap.id, docSnap.data() as Record<string, unknown>, 'store')).filter(row => row.sourceChannel !== 'sedifex_market'))
+      setStoreBookings(snapshot.docs.filter(docSnap => isReportableBookingFinancialRecord(docSnap.data())).map(docSnap => mapBooking(docSnap.id, docSnap.data() as Record<string, unknown>, 'store')).filter(row => row.sourceChannel !== 'sedifex_market'))
     })
     return () => { unsubRoot(); unsubStore() }
   }, [storeId])
