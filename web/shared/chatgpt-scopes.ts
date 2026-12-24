@@ -10,6 +10,7 @@ export const scopeDescriptions = {
   'customer-balances:read': 'Read the recorded Customers balance for a store you own. Does not change balances or verify payments.',
   'payments:read': 'View store booking payment links and prepare a manual refund handoff. Does not charge or refund customers.',
   'customers:write': 'Add approved new customer contact records to stores you own. Does not send messages or change balances.',
+  'students:write': 'Create approved student profiles in stores you own. Does not enroll, charge, or contact students.',
   'stores:read': 'Find stores you own or are assigned to as staff.',
   'services:read': 'View services for stores you own or are assigned to as staff.',
   'services:write': 'Create unpublished services.',
