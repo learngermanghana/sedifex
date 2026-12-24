@@ -180,18 +180,57 @@ export async function executeBusinessTool(db: Firestore, name: string, args: Row
     if (storeOwner(storeData, storeId) !== uid) fail('Store owner required')
     const basis = args.dateBasis ?? 'booked'
     if (basis !== 'booked' && basis !== 'scheduled') fail('Invalid date basis')
-    const now = new Date(), maxRows = 400
-    const pages = await Promise.all(sources.map(source =>
-      collection(db, storeId, source).where('storeId', '==', storeId).orderBy(FieldPath.documentId()).limit(maxRows + 1).get()))
-    if (pages.some(page => page.size > maxRows)) {
-      return { week: accraWeek(now), dateBasis: basis, complete: false, bookings: [], drafts: [], sent: false,
-        reason: 'This store has more records than a complete safe review can scan. Open Bookings in Sedifex to check the week.' }
+    const now = new Date(), week = accraWeek(now), maxPerQuery = 75, maxBookingIds = 75
+    const coverage = {
+      sources: basis === 'booked' ? sources : ['storeBookings'],
+      verifiedExactIdMirrors: sources,
+      fields: basis === 'booked' ? ['createdAt (Firestore Timestamp)'] : ['bookingDate (ISO date)', 'startAt (UTC ISO timestamp)'],
+      legacyRecordsVerified: false,
+      note: 'Only date-indexed records in this Ghana week are discoverable. Legacy dates stored under different fields or types, and unlinked mirrors, are not verified complete.',
     }
-    const rows: BookingRecord[] = pages.flatMap((page, i) => page.docs.flatMap(doc => {
+    const incomplete = (reason: string) => ({ week, dateBasis: basis, coverage, complete: false, bookings: [], drafts: [], sent: false, reason })
+    const lowerIso = week.start + 'T00:00:00.000Z', upperIso = week.endExclusive + 'T00:00:00.000Z'
+    const ranges = basis === 'booked'
+      ? [{ field: 'createdAt', lower: Timestamp.fromDate(new Date(lowerIso)), upper: Timestamp.fromDate(new Date(upperIso)) }]
+      : [{ field: 'bookingDate', lower: week.start, upper: week.endExclusive },
+         { field: 'startAt', lower: lowerIso, upper: upperIso }]
+    const found = new Map<string, BookingRecord>()
+    const record = (source: string, doc: { id: string; data: () => Row | undefined }) => {
       const data = doc.data()
-      return data.storeId === storeId && isBooking(data, sources[i]) ? [{ id: doc.id, data }] : []
-    }))
-    return { ...reviewUnpaidBookings(rows, basis, name === 'preview_unpaid_booking_reminders', now), complete: true }
+      if (data?.storeId === storeId && isBooking(data, source)) found.set(source + '/' + doc.id, { id: doc.id, data })
+    }
+    try {
+      const results = await Promise.all(coverage.sources.flatMap(source => ranges.map(async ({ field, lower, upper }) => {
+        const scope = collection(db, storeId, source)
+        // The scheduled scan lives only in the verified tenant's canonical booking path.
+        // This uses built-in single-field date indexes; other sources are checked by exact ID.
+        const query = basis === 'booked' ? scope.where('storeId', '==', storeId) : scope
+        const page = await query.where(field, '>=', lower).where(field, '<', upper).orderBy(field, 'desc').limit(maxPerQuery + 1).get()
+        return { source, page }
+      })))
+      if (results.some(({ page }) => page.size > maxPerQuery)) {
+        return incomplete('This indexed week exceeded the safe review limit. Open Bookings in Sedifex to check it.')
+      }
+      for (const { source, page } of results) for (const doc of page.docs) record(source, doc)
+      // Check exact counterpart IDs even if their date is absent or changed.
+      // No historic list scan or contact/reference-based matching query.
+      const keys = new Set<string>()
+      const checked = new Set(found.keys())
+      for (const row of found.values()) for (const value of [
+        row.id, row.data.bookingId, row.data.orderId, row.data.integrationBookingId,
+      ]) if (/^[\w-]{1,220}$/.test(str(value))) keys.add(str(value))
+      if (keys.size > maxBookingIds) return incomplete('This indexed week exceeded the safe review limit. Open Bookings in Sedifex to check it.')
+      await Promise.all(sources.flatMap(source => [...keys].filter(key => !checked.has(source + '/' + key)).map(async key => {
+        record(source, await collection(db, storeId, source).doc(key).get())
+      })))
+    } catch (error) {
+      if ([9, '9', 'failed-precondition'].includes((error as { code?: number | string }).code ?? '')) {
+        return incomplete('A weekly booking index is not ready. Open Bookings in Sedifex to check the week.')
+      }
+      throw error
+    }
+    return { ...reviewUnpaidBookings([...found.values()], basis, name === 'preview_unpaid_booking_reminders', now),
+      coverage, complete: true }
   }
   if(name==='get_reminder_status'){
     const reminder=await db.collection('chatgpt_reminders').doc(id(args.reminderId)).get(),data=reminder.data()||{}
