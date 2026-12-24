@@ -12,6 +12,7 @@ export const scopeDescriptions = {
   'services:write': 'Create unpublished services.',
   'service-hours:read': 'View and preview website appointment hours for services in stores you own.',
   'service-hours:write': 'Save approved website appointment hours for services in stores you own.',
+  'services:edit': 'Save owner-approved name and price changes to existing consultation services.',
   'services:publish': 'Publish existing services you own to your website or Sedifex Book after your approval.',
   'bookings:read': 'View appointments you created through ChatGPT.',
   'bookings:write': 'Request appointments and changes to your own appointments.',
