@@ -1,3 +1,4 @@
+import { isSilentOwnerBooking } from './chatgptOwnerBookingPolicy'
 import * as functions from 'firebase-functions/v1'
 import { admin, defaultDb } from './firestore'
 
@@ -275,6 +276,8 @@ export const syncIntegrationBookingToAppsScript = functions.firestore
       }, { merge: true })
       return null
     }
+
+    if (await isSilentOwnerBooking(storeId, bookingId, data)) return null
 
     const config = await loadBookingSyncConfig(storeId)
     if (!config.enabled) {
