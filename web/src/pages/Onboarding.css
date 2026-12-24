@@ -24,3 +24,9 @@
 .onboarding-page :focus-visible{outline:3px solid #6366f1;outline-offset:3px}
 @media(max-width:650px){.onboarding-layout{grid-template-columns:minmax(0,1fr)}.onboarding-primary{width:100%}}
 @media(max-width:365px){.onboarding-page-options{grid-template-columns:minmax(0,1fr)}}
+
+.onboarding-always-on{margin-top:16px;padding:10px 12px;border:1px solid #dbe2ef;border-radius:10px;background:#f8f9fc}
+.onboarding-always-on h3,.onboarding-always-on p{margin:0}
+.onboarding-always-on h3{font-size:.95rem}
+.onboarding-always-on p{margin-top:3px;font-size:.84rem;color:#526075}
+.onboarding-always-on ul{display:flex;flex-wrap:wrap;gap:4px 12px;margin:7px 0 0;padding:0;list-style:none;font-size:.84rem;font-weight:650}
