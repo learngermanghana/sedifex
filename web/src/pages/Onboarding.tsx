@@ -69,6 +69,13 @@ function WorkspacePlayground({ uid, storeId, preferences, updatePreferences }: {
       <div className="onboarding-layout">
         <section className="onboarding-panel" aria-labelledby="page-picker-title">
           <h2 id="page-picker-title">Your sidebar pages</h2>
+          <section className="onboarding-always-on" aria-labelledby="onboarding-always-on-title">
+            <h3 id="onboarding-always-on-title">Always on</h3>
+            <p>These pages are already in your menu.</p>
+            <ul>
+              {preview.filter(item => required.includes(item.id) || guaranteed.includes(item.id)).map(item => <li key={item.id}>{item.label}</li>)}
+            </ul>
+          </section>
           <fieldset disabled={saving}>
             <legend>Starter suggestions (optional)</legend>
             <label className="onboarding-preset">Business type
@@ -98,7 +105,7 @@ function WorkspacePlayground({ uid, storeId, preferences, updatePreferences }: {
         </section>
         <aside className="onboarding-preview" aria-labelledby="onboarding-preview-title">
           <h2 id="onboarding-preview-title">Preview your menu</h2>
-          <p>Dashboard, Payments, Design Studio and Settings are always available to owners.</p>
+          <p>This updates as you choose pages.</p>
           <ul>{preview.map(item => <li key={item.id}>{item.label}</li>)}</ul>
           <small>This only changes the workspace menu, not access permissions or your public website.</small>
         </aside>
