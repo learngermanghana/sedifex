@@ -1,0 +1,17 @@
+.student-id-workspace{max-width:52rem;padding:clamp(.8rem,4vw,2.5rem);margin:auto;color:#172554}
+.student-id-workspace form,.student-id-workspace form label{display:grid;gap:.65rem;margin:.8rem 0}
+.student-id-workspace form button,.student-id-workspace>.button{max-width:max-content;margin:.45rem .45rem 0 0}
+.student-id-print{border:1px solid #2c4561;border-radius:3mm;max-width:85.6mm;width:100%;min-height:54mm;box-sizing:border-box;background:#fff;color:#162f50;overflow:hidden}
+.student-id-print header{display:grid;gap:1mm;border-bottom:1px solid #ccd9e8;padding:3mm 4mm}
+.student-id-print header span{font-size:.78rem;text-transform:uppercase;letter-spacing:.07em}
+.student-id-details{display:flex;gap:3mm;padding:4mm;align-items:center;overflow-wrap:anywhere}
+.student-id-details img,.student-id-placeholder{width:20mm;height:25mm;object-fit:cover;flex:none;border:1px solid #ccd9e8;border-radius:1mm}
+.student-id-placeholder{display:grid;place-items:center;font-size:.78rem;background:#f5f7fa}
+.student-id-details p{margin:.35rem 0;font-size:.84rem}
+.student-id-pending-photo{width:80px;height:100px;object-fit:cover}
+.student-id-private-note{font-size:.9rem;color:#526075}
+@media print{
+  body:has(.student-id-print) *{visibility:hidden}
+  body:has(.student-id-print) .student-id-print,body:has(.student-id-print) .student-id-print *{visibility:visible}
+  body:has(.student-id-print) .student-id-print{position:absolute;top:0;left:0;width:85.6mm;max-width:none;min-height:54mm;page-break-inside:avoid}
+}

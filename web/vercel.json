@@ -22,6 +22,10 @@
       "destination": "/api/chatgpt?endpoint=list-services"
     },
     {
+      "source": "/api/private-student-card",
+      "destination": "/api/chatgpt?endpoint=private-student-card"
+    },
+    {
       "source": "/api/chatgpt-mcp",
       "destination": "/api/chatgpt?endpoint=mcp"
     },
@@ -63,6 +67,14 @@
     }
   ],
   "headers": [
+    {
+      "source": "/students/:studentId/id-card",
+      "headers": [
+        { "key": "Referrer-Policy", "value": "no-referrer" },
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+        { "key": "Cache-Control", "value": "private, no-store" }
+      ]
+    },
     {
       "source": "/booking-payment/:path*",
       "headers": [
