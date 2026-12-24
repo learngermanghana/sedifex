@@ -676,3 +676,8 @@
   .navigation-settings__save-bar .button { width: auto; }
   .navigation-settings__row { padding-block: 4px; }
 }
+
+.account-overview__sidebar-shortcut { display: none; }
+@media (max-width: 700px) {
+  .account-overview__sidebar-shortcut { display: inline-flex; width: max-content; max-width: 100%; min-height: 44px; margin-bottom: 12px; }
+}

@@ -35,7 +35,7 @@ async function membership(storeId: string, uid: string) {
   return data.role === 'owner' && data.storeId && store.get('parentStoreId') === data.storeId ? 'owner' : null
 }
 
-async function requireMember(value: unknown, context: functions.https.CallableContext) {
+export async function requireQuickPayMember(value: unknown, context: functions.https.CallableContext) {
   const uid = context.auth?.uid
   if (!uid) throw new functions.https.HttpsError('unauthenticated', 'Sign in to use staff sales.')
   const storeId = id(value)
@@ -45,7 +45,7 @@ async function requireMember(value: unknown, context: functions.https.CallableCo
 }
 
 export const startStaffQuickPay = functions.https.onCall(async (data, context) => {
-  const { storeId, uid } = await requireMember(data?.storeId, context)
+  const { storeId, uid } = await requireQuickPayMember(data?.storeId, context)
   const token = randomBytes(32).toString('hex')
   const expiresAt = Date.now() + sessionLifetime
   await sessionRef(token).create({ storeId, uid, expiresAt: admin.firestore.Timestamp.fromMillis(expiresAt) })
@@ -93,7 +93,7 @@ function sourceRecord(snapshots: FirebaseFirestore.DocumentSnapshot[], storeId: 
 }
 
 export const assignStaffQuickPay = functions.https.onCall(async (data, context) => {
-  const { storeId, uid, role } = await requireMember(data?.storeId, context)
+  const { storeId, uid, role } = await requireQuickPayMember(data?.storeId, context)
   if (role !== 'owner') throw new functions.https.HttpsError('permission-denied', 'Only the store owner can assign Quick Pay records.')
   const reference = id(data?.reference)
   const staffUid = id(data?.staffUid)
@@ -146,7 +146,7 @@ function row(reference: string, source: 'pos' | 'quick_pay', data: Data, cash = 
 }
 
 export const listMySales = functions.https.onCall(async (data, context) => {
-  const { storeId, uid, role } = await requireMember(data?.storeId, context)
+  const { storeId, uid, role } = await requireQuickPayMember(data?.storeId, context)
   const search = id(data?.reference)
   if (data?.reference && !search) throw new functions.https.HttpsError('invalid-argument', 'Enter a valid payment reference.')
   const pos = defaultDb.collection('sales')

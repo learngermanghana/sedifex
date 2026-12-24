@@ -1,6 +1,6 @@
 import React, { Suspense } from 'react'
 import ReactDOM from 'react-dom/client'
-import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom'
+import { createBrowserRouter, Navigate, RouterProvider, useLocation } from 'react-router-dom'
 import App from './App'
 import ChatGPTConnect from './pages/ChatGPTConnect'
 import ShellLayout from './layout/ShellLayout'
@@ -110,6 +110,11 @@ function LazyPage({ children }: { children: React.ReactNode }) {
 }
 
 const isBookingHost = window.location.hostname === 'book.sedifex.com'
+function LegacyPaymentActivityRedirect() {
+  const { search, hash } = useLocation()
+  return <Navigate replace to={{ pathname: '/reports/settlement', search, hash }} />
+}
+
 const router = createBrowserRouter(isBookingHost ? [
   { path: '/', element: <BookingDirectory /> },
   { path: '/book/:slug', element: <PublicBookingPage /> },
@@ -187,7 +192,7 @@ const router = createBrowserRouter(isBookingHost ? [
       { path: 'expenses', element: <LazyPage><BusinessExpenses /></LazyPage> },
       { path: 'donor-management', element: <Expenses /> },
       { path: 'funds-ledger', element: <FundsLedger /> },
-      { path: 'settlement', element: <SettlementReport /> },
+      { path: 'settlement', element: <LegacyPaymentActivityRedirect /> },
       { path: 'settlement/setup', element: <PaymentSettlement /> },
       { path: 'sell/close-day', element: <CloseDay /> },
       { path: 'close-day', element: <Navigate to="/sell/close-day" replace /> },

@@ -1,9 +1,8 @@
 import { NavLink } from 'react-router-dom'
 
-export default function PaymentNavigation() {
+export default function PaymentNavigation({ ownerTools = true }: { ownerTools?: boolean }) {
   return <nav className="payment-navigation" aria-label="Payment sections">
-    <NavLink to="/settlement" end>Payment activity</NavLink>
-    <NavLink to="/settlement/setup">Payout account</NavLink>
-    <NavLink to="/account?section=billing">Plan & billing</NavLink>
+    <NavLink to="/quick-pay" end>Payment links</NavLink>
+    {ownerTools ? <NavLink to="/settlement/setup">Payout account</NavLink> : null}
   </nav>
 }

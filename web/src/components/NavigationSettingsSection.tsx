@@ -164,7 +164,7 @@ export default function NavigationSettingsSection({ preferences, onSave, canEdit
 
   return <section aria-labelledby="account-nav-settings" className="account-overview__nav-settings">
     <div className="account-overview__section-header">
-      <h2 id="account-nav-settings">Navigation settings</h2>
+      <h2 id="account-nav-settings">Sidebar pages</h2>
       <p className="account-overview__subtitle">
         Choose the pages shown in your Sedifex menu. Settings is always available.
       </p>

@@ -434,12 +434,12 @@ service cloud.firestore {
         return ledger in ['funds', 'fund_transactions', 'donor_profiles'];
       }
       allow read: if isGivingCollection() && canAccessFoundationData(resource.data.storeId);
-      allow create: if isGivingCollection() && !entryId.matches('KWF-.*')
+      allow create: if isGivingCollection() && !entryId.matches('KWF-.*') && !entryId.matches('SPL-.*')
         && canAccessFoundationData(request.resource.data.storeId);
-      allow update: if isGivingCollection() && !entryId.matches('KWF-.*')
+      allow update: if isGivingCollection() && !entryId.matches('KWF-.*') && !entryId.matches('SPL-.*')
         && canAccessFoundationData(resource.data.storeId)
         && canAccessFoundationData(request.resource.data.storeId);
-      allow delete: if isGivingCollection() && !entryId.matches('KWF-.*')
+      allow delete: if isGivingCollection() && !entryId.matches('KWF-.*') && !entryId.matches('SPL-.*')
         && canAccessFoundationData(resource.data.storeId);
     }
 
@@ -450,6 +450,7 @@ service cloud.firestore {
         && topCollection != 'paystackSubaccounts'
         && !(topCollection in ['funds', 'fund_transactions', 'donor_profiles'])
         && topCollection != 'checkoutIntents'
+        && topCollection != 'merchantPaymentLinkRequests'
         && topCollection != 'bookingCheckoutClaims'
         && topCollection != 'teamMembers'
         && topCollection != 'customers'

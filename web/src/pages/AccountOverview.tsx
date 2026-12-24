@@ -396,7 +396,7 @@ type AccountTab =
   | 'data-controls'
 const SETTINGS_SECTIONS: ReadonlyArray<{ id: AccountTab; label: string }> = [
   { id: 'workspace', label: 'Business details' },
-  { id: 'navigation', label: 'Navigation' },
+  { id: 'navigation', label: 'Sidebar pages' },
   { id: 'integrations', label: 'Website integration' },
   { id: 'billing', label: 'Plan & billing' },
   { id: 'team', label: 'Team & access' },
@@ -1909,6 +1909,9 @@ export default function AccountOverview({
               {SETTINGS_SECTIONS.map(section => <option key={section.id} value={section.id}>{section.label}</option>)}
             </select>
           </label>
+          {activeTab === 'workspace' && <button type="button" className="button button--secondary account-overview__sidebar-shortcut" onClick={() => setActiveTab('navigation')}>
+            Manage sidebar pages
+          </button>}
           <nav className="account-overview__tabs account-overview__tabs--sections" aria-label="Settings sections">
             {SETTINGS_SECTIONS.map(section => <button
               key={section.id}

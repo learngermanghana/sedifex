@@ -23,7 +23,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'products', label: 'Items', type: 'module', target: '/products', rolesAllowed: ['owner'], sortOrder: 20 },
   { id: 'inventory', label: 'Inventory', type: 'module', target: '/inventory', rolesAllowed: ['staff'], sortOrder: 21 },
   { id: 'sell', label: 'Sell', type: 'module', target: '/sell', rolesAllowed: ['owner', 'staff'], sortOrder: 30 },
-  { id: 'quick-pay', label: 'Quick Pay', type: 'module', target: '/quick-pay', rolesAllowed: ['owner', 'staff'], sortOrder: 32 },
+  { id: 'quick-pay', label: 'Payments', type: 'module', target: '/quick-pay', rolesAllowed: ['staff'], sortOrder: 32 },
   { id: 'invoices', label: 'Invoices', type: 'module', target: '/invoices', rolesAllowed: ['owner', 'staff'], sortOrder: 33 },
   { id: 'receipts', label: 'Receipts', type: 'module', target: '/receipts', rolesAllowed: ['owner', 'staff'], sortOrder: 34 },
   { id: 'expenses', label: 'Expenses', type: 'module', target: '/expenses', rolesAllowed: ['owner', 'staff'], sortOrder: 36 },
@@ -136,7 +136,7 @@ export function resolveNavigation(input: NavigationResolverInput): NavItem[] {
     const customLabel = workspaceProfile.customLabels?.[item.target]?.trim()
     const aliasLabel = aliasLabels[item.target]
     const industrySortOrder = INDUSTRY_SORT_ORDERS[workspaceProfile.industry]?.[item.id]
-    return toShellNavItem({ ...item, label: item.id === 'account' ? 'Settings' : (customLabel || aliasLabel || item.label), sortOrder: industrySortOrder ?? item.sortOrder })
+    return toShellNavItem({ ...item, target: item.id === 'settlement' ? '/quick-pay' : item.target, label: item.id === 'account' ? 'Settings' : (customLabel || aliasLabel || item.label), sortOrder: industrySortOrder ?? item.sortOrder })
   })
   const customItems = (workspaceProfile.customNavItems ?? []).filter(item => {
     if (!item.roles_allowed.includes(role)) return false

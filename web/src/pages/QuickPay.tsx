@@ -1,247 +1,167 @@
-import SafeFirebaseImage from '../components/SafeFirebaseImage'
-import React, { useEffect, useMemo, useState } from 'react'
-import { doc, getDoc } from 'firebase/firestore'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { httpsCallable } from 'firebase/functions'
+import { Link } from 'react-router-dom'
+import PaymentNavigation from '../components/PaymentNavigation'
 import PageSection from '../layout/PageSection'
 import { useActiveStore } from '../hooks/useActiveStore'
-import { db } from '../firebase'
+import { useMemberships } from '../hooks/useMemberships'
+import { functions } from '../firebase'
 import './QuickPay.css'
 
-type StoreProfile = {
-  name: string
-  logoUrl: string
+export type PaymentService = { id: string; name: string; currency: string; amountMinor: number }
+type Catalog = { services: PaymentService[]; canEnterAmount: boolean; limited?: boolean }
+type LinkResult = { url: string; reference: string; amountMinor: number | null; currency: string }
+export type LinkInput = { storeId: string; requestId: string; mode: 'service' | 'manual' | 'donation'; serviceId?: string; description?: string; currency: string; amountMinor: number }
+
+const listCatalog = (storeId: string) => httpsCallable<{ storeId: string }, Catalog>(functions, 'listMerchantPaymentServices')({ storeId }).then(r => r.data)
+const generateLink = (input: LinkInput) => httpsCallable<LinkInput, LinkResult>(functions, 'createMerchantPaymentLink')(input).then(r => r.data)
+
+function money(amountMinor: number, currency: string) {
+  return new Intl.NumberFormat('en-GH', { style: 'currency', currency }).format(amountMinor / 100)
 }
 
-type QuickPayTab = 'link' | 'print' | 'message'
-
-function copyToClipboard(value: string) {
-  if (!navigator.clipboard) return Promise.reject(new Error('Clipboard unavailable'))
-  return navigator.clipboard.writeText(value)
+function customAmountMinor(value: string) {
+  if (!/^\d{1,6}(?:\.\d{1,2})?$/.test(value)) return 0
+  const minor = Math.round(Number(value) * 100)
+  return minor >= 1 && minor <= 10_000_000 ? minor : 0
 }
 
-function clean(value: unknown) {
-  return typeof value === 'string' ? value.trim() : ''
+export function PaymentLinkForm({ storeId, catalog, generate = generateLink }: {
+  storeId: string
+  catalog: Catalog
+  generate?: (input: LinkInput) => Promise<LinkResult>
+}) {
+  const [mode, setMode] = useState<'service' | 'manual' | 'donation'>('service')
+  const [serviceId, setServiceId] = useState('')
+  const [description, setDescription] = useState('')
+  const [customAmount, setCustomAmount] = useState('')
+  const [pending, setPending] = useState(false)
+  const [result, setResult] = useState<LinkResult | null>(null)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const request = useRef<string | null>(null)
+  const busy = useRef(false)
+  const resultInput = useRef<HTMLInputElement>(null)
+  const service = catalog.services.find(item => item.id === serviceId)
+  const donation = mode === 'donation' && catalog.canEnterAmount
+  const manual = (mode === 'manual' || donation) && catalog.canEnterAmount
+  const amountMinor = manual ? customAmountMinor(customAmount) : service?.amountMinor ?? 0
+  const currency = manual ? 'GHS' : service?.currency ?? 'GHS'
+
+  function resetResult() {
+    request.current = null
+    setResult(null)
+    setError('')
+    setMessage('')
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy.current || result || amountMinor < 1 || (manual ? !description.trim() : !service)) return
+    busy.current = true
+    setPending(true)
+    setError('')
+    try {
+      request.current ??= crypto.randomUUID()
+      const next = await generate({ storeId, requestId: request.current, mode: donation ? 'donation' : manual ? 'manual' : 'service',
+        description: manual ? description.trim() : undefined, serviceId: manual ? undefined : service?.id,
+        currency, amountMinor })
+      const url = new URL(next.url)
+      if (url.origin !== 'https://checkout.paystack.com' || url.username || url.password) throw Error('The checkout link could not be verified.')
+      setResult(next)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not generate a payment link. Try again.')
+    } finally {
+      busy.current = false
+      setPending(false)
+    }
+  }
+
+  async function copyLink() {
+    if (!result) return
+    try {
+      await navigator.clipboard.writeText(result.url)
+      setMessage('Payment link copied.')
+    } catch {
+      resultInput.current?.focus()
+      resultInput.current?.select()
+      setMessage('Link selected. Copy it to share.')
+    }
+  }
+
+  return <section className="merchant-payment-link" aria-labelledby="quick-pay-form-heading">
+    <h3 id="quick-pay-form-heading">Generate a payment link</h3>
+    <form className="merchant-payment-link__form" onSubmit={handleSubmit}>
+      <fieldset disabled={pending || !!result}>
+        {catalog.canEnterAmount ? <label>Payment type
+          <select value={mode} onChange={event => { setMode(event.target.value === 'donation' ? 'donation' : event.target.value === 'manual' ? 'manual' : 'service'); resetResult() }}>
+            <option value="service">Select a service</option>
+            <option value="manual">Custom charge</option>
+            <option value="donation">Donation</option>
+          </select>
+        </label> : null}
+        {manual ? <>
+          <label>{donation ? 'Donation purpose' : 'What is this payment for?'}
+            <input value={description} maxLength={160} required onChange={event => { setDescription(event.target.value); resetResult() }} placeholder={donation ? 'e.g. Community fund' : 'e.g. Project deposit'} />
+          </label>
+          <label>Amount (GHS)
+            <input inputMode="decimal" required value={customAmount} onChange={event => { setCustomAmount(event.target.value); resetResult() }} placeholder="0.00" />
+          </label>
+        </> : <>
+          <label>Service
+            <select value={serviceId} required onChange={event => { setServiceId(event.target.value); resetResult() }}>
+              <option value="">Choose a service</option>
+              {catalog.services.map(item => <option key={item.id} value={item.id}>{item.name} · {money(item.amountMinor, item.currency)}</option>)}
+            </select>
+          </label>
+          {!catalog.services.length ? <p>No priced services are available.</p> : null}
+          {catalog.limited ? <p>Only the first catalog entries are shown.</p> : null}
+        </>}
+      </fieldset>
+      {amountMinor > 0 ? <p className="merchant-payment-link__price">Amount <strong>{money(amountMinor, currency)}</strong></p> : null}
+      {!result ? <>
+        <p className="merchant-payment-link__note">{donation ? 'Paystack fees may apply. Paid donations appear in Donor Management.' : 'Paystack fees may apply. A payment link does not reserve an appointment.'}</p>
+        <button className="button button--primary" type="submit" disabled={pending || !amountMinor || (manual && !description.trim())}>{pending ? 'Generating…' : 'Generate payment link'}</button>
+      </> : null}
+      {error ? <p role="alert">{error}</p> : null}
+    </form>
+
+    {result ? <div className="merchant-payment-link__result" aria-label="Checkout link ready">
+      <strong>Link ready to share</strong>
+      {result.amountMinor ? <p>Client pays {money(result.amountMinor, result.currency)} at checkout.</p> : null}
+      <label>Paystack link <input ref={resultInput} value={result.url} readOnly /></label>
+      <div className="merchant-payment-link__actions">
+        <button className="button button--primary" type="button" onClick={copyLink}>Copy payment link</button>
+        <button className="button button--secondary" type="button" onClick={resetResult}>Create another link</button>
+      </div>
+      <span role="status">{message}</span>
+    </div> : null}
+  </section>
 }
 
-function pickStoreName(record: Record<string, unknown>, fallback: string) {
-  return clean(record.businessName) || clean(record.storeName) || clean(record.name) || clean(record.displayName) || fallback
-}
-
-function pickLogo(record: Record<string, unknown>) {
-  return clean(record.logoUrl) || clean(record.logo) || clean(record.photoUrl) || clean(record.imageUrl)
-}
-
-function getInitial(name: string) {
-  return name.trim().slice(0, 1).toUpperCase() || 'S'
+function WorkspacePaymentLinks({ storeId }: { storeId: string }) {
+  const [catalog, setCatalog] = useState<Catalog | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    listCatalog(storeId).then(result => { if (active) setCatalog(result) }).catch(() => {
+      if (active) setError('Could not load payment options. Refresh and try again.')
+    })
+    return () => { active = false }
+  }, [storeId])
+  if (error) return <p role="alert">{error}</p>
+  return catalog ? <PaymentLinkForm storeId={storeId} catalog={catalog} /> : <p role="status">Loading payment options…</p>
 }
 
 export default function QuickPay() {
   const { storeId, isLoading } = useActiveStore()
-  const [activeTab, setActiveTab] = useState<QuickPayTab>('link')
-  const [copyStatus, setCopyStatus] = useState<string | null>(null)
-  const [profile, setProfile] = useState<StoreProfile>({ name: 'Your store', logoUrl: '' })
+  const { memberships } = useMemberships(storeId)
+  const ownerTools = Boolean(storeId && memberships.some(member => member.storeId === storeId && member.role === 'owner'))
 
-  const quickPayUrl = useMemo(() => {
-    const storeSegment = storeId ? encodeURIComponent(storeId) : 'your-store-id'
-    return `https://pay.sedifex.com/s/${storeSegment}?mode=store`
-  }, [storeId])
-
-  const printUrl = '/quick-pay/print'
-
-  const customerMessage = useMemo(() => {
-    return [
-      `Hello, you can pay ${profile.name} securely with Sedifex Quick Pay.`,
-      '',
-      `Payment link: ${quickPayUrl}`,
-      '',
-      'Steps:',
-      '1. Open the link',
-      '2. Search what you want',
-      '3. Select product, service, or course',
-      '4. Pay securely',
-    ].join('\n')
-  }, [profile.name, quickPayUrl])
-
-  useEffect(() => {
-    let mounted = true
-
-    async function loadStoreProfile() {
-      if (!storeId) return
-      try {
-        const snapshot = await getDoc(doc(db, 'stores', storeId))
-        if (!mounted || !snapshot.exists()) return
-        const data = snapshot.data() as Record<string, unknown>
-        setProfile({
-          name: pickStoreName(data, storeId),
-          logoUrl: pickLogo(data),
-        })
-      } catch (error) {
-        console.warn('[quick-pay] Unable to load store profile', error)
-      }
-    }
-
-    void loadStoreProfile()
-    return () => {
-      mounted = false
-    }
-  }, [storeId])
-
-  async function handleCopyLink() {
-    try {
-      await copyToClipboard(quickPayUrl)
-      setCopyStatus('Payment link copied.')
-    } catch {
-      setCopyStatus('Copy failed. Select and copy the link manually.')
-    }
-  }
-
-  async function handleCopyMessage() {
-    try {
-      await copyToClipboard(customerMessage)
-      setCopyStatus('Customer message copied.')
-    } catch {
-      setCopyStatus('Copy failed. Select and copy the message manually.')
-    }
-  }
-
-  const displayName = isLoading ? 'Preparing store…' : profile.name
-  const storeInitial = getInitial(profile.name)
-
-  return (
-    <PageSection
-      title="Quick Pay"
-      subtitle="Use one simple payment link, a clean print poster, and a ready customer message."
-    >
-      <div className="quick-pay-admin">
-        <section className="quick-pay-admin__hero">
-          <div className="quick-pay-admin__store">
-            <div className="quick-pay-admin__avatar" aria-hidden="true">
-              {profile.logoUrl ? <SafeFirebaseImage src={profile.logoUrl} alt="" /> : <span>{storeInitial}</span>}
-            </div>
-            <div>
-              <p className="quick-pay-admin__eyebrow">Quick Pay setup</p>
-              <h3>{displayName}</h3>
-              <p>Share the payment link with customers or print the counter poster when you need a QR code.</p>
-            </div>
-          </div>
-        </section>
-
-        <div className="quick-pay-admin__tabs" role="tablist" aria-label="Quick Pay tools">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'link'}
-            className={activeTab === 'link' ? 'is-active' : ''}
-            onClick={() => setActiveTab('link')}
-          >
-            Payment link
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'print'}
-            className={activeTab === 'print' ? 'is-active' : ''}
-            onClick={() => setActiveTab('print')}
-          >
-            Print poster
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'message'}
-            className={activeTab === 'message' ? 'is-active' : ''}
-            onClick={() => setActiveTab('message')}
-          >
-            Customer message
-          </button>
-        </div>
-
-        {activeTab === 'link' ? (
-          <section className="quick-pay-admin__panel" role="tabpanel">
-            <div className="quick-pay-admin__panel-header">
-              <div>
-                <p className="quick-pay-admin__eyebrow">Main customer payment link</p>
-                <h3>Send customers here to pay</h3>
-                <p>Customers open this link, search what they want, select the item, and pay securely.</p>
-              </div>
-              <a className="quick-pay-admin__small-link" href={quickPayUrl} target="_blank" rel="noreferrer">
-                Preview customer page
-              </a>
-            </div>
-
-            <div className="quick-pay-admin__link-box">
-              <label htmlFor="quick-pay-link">Payment link</label>
-              <div className="quick-pay-admin__link-row">
-                <input
-                  id="quick-pay-link"
-                  readOnly
-                  value={quickPayUrl}
-                  onFocus={event => event.currentTarget.select()}
-                />
-                <button type="button" className="button button--primary" onClick={handleCopyLink}>
-                  Copy payment link
-                </button>
-              </div>
-              <p>This is the most important link. Add it to WhatsApp, Instagram, flyers, or your website.</p>
-            </div>
-          </section>
-        ) : null}
-
-        {activeTab === 'print' ? (
-          <section className="quick-pay-admin__panel" role="tabpanel">
-            <div className="quick-pay-admin__panel-header">
-              <div>
-                <p className="quick-pay-admin__eyebrow">Print page link</p>
-                <h3>Counter QR poster</h3>
-                <p>The QR code image stays on the print page only, so this Quick Pay page stays clean.</p>
-              </div>
-            </div>
-
-            <div className="quick-pay-admin__print-card">
-              <div>
-                <h4>Open the half-page poster</h4>
-                <p>The poster shows only the store name, QR code, and payment steps. Use it for your counter, reception, classroom, or flyer.</p>
-                <code>{printUrl}</code>
-              </div>
-              <a className="button button--primary" href={printUrl}>
-                Open print page
-              </a>
-            </div>
-          </section>
-        ) : null}
-
-        {activeTab === 'message' ? (
-          <section className="quick-pay-admin__panel" role="tabpanel">
-            <div className="quick-pay-admin__panel-header">
-              <div>
-                <p className="quick-pay-admin__eyebrow">Message to customer</p>
-                <h3>Ready-to-send payment message</h3>
-                <p>Copy this message and send it by WhatsApp, email, or social media inbox.</p>
-              </div>
-              <button type="button" className="button button--ghost" onClick={handleCopyMessage}>
-                Copy message
-              </button>
-            </div>
-
-            <div className="quick-pay-admin__message-card">
-              <p>
-                Hello, you can pay <strong>{profile.name}</strong> securely with Sedifex Quick Pay.
-              </p>
-              <div>
-                <span>Payment link</span>
-                <strong>{quickPayUrl}</strong>
-              </div>
-              <ol>
-                <li>Open the link</li>
-                <li>Search what you want</li>
-                <li>Select product, service, or course</li>
-                <li>Pay securely</li>
-              </ol>
-            </div>
-          </section>
-        ) : null}
-
-        {copyStatus ? <p className="quick-pay-admin__status">{copyStatus}</p> : null}
-      </div>
-    </PageSection>
-  )
+  return <PageSection title="Payments" subtitle="Create a link and let your client pay securely through Paystack.">
+    <PaymentNavigation ownerTools={ownerTools} />
+    {storeId ? <WorkspacePaymentLinks key={storeId} storeId={storeId} /> :
+      <p role="status">{isLoading ? 'Loading workspace…' : 'Select a workspace to create a payment link.'}</p>}
+    {ownerTools ? <p className="merchant-payment-link__history"><Link to="/reports/settlement">View payment history in Reports</Link></p> : null}
+  </PageSection>
 }
