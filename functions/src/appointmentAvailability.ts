@@ -5,9 +5,19 @@ const object = (value: unknown): Obj => value && typeof value === 'object' && !A
 export const validDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value+'T00:00:00Z')) && new Date(value+'T00:00:00Z').toISOString().slice(0,10) === value
 export const minutes = (value: unknown) => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? Number(value.slice(0,2))*60+Number(value.slice(3)) : -1
 const defaults = { days: [0,1,2,3,4,5,6], start: '09:00', end: '17:00', duration: 30, windowDays: 30 }
+// Booking records historically strip a single draft prefix. Product lookups
+// must still use the exact document ID; this alias is for availability only.
+export function appointmentServiceKey(value: string) {
+  return /^draft-/i.test(value) ? value.slice(6).trim() : value
+}
+
 export function appointmentPolicy(value: unknown, serviceId = '') {
   const raw = object(value)
-  const override = object(object(raw.serviceOverrides)[serviceId])
+  const overrides = object(raw.serviceOverrides)
+  const serviceKey = appointmentServiceKey(serviceId)
+  const alternateId = serviceKey === serviceId ? 'draft-' + serviceKey : serviceKey
+  const override = object(serviceId && Object.prototype.hasOwnProperty.call(overrides, serviceId) ? overrides[serviceId]
+    : serviceKey && Object.prototype.hasOwnProperty.call(overrides, alternateId) ? overrides[alternateId] : undefined)
   const a = {...raw, ...override}
   const start = minutes(a.start), end = minutes(a.end)
   return {
@@ -27,12 +37,14 @@ export function appointmentTimes(policy: Policy, date: string, now: number, book
   if (!validDate(date) || overflow || policy.blockedDates.includes(date) ||
     date > new Date(now+policy.windowDays*86400000).toISOString().slice(0,10) ||
     !policy.days.includes(new Date(date+'T00:00:00Z').getUTCDay())) return []
+  const serviceKey = appointmentServiceKey(serviceId)
   const busy = bookings.flatMap(b => {
     const status = String(b.bookingStatus ?? b.booking_status ?? b.status ?? '').toLowerCase()
     if (['cancelled','canceled','deleted','rejected'].includes(status) || b.cancelledAt) return []
     // Unknown/manual services conservatively block every service. Existing event slots
     // are managed by their independent capacity counter, not appointment intervals.
-    if (b.slotId || b.slot_id || (b.serviceId && b.serviceId !== serviceId)) return []
+    if (b.slotId || b.slot_id || (b.serviceId && b.serviceId !== serviceId &&
+      !(serviceKey && typeof b.serviceId === 'string' && appointmentServiceKey(b.serviceId) === serviceKey))) return []
     const start = minutes(b.bookingTime ?? b.time)
     if (start < 0) return []
     const length = Number(b.appointmentDurationMinutes)
