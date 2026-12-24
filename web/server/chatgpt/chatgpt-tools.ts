@@ -79,7 +79,7 @@ export const tools = [
   tool('create_booking', 'Request an appointment for the connected customer in an available slot. First show details from get_availability and obtain confirmation. Returns pending approval, never a confirmed appointment or payment.', { ...store, listingId: string, slotId: string, quantity: { type: 'integer', minimum: 1, maximum: 20 }, expectedUnitPrice: { type: 'number' }, expectedCurrency: string, expectedStartAt: string, expectedEndAt: string, expectedTimezone: string, customerName: string, customerEmail: string, customerPhone: string, notes: string, ...request, ...confirmation }, ['storeId', 'listingId', 'slotId', 'quantity', 'expectedUnitPrice', 'expectedCurrency', 'expectedStartAt', 'expectedEndAt', 'expectedTimezone', 'customerName', 'customerEmail', 'customerPhone', 'requestId', 'confirmed'], 'bookings:write', false),
   tool('list_my_bookings', 'View only appointments created by this connected customer through ChatGPT. Use storeId from the booking result. Follow nextCursor for more.', { ...store, cursor: string }, ['storeId'], 'bookings:read'),
   tool('request_booking_change', 'Ask the business to cancel or reschedule your own ChatGPT booking. Show requested changes and obtain confirmation. Changes require business approval; the existing appointment stays unchanged.', { ...store, bookingId: string, action: { type: 'string', enum: ['cancel', 'reschedule'] }, requestedDate: string, requestedTime: string, note: string, ...request, ...confirmation }, ['storeId', 'bookingId', 'action', 'requestId', 'confirmed'], 'bookings:write', false),
-  tool('get_service_appointment_hours', 'Read each selected direct service’s existing weekday appointment hours in Ghana time for a store you own (use exact serviceIds from list_services). Does not read customer records or modify appointments.', { ...store, serviceIds: { type: 'array', maxItems: 10, uniqueItems: true, items: string } }, ['storeId', 'serviceIds'], 'service-hours:read'),
+  tool('get_service_appointment_hours', 'Read each selected direct service’s existing weekly appointment hours in Ghana time for a store you own (use exact serviceIds from list_services). Does not read customer records or modify appointments.', { ...store, serviceIds: { type: 'array', maxItems: 10, uniqueItems: true, items: string } }, ['storeId', 'serviceIds'], 'service-hours:read'),
   tool('preview_service_appointment_hours', 'Preview new weekly appointment hours for up to 10 exact direct services in your owned store. Supply only fields the owner asked to change. Show the existing and proposed hours in Ghana time, including days, duration, and booking window, then request explicit approval. Does not change existing bookings, published events or store-wide settings.', { ...store, changes: hoursChanges }, ['storeId', 'changes'], 'service-hours:read'),
   tool('update_service_appointment_hours', 'Save only the exact service appointment changes and previewRevision returned by preview_service_appointment_hours after displaying them to the owner and receiving explicit approval. Never set confirmed without approval. Does not change existing bookings, event slots, pricing, publication, or store defaults.', { ...store, changes: hoursChanges, previewRevision: string, ...request, ...confirmation }, ['storeId', 'changes', 'previewRevision', 'requestId', 'confirmed'], 'service-hours:write', false, true),
   tool('get_store_navigation', 'Read the dashboard pages and configurable page IDs for a store you own. This does not edit your public website or grant anyone access.', store, ['storeId'], 'navigation:read'),
@@ -292,6 +292,16 @@ export async function executeTool(db: Firestore, name: string, args: Args, uid?:
         const data = (await (tx ? tx.get(product) : product.get())).data()
         if (!data || data.storeId !== storeId || data.itemType !== 'service'
           || ['archived', 'deleted', 'removed'].includes(str(data.status).toLowerCase())) return fail('Service is unavailable in the selected store')
+        const alias = key === serviceId ? 'draft-' + key : key
+        // A legacy alias must not let this change the effective schedule of a
+        // second, real service. Keep document ownership checks exact.
+        if (mode === 'change' && alias.length <= 180 && !/^__.*__$/.test(alias)) {
+          const twin = db.collection('products').doc(alias)
+          const related = (await (tx ? tx.get(twin) : twin.get())).data()
+          if (related?.storeId === storeId && related.itemType === 'service') {
+            return fail('Two service records use the same appointment alias. Review them in Sedifex before changing either service’s hours.')
+          }
+        }
         const slots = storeRef.collection('integrationAvailabilitySlots')
         // Exact product identity for ownership. Check both exact and historical
         // normalized slot references to avoid reinterpreting an event as hours.
@@ -299,7 +309,6 @@ export async function executeTool(db: Firestore, name: string, args: Args, uid?:
           const query = slots.where('serviceId', '==', linkedId).limit(1)
           if (!(await (tx ? tx.get(query) : query.get())).empty) return fail('This service uses scheduled event slots. Manage its dates and times in Sedifex.')
         }
-        const alias = key === serviceId ? 'draft-' + key : key
         const hasOverride = ownField(overrides, serviceId) || ownField(overrides, alias)
         const override = navObject(ownField(overrides, serviceId) ? overrides[serviceId] : ownField(overrides, alias) ? overrides[alias] : undefined)
         const before = serviceHoursView({ ...availability, ...override })
