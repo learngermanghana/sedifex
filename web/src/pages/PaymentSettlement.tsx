@@ -49,6 +49,67 @@ const paymentTemplates = {
 
 const digitsOnly = (value: string, max: number) => value.replace(/\D/g, '').slice(0, max)
 
+type DonationReadiness =
+  | { ready: true; siteOrigin: string; commissionPercent: number }
+  | { ready: false; reason?: string }
+
+const donationNextSteps: Record<string, string> = {
+  'site-not-registered': 'Ask Sedifex support to register your donation website for this workspace.',
+  'payout-not-linked': 'Set up a payout account below. If you already have a Paystack subaccount, ask Sedifex support to link it rather than creating a duplicate.',
+  'payout-not-verified': 'Verify the payout account in Paystack, then ask Sedifex support to confirm it is linked to this workspace.',
+  'provider-unavailable': 'Paystack verification is unavailable. Try again before accepting donations.',
+}
+
+function DonationReadinessCheck({ storeId }: { storeId: string }) {
+  const [result, setResult] = useState<DonationReadiness | null>(null)
+  const [checking, setChecking] = useState(false)
+
+  async function check() {
+    if (checking) return
+    setChecking(true)
+    setResult(null)
+    try {
+      const lookup = httpsCallable<{ storeId: string }, DonationReadiness>(functions, 'fetchFoundationDonationReadiness')
+      const { data } = await lookup({ storeId })
+      if (data?.ready === true && typeof data.siteOrigin === 'string'
+        && typeof data.commissionPercent === 'number'
+        && Number.isFinite(data.commissionPercent) && data.commissionPercent >= 0 && data.commissionPercent <= 100) {
+        const origin = new URL(data.siteOrigin)
+        if (origin.protocol === 'https:' && origin.origin === data.siteOrigin) {
+          setResult(data)
+          return
+        }
+      }
+      setResult(data?.ready === false && typeof data.reason === 'string' ? data : { ready: false })
+    } catch {
+      setResult({ ready: false, reason: 'provider-unavailable' })
+    } finally {
+      setChecking(false)
+    }
+  }
+
+  return (
+    <section className="account-overview__settings-card" aria-labelledby="donation-readiness">
+      <div className="account-overview__section-header">
+        <h2 id="donation-readiness">Donation setup</h2>
+        <p className="account-overview__hint">Check the donation website and linked payout account. This does not publish a Donate button or start a payment.</p>
+      </div>
+      <button type="button" className="button button--secondary" onClick={() => void check()} disabled={checking}>{checking ? 'Checking…' : 'Check donation setup'}</button>
+      {result ? <div className="account-overview__banner" role="status">
+        {result.ready ? <>
+          <p><strong>Website and payout account verified.</strong></p>
+          <p>Registered website: {result.siteOrigin}</p>
+          <p>Paystack subaccount: {result.commissionPercent}% to Sedifex, {Math.round((100 - result.commissionPercent) * 100) / 100}% to the payout account, before any separate fees.</p>
+          <p>Test checkout before inviting donors. No payment or publishing changes were made by this check.</p>
+        </> : <>
+          <p><strong>Donation setup not verified yet.</strong></p>
+          <p>{(result.reason && Object.prototype.hasOwnProperty.call(donationNextSteps, result.reason) ? donationNextSteps[result.reason] : null) ?? 'Try checking again or contact Sedifex support before accepting donations.'}</p>
+        </>}
+      </div> : null}
+    </section>
+  )
+}
+
 export default function PaymentSettlement() {
   const { storeId, isLoading: storeLoading, error: storeError } = useActiveStore()
   const { memberships } = useMemberships()
@@ -200,6 +261,7 @@ export default function PaymentSettlement() {
       {storeId && !isOwner ? <div className="account-overview__error" role="alert">Only the workspace owner can set up settlement.</div> : null}
       {storeId && isOwner ? (
         <>
+          <DonationReadinessCheck key={storeId} storeId={storeId} />
           <section className="account-overview__settings-card" aria-labelledby="settlement-status">
             <div className="account-overview__section-header">
               <h2 id="settlement-status">Current setup</h2>
