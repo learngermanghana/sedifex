@@ -9,8 +9,16 @@ export function memoryDb(seed: Record<string, Record<string, any>> = {}) {
   let records = new Map(Object.entries(seed)), serial = 0, queue = Promise.resolve()
   function snapshot(path: string) { return { id: path.split('/').pop()!, exists: records.has(path), data: () => records.get(path) } }
   function query(path: string, filters: any[] = [], size = Infinity, cursor = ''): any {
-    return { doc: (value?: string) => ref(path + '/' + (value || `auto_${++serial}`)), where: (field: string, op: string, value: any) => query(path, [...filters, [field, value]], size, cursor), orderBy: () => query(path, filters, size, cursor), limit: (n: number) => query(path, filters, n, cursor), startAfter: (id: string) => query(path, filters, size, id), get: async () => {
-      const docs = [...records.keys()].filter(p => p.startsWith(path + '/') && p.split('/').length === path.split('/').length + 1 && p.split('/').pop()! > cursor && filters.every(([f, v]) => records.get(p)?.[f] === v)).sort().slice(0, size).map(snapshot)
+    return { doc: (value?: string) => ref(path + '/' + (value || `auto_${++serial}`)), where: (field: string, op: string, value: any) => query(path, [...filters, [field, op, value]], size, cursor), orderBy: () => query(path, filters, size, cursor), limit: (n: number) => query(path, filters, n, cursor), startAfter: (id: string) => query(path, filters, size, id), get: async () => {
+      const comparable = (v: any) => typeof v?.toMillis === 'function' ? v.toMillis() : v instanceof Date ? +v : v
+      const docs = [...records.keys()].filter(p => p.startsWith(path + '/') && p.split('/').length === path.split('/').length + 1 && p.split('/').pop()! > cursor && filters.every(([f, op, v]) => {
+        const left = comparable(records.get(p)?.[f]), right = comparable(v)
+        if (op === '==') return left === right
+        if (typeof left !== typeof right) return false
+        if (op === '>=') return left >= right
+        if (op === '<') return left < right
+        throw new Error('Unsupported test query operator: ' + op)
+      })).sort().slice(0, size).map(snapshot)
       return { docs, size: docs.length, empty: !docs.length }
     } }
   }
