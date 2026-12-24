@@ -19,7 +19,7 @@ type BookingResult = {
 
 const endpoint = (import.meta.env.VITE_FIREBASE_FUNCTIONS_BASE_URL || import.meta.env.VITE_SEDIFEX_FUNCTIONS_BASE_URL || 'https://us-central1-sedifex-web.cloudfunctions.net').replace(/\/$/, '') + '/v1IntegrationBookings'
 
-export default function PublicBookingPage() {
+export default function PublicBookingPage({ shortLink = false }: { shortLink?: boolean }) {
   const { slug = '' } = useParams()
   const [revision, setRevision] = useState(0)
   const [catalog, setCatalog] = useState<Catalog | null>(null)
@@ -55,7 +55,7 @@ export default function PublicBookingPage() {
     setCustomer({ name: '', email: '', phone: '' })
     userNavigated.current = false
     setError('')
-    fetch(`${endpoint}?publicCatalog=1&slug=${encodeURIComponent(slug)}`, { signal: controller.signal })
+    fetch(`${endpoint}?publicCatalog=1&slug=${encodeURIComponent(slug)}${shortLink ? '&shortLink=1' : ''}`, { signal: controller.signal })
       .then(async response => {
         if (!response.ok) throw new Error('This booking page is unavailable.')
         const data = await response.json() as Catalog
@@ -63,7 +63,7 @@ export default function PublicBookingPage() {
       })
       .catch(error => { if (!controller.signal.aborted) setError(error.message || 'Unable to load appointments.') })
     return () => controller.abort()
-  }, [slug, revision])
+  }, [slug, revision, shortLink])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
