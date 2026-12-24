@@ -66,6 +66,7 @@ export default function PaymentSettlement() {
   const [isLoadingBanks, setIsLoadingBanks] = useState(false)
   const [isLoadingStatus, setIsLoadingStatus] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
+  const [reviewStoreId, setReviewStoreId] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState('')
 
   const activeMembership = useMemo(() => {
@@ -74,6 +75,7 @@ export default function PaymentSettlement() {
   }, [memberships, storeId])
   const isOwner = activeMembership?.role === 'owner'
   const template = paymentTemplates[paymentType]
+  const reviewing = Boolean(storeId && reviewStoreId === storeId)
 
   const filteredOptions = useMemo(() => {
     const selectedType = paymentType === 'mobile_money' ? 'mobile_money' : 'bank'
@@ -126,6 +128,8 @@ export default function PaymentSettlement() {
   }
 
   useEffect(() => {
+    setReviewStoreId(null)
+    setPaymentNumber('')
     void refreshSubaccount()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storeId, isOwner])
@@ -142,13 +146,18 @@ export default function PaymentSettlement() {
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault()
-    if (!storeId || !isOwner) return
+    if (!storeId || !isOwner || isSaving) return
     const cleanBusinessName = businessName.trim()
     const cleanRoutingCode = routingCode.trim()
     const cleanPaymentNumber = digitsOnly(paymentNumber, 20)
     if (!cleanBusinessName) return setErrorMessage('Business name is required.')
     if (!cleanRoutingCode) return setErrorMessage('Select a bank/mobile money provider or enter the Paystack routing code.')
     if (cleanPaymentNumber.length < 8) return setErrorMessage('Enter a valid payment number.')
+    if (!reviewing) {
+      setErrorMessage('')
+      setReviewStoreId(storeId)
+      return
+    }
 
     try {
       setIsSaving(true)
@@ -168,6 +177,7 @@ export default function PaymentSettlement() {
       const response = await callable(payload)
       setStatus({ ...((response.data ?? {}) as SetupStatus), configured: true })
       setPaymentNumber('')
+      setReviewStoreId(null)
       const action = (response.data as { action?: string } | undefined)?.action
       publish({ message: action === 'updated' ? 'Payout details updated in Paystack.' : 'Payout details saved and Paystack subaccount created.', tone: 'success' })
     } catch (error) {
@@ -207,8 +217,19 @@ export default function PaymentSettlement() {
             </dl>
           </section>
           <section className="account-overview__settings-card" aria-labelledby="settlement-form">
-            <div className="account-overview__section-header"><h2 id="settlement-form">Create or update payout details</h2><p className="account-overview__hint">Saving creates or updates the Paystack subaccount immediately. Choose bank or mobile money to auto-fill the Paystack routing code.</p></div>
+            <div className="account-overview__section-header"><h2 id="settlement-form">Create or update payout details</h2><p className="account-overview__hint">Review the payout details before sending them to Paystack. For donations, leave checkout off until Sedifex confirms the correct workspace and verified payout route.</p></div>
             <form className="account-overview__profile-form" onSubmit={handleSubmit}>
+              {reviewing ? (
+                <section className="account-overview__banner" role="region" aria-label="Review payout details">
+                  <h3>Review payout details</h3>
+                  <p>Workspace: {storeId}</p>
+                  <p>Business name submitted to Paystack: {businessName.trim()}</p>
+                  <p>Provider: {selectedOption?.name ?? routingCode.trim()}</p>
+                  <p>Payment number: •••• {paymentNumber.slice(-4)}</p>
+                  <p>Confirming changes the Paystack payout setup for this workspace. Sedifex applies its configured commission. Confirm the resulting split and verification status before accepting donations.</p>
+                  <button type="button" className="button button--secondary" onClick={() => setReviewStoreId(null)} disabled={isSaving}>Edit details</button>
+                </section>
+              ) : <>
               <div className="payout-settings__methods" role="group" aria-label="Payout method">
                 <button type="button" aria-pressed={paymentType === 'bank'} className={`button ${paymentType === 'bank' ? 'button--primary' : 'button--secondary'}`} onClick={() => { setPaymentType('bank'); setSelectedBankCode(''); setRoutingCode('') }}>Bank account</button>
                 <button type="button" aria-pressed={paymentType === 'mobile_money'} className={`button ${paymentType === 'mobile_money' ? 'button--primary' : 'button--secondary'}`} onClick={() => { setPaymentType('mobile_money'); setSelectedBankCode(''); setRoutingCode('') }}>Mobile money</button>
@@ -237,8 +258,9 @@ export default function PaymentSettlement() {
                 {selectedOption ? <p><strong>Selected provider:</strong> {selectedOption.name} ({selectedOption.code})</p> : null}
                 <button type="button" className="button button--secondary" onClick={() => setPaymentNumber(digitsOnly(contactPhone, 20))} disabled={!contactPhone}>Use contact phone as payment number</button>
               </div>
+              </>}
               {errorMessage ? <p className="account-overview__error" role="alert">{errorMessage}</p> : null}
-              <div className="account-overview__actions"><p className="account-overview__hint">Sedifex stores the Paystack subaccount code and masked payment number. Commission remains controlled by Sedifex.</p><button type="submit" className="button button--primary" disabled={isSaving}>{isSaving ? 'Saving…' : 'Save payout account'}</button></div>
+              <div className="account-overview__actions"><p className="account-overview__hint">Sedifex stores the Paystack subaccount code and masked payment number. Commission remains controlled by Sedifex.</p><button type="submit" className="button button--primary" disabled={isSaving}>{isSaving ? 'Saving…' : reviewing ? 'Confirm payout setup' : 'Review payout details'}</button></div>
             </form>
           </section>
         </>
