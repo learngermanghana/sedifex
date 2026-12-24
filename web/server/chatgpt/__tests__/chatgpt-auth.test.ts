@@ -206,6 +206,55 @@ describe('OAuth and MCP authorization', () => {
     expect((await run('update_store_navigation', update, both.body.access_token)).body.result.structuredContent.saved).toBe(true)
     expect(db.get('storeSettings/shop')?.navigation.enabledModules).toContain('donor-management')
   })
+  it('previews and saves selected service appointment hours through the owner MCP endpoint', async () => {
+    const db = memoryDb({
+      'stores/shop': { ownerUid: 'customer' },
+      'products/draft-consult': { storeId: 'shop', itemType: 'service', name: 'Consultation', price: 100 },
+      'products/coach': { storeId: 'shop', itemType: 'service', name: 'Coaching', price: 80 },
+      'stores/shop/integrationBookings/prior': { serviceId: 'consult', bookingTime: '09:00' },
+      'storeSettings/shop': { navigation: { industry: 'shop' }, publicBooking: { enabled: true, availability: {
+        start: '09:00', end: '17:00', duration: 30, blockedDates: ['2099-09-04'], enforceWebsiteAvailability: false,
+        serviceOverrides: { consult: { duration: 45 }, other: { start: '10:00', end: '14:00' } },
+      } } },
+    })
+    mock.db = db.db
+    const run = (name: string, args: Record<string, unknown>, token: string) => call(mcp, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }, 'Bearer ' + token)
+    const { result: read } = await connect('service-hours:read')
+    const { result: both } = await connect('service-hours:read service-hours:write')
+    const readToken = read.body.access_token, writeToken = both.body.access_token
+    const init = db.get('storeSettings/shop')!
+    const current = await run('get_service_appointment_hours', { storeId: 'shop', serviceIds: ['draft-consult'] }, readToken)
+    expect(current.body.result.structuredContent).toMatchObject({ timezone: 'Africa/Accra', enforcedForWebsite: false, services: [{ before: { duration: 45 } }] })
+    const change = { storeId: 'shop', changes: [{ serviceId: 'draft-consult', days: [5, 1], start: '10:00' }, { serviceId: 'coach', end: '16:00' }] }
+    const preview = (await run('preview_service_appointment_hours', change, readToken)).body.result.structuredContent
+    expect(preview).toMatchObject({ saved: false, services: [
+      { serviceId: 'coach', before: { end: '17:00' }, after: { end: '16:00' } },
+      { serviceId: 'draft-consult', before: { duration: 45, start: '09:00' }, after: { duration: 45, days: [1, 5], start: '10:00' } },
+    ] })
+    expect(db.get('storeSettings/shop')).toEqual(init)
+    const previewRef = 'chatgpt_service_hours_previews/' + preview.previewRevision
+    const savedPreview = db.get(previewRef)!
+    const payload = { storeId: 'shop', changes: preview.changes, previewRevision: preview.previewRevision, requestId: 'service_hours_mcp_01', confirmed: true }
+    expect((await run('update_service_appointment_hours', payload, readToken)).statusCode).toBe(403)
+    expect((await run('update_service_appointment_hours', { ...payload, confirmed: false }, writeToken)).body.error.code).toBe(-32602)
+    const tampered = await run('update_service_appointment_hours', { ...payload, changes: [{ serviceId: 'coach', end: '15:00' }] }, writeToken)
+    expect(tampered.body.result.isError).toBe(true)
+    db.put('storeSettings/shop', { ...init, publicBooking: { ...init.publicBooking, availability: { ...init.publicBooking.availability, end: '18:00' } } })
+    expect((await run('update_service_appointment_hours', payload, writeToken)).body.result.isError).toBe(true)
+    db.put('storeSettings/shop', init)
+    db.put(previewRef, { ...savedPreview, expiresAt: new Date(0) })
+    expect((await run('update_service_appointment_hours', payload, writeToken)).body.result.isError).toBe(true)
+    db.put(previewRef, savedPreview)
+    expect((await run('update_service_appointment_hours', payload, writeToken)).body.result.structuredContent).toMatchObject({ saved: true, availabilityRefreshSeconds: 60 })
+    expect((await run('update_service_appointment_hours', payload, writeToken)).body.result.structuredContent).toMatchObject({ saved: true, duplicate: true })
+    expect(db.get('storeSettings/shop')).toMatchObject({ navigation: init.navigation, publicBooking: { enabled: true, availability: {
+      start: '09:00', end: '17:00', duration: 30, blockedDates: ['2099-09-04'], enforceWebsiteAvailability: false,
+      serviceOverrides: { consult: { duration: 45 }, other: { start: '10:00', end: '14:00' }, 'draft-consult': { start: '10:00', days: [1, 5], duration: 45 }, coach: { end: '16:00' } },
+    } } })
+    expect(db.get('stores/shop/integrationBookings/prior')).toEqual({ serviceId: 'consult', bookingTime: '09:00' })
+    expect(db.get('products/draft-consult')?.price).toBe(100)
+    expect(db.get(previewRef)).toBeUndefined()
+  })
   it('limits authenticated tool traffic across requests', async () => {
     const { result } = await connect('bookings:read')
     const request = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_my_bookings', arguments: { storeId: 'shop' } } }
@@ -217,6 +266,7 @@ describe('OAuth and MCP authorization', () => {
     expect(response.statusCode).toBe(200)
     const definitions = new Map<string, any>(response.body.result.tools.map((tool: any) => [tool.name, tool]))
     for (const [name, scope, required] of [
+      ['update_service_appointment_hours', 'service-hours:write', ['storeId', 'changes', 'previewRevision', 'requestId', 'confirmed']],
       ['create_product', 'inventory:write', ['storeId', 'name', 'price', 'currency', 'requestId', 'confirmed']],
       ['create_service', 'services:write', ['storeId', 'name', 'price', 'durationMinutes', 'requestId', 'confirmed']],
       ['create_blog_draft', 'blog:write', ['storeId', 'title', 'content', 'requestId', 'confirmed']],
