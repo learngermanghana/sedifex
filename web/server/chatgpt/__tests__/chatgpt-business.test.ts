@@ -92,6 +92,24 @@ describe('Merchant business tools',()=>{
   m.put('stores/shop/integrationAvailabilitySlots/newslot',{...m.get('stores/shop/integrationAvailabilitySlots/newslot'),seatsBooked:0})
   expect((await call(m,'manage_store_booking',args)).status).toBe('rescheduled');expect(m.get('stores/shop/integrationAvailabilitySlots/slot')?.seatsBooked).toBe(0);expect(m.get('stores/shop/integrationAvailabilitySlots/newslot')?.seatsBooked).toBe(2)
  })
+ it('previews a scheduled move and leaves both reservations alone when the replacement time changes', async()=>{
+  const m=seed(), refs={storeId:'shop',bookingId:'booking',newSlotId:'newslot'}
+  const slot='stores/shop/integrationAvailabilitySlots/newslot'
+  const request=await call(m,'preview_store_booking_reschedule',refs)
+  expect(request).toMatchObject({saved:false,before:{date:'2027-01-02'},after:{startAt:'2027-02-01T10:00:00.000Z'},currentPrice:40,paymentChanged:false})
+  await expect(call(m,'preview_store_booking_reschedule',refs,'staff')).rejects.toThrow('Store owner')
+  const save={...refs,expectedRevision:request.expectedRevision,previewRevision:request.previewRevision,previewAtMs:request.previewAtMs,confirmed:true,requestId:'reviewed-move-1'}
+  const original=m.get(slot)
+  m.put(slot,{...original,startAt:'2027-02-01T11:00:00Z',endAt:'2027-02-01T12:00:00Z'})
+  await expect(call(m,'reschedule_store_booking',save)).rejects.toThrow('changed')
+  expect(m.get('stores/shop/integrationBookings/booking')?.bookingDate).toBe('2027-01-02')
+  expect(m.get('stores/shop/integrationAvailabilitySlots/slot')?.seatsBooked).toBe(2)
+  m.put(slot,original!)
+  expect(await call(m,'reschedule_store_booking',save)).toMatchObject({status:'rescheduled',date:'2027-02-01',paymentStatus:null})
+  expect(m.get('stores/shop/integrationBookings/booking')?.paymentAmount).toBe(40)
+  expect(m.get(slot)?.seatsBooked).toBe(2)
+  expect((await call(m,'reschedule_store_booking',save)).duplicate).toBe(true)
+ })
  it('queues saved-recipient reminders, rejects changed recipients and throttles repeats',async()=>{
   const m=seed(),current=await call(m,'get_store_booking',booking),args={...booking,expectedRevision:current.revision,expectedEmail:'client@example.com',confirmed:true,requestId:'reminder-1'}
   await expect(call(m,'send_booking_reminder',{...args,expectedEmail:'attacker@example.com'})).rejects.toThrow('Recipient')
