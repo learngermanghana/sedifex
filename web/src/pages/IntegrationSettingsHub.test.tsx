@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import React from 'react'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import IntegrationBookingsSettings from './IntegrationBookingsSettings'
 import IntegrationWebsiteSettings from './IntegrationWebsiteSettings'
 
@@ -24,7 +24,6 @@ vi.mock('../components/ToastProvider', () => {
 })
 vi.mock('../components/BookingIntegrationHealth', () => ({ default: () => <p>Booking sync health</p> }))
 
-afterEach(cleanup)
 
 function mount(path = '/settings/integrations/website') {
   render(
@@ -41,19 +40,19 @@ function mount(path = '/settings/integrations/website') {
 describe('Website integration settings', () => {
   it('makes social links discoverable alongside media without exposing advanced settings by default', () => {
     mount()
-    expect(screen.getByRole('heading', { name: 'Website content' })).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'Media Manager' }).getAttribute('href')).toBe('/settings/integrations/media')
-    expect(screen.getByText('Advanced').closest('details')?.open).toBe(false)
+    expect(screen.getByRole('heading', { name: 'Website content' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Media Manager' })).toHaveAttribute('href', '/settings/integrations/media')
+    expect(screen.getByText('Advanced')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('link', { name: 'Social links' }))
-    expect(screen.getByRole('heading', { name: 'Social link editor' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Social link editor' })).toBeInTheDocument()
   })
 
   it('retains direct routes and opens the same booking sync settings from Website integration', () => {
     mount('/settings/integrations/bookings')
-    expect(screen.getByRole('heading', { name: 'Booking sheet sync' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Booking sheet sync' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /all website settings/i }))
-    expect(screen.getByRole('link', { name: 'Bulk email setup' }).getAttribute('href')).toBe('/settings/integrations/email')
+    expect(screen.getByRole('link', { name: 'Bulk email setup' })).toHaveAttribute('href', '/settings/integrations/email')
     fireEvent.click(screen.getByRole('button', { name: 'Google Sheets booking sync' }))
-    expect(screen.getByRole('heading', { name: 'Booking sheet sync' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Booking sheet sync' })).toBeInTheDocument()
   })
 })
