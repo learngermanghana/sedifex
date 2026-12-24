@@ -8,6 +8,7 @@ export const scopeDescriptions = {
   'reminders:write': 'Send standard booking email reminders to saved customer addresses after your approval.',
   'customer-balances:read': 'Read the recorded Customers balance for a store you own. Does not change balances or verify payments.',
   'payments:read': 'View store booking payment links and prepare a manual refund handoff. Does not charge or refund customers.',
+  'customers:write': 'Add approved new customer contact records to stores you own. Does not send messages or change balances.',
   'stores:read': 'Find stores you own or are assigned to as staff.',
   'services:read': 'View services for stores you own or are assigned to as staff.',
   'services:write': 'Create unpublished services.',
