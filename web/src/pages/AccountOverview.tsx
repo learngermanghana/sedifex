@@ -30,6 +30,9 @@ import { useToast } from '../components/ToastProvider'
 import { useAuthUser } from '../hooks/useAuthUser'
 import { AccountBillingSection } from '../components/AccountBillingSection'
 import NavigationSettingsSection from '../components/NavigationSettingsSection'
+import BookingPublicSettings from './BookingPublicSettings'
+import './Bookings.css'
+import { BOOKING_SETTINGS_SECTION } from '../lib/bookingEmailSettingsRoute'
 import { deleteWorkspaceData } from '../controllers/dataDeletion'
 import { getStoreIdFromRecord } from '../utils/storeId'
 import { normalizeGhanaPhoneDigits, normalizeGhanaPhoneE164 } from '../utils/phone'
@@ -389,6 +392,7 @@ type AccountOverviewProps = {
 type AccountTab =
   | 'workspace'
   | 'navigation'
+  | typeof BOOKING_SETTINGS_SECTION
   | 'integrations'
   | 'promotions'
   | 'billing'
@@ -397,6 +401,7 @@ type AccountTab =
 const SETTINGS_SECTIONS: ReadonlyArray<{ id: AccountTab; label: string }> = [
   { id: 'workspace', label: 'Business details' },
   { id: 'navigation', label: 'Sidebar pages' },
+  { id: BOOKING_SETTINGS_SECTION, label: 'Bookings' },
   { id: 'integrations', label: 'Website integration' },
   { id: 'billing', label: 'Plan & billing' },
   { id: 'team', label: 'Team & access' },
@@ -477,10 +482,9 @@ export default function AccountOverview({
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const accountSection = searchParams.get('section')
-  const accountSections: AccountTab[] = ['workspace', 'navigation', 'integrations', 'billing', 'team', 'data-controls']
   const [fallbackTab, setFallbackTab] = useState<AccountTab>(defaultAccountTab)
-  const isAccountPage = location.pathname === '/account'
-  const activeTab = isAccountPage ? (accountSections.includes(accountSection as AccountTab) ? accountSection as AccountTab : defaultAccountTab) : fallbackTab
+  const isAccountPage = ['/account', '/account/overview'].includes(location.pathname)
+  const activeTab = isAccountPage ? (SETTINGS_SECTIONS.find(section => section.id === accountSection)?.id ?? defaultAccountTab) : fallbackTab
   const setActiveTab = (tab: AccountTab) => {
     setFallbackTab(tab)
     if (isAccountPage) setSearchParams(current => { const next = new URLSearchParams(current); next.set('section', tab); return next })
@@ -542,6 +546,7 @@ export default function AccountOverview({
   }, [memberships, storeId])
 
   const isOwner = activeMembership?.role === 'owner'
+  const visibleSettingsSections = SETTINGS_SECTIONS.filter(section => section.id !== BOOKING_SETTINGS_SECTION || isOwner)
   const pendingMembers = useMemo(
     () => roster.filter(member => member.status === 'pending'),
     [roster],
@@ -1903,17 +1908,20 @@ export default function AccountOverview({
           <label className="account-overview__section-picker">
             <span>Settings section</span>
             <select value={activeTab} onChange={event => {
-              const next = SETTINGS_SECTIONS.find(section => section.id === event.target.value)
+              const next = visibleSettingsSections.find(section => section.id === event.target.value)
               if (next) setActiveTab(next.id)
             }}>
-              {SETTINGS_SECTIONS.map(section => <option key={section.id} value={section.id}>{section.label}</option>)}
+              {visibleSettingsSections.map(section => <option key={section.id} value={section.id}>{section.label}</option>)}
             </select>
           </label>
           {activeTab === 'workspace' && <button type="button" className="button button--secondary account-overview__sidebar-shortcut" onClick={() => setActiveTab('navigation')}>
             Manage sidebar pages
           </button>}
+          {activeTab === 'workspace' && isOwner && <button type="button" className="button button--secondary account-overview__sidebar-shortcut" onClick={() => setActiveTab(BOOKING_SETTINGS_SECTION)}>
+            Manage booking settings
+          </button>}
           <nav className="account-overview__tabs account-overview__tabs--sections" aria-label="Settings sections">
-            {SETTINGS_SECTIONS.map(section => <button
+            {visibleSettingsSections.map(section => <button
               key={section.id}
               type="button"
               className={`account-overview__tab ${activeTab === section.id ? 'is-active' : ''}`}
@@ -2201,6 +2209,11 @@ export default function AccountOverview({
         />
       )}
 
+
+      {!isPromotionsView && activeTab === BOOKING_SETTINGS_SECTION && (
+        isOwner && storeId ? <BookingPublicSettings key={storeId} canManagePaymentVisibility /> :
+          <p role="status">{storeLoading || membershipsLoading ? 'Checking workspace access…' : 'Only the workspace owner can manage booking settings.'}</p>
+      )}
 
       {profile && !isPromotionsView && activeTab === 'integrations' && (
         <section aria-labelledby="account-overview-integrations">

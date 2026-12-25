@@ -1,3 +1,4 @@
+import { BOOKING_EMAIL_SETTINGS_URL } from '../lib/bookingEmailSettingsRoute'
 import { hasAttendanceConfirmation } from '../lib/bookingAttendance';
 import { bookingPresentation, paymentPresentation, recordAmounts, formatRecordAmount } from '../lib/recordStatus';
 import { useStorePreferenceSync } from '../hooks/useStorePreferenceSync';
@@ -640,7 +641,7 @@ export default function Bookings() {
           </div>
           {section === "bookings" && <div className="bookings-page__header-actions">
             <button type="button" className="btn btn-secondary booking-refresh" disabled={loading} onClick={() => void loadBookings()}><BookingIcon name="refresh" /> {loading ? "Refreshing…" : "Refresh"}</button>
-            {canManageNotifications && <Link to="/automation" className="btn btn-secondary">Notification settings</Link>}
+            {canManageNotifications && <Link to={BOOKING_EMAIL_SETTINGS_URL} className="btn btn-secondary">Notification settings</Link>}
             <Link to="/bookings/new" className="button button--primary booking-add">+ Add booking</Link>
           </div>}
         </header>

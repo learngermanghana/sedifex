@@ -3,6 +3,7 @@ import { defaultDb } from './firestore'
 export type AutomationChannelRule = { email: boolean; businessEmail?: boolean; customerEmail?: boolean }
 export type AutomationSettings = {
   emailEnabled: boolean
+  businessBookingEmailsEnabled?: boolean
   paidBookingEmailOnly: boolean
   requireBookingConfirmation?: boolean
   channels: Record<string, AutomationChannelRule>
@@ -41,6 +42,7 @@ export function defaultAutomationSettings(): AutomationSettings {
   }
   return {
     emailEnabled: true,
+    businessBookingEmailsEnabled: true,
     paidBookingEmailOnly: false,
     requireBookingConfirmation: false,
     channels,
@@ -64,6 +66,7 @@ export function parseAutomationSettings(value: unknown): AutomationSettings {
 
   return {
     emailEnabled: source.emailEnabled !== false,
+    businessBookingEmailsEnabled: source.businessBookingEmailsEnabled !== false,
     paidBookingEmailOnly: source.paidBookingEmailOnly === true,
     requireBookingConfirmation: source.paidBookingEmailOnly === true && source.requireBookingConfirmation === true,
     channels,
@@ -89,6 +92,8 @@ export function isEmailAutomationEnabled(settings: AutomationSettings, eventType
 
 export function isBookingEmailDeliveryEnabled(settings: AutomationSettings, eventType: string, automaticBookingEmail: boolean, recipientType: string, data: RecordMap) {
   if (!isEmailAutomationEnabled(settings, eventType, automaticBookingEmail)) return false
+  if (recipientType === 'store' && settings.businessBookingEmailsEnabled === false
+      && (eventType.startsWith('booking.') || automaticBookingEmail)) return false
   if (settings.paidBookingEmailOnly && (eventType.startsWith('booking.') || automaticBookingEmail)) {
     if (settings.requireBookingConfirmation) {
       return eventType === 'booking.payment_confirmed' && data.paidConfirmedAutomation === true

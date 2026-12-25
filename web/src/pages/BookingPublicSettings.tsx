@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { collection, doc, getDoc, getDocs, query, setDoc, where } from 'firebase/firestore'
 import { db } from '../firebase'
+import BusinessBookingEmailsToggle from './BusinessBookingEmailsToggle'
 import { useActiveStore } from '../hooks/useActiveStore'
 
 const days = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday']
@@ -88,6 +89,7 @@ export default function BookingPublicSettings({ canManagePaymentVisibility }: { 
  <p>On Sedifex Book, bookable services use saved hours or the 9:00 AM to 8:00 PM Ghana-time default. Customers can pay when booking; confirmation is separate. Item exceptions, quotes and fixed events keep their own settings.</p>
  <label className="booking-settings-toggle"><input type="checkbox" disabled={!canManagePaymentVisibility} checked={paidOnly} onChange={e=>setPaidOnly(e.target.checked)}/> Only show online bookings after full payment</label>
  <p>Store owners can apply this to new paid service bookings on Sedifex Book and connected websites. Payment does not confirm the appointment. Free services, manual bookings, and scheduled event slots are unchanged.</p>
+ {canManagePaymentVisibility && storeId && <BusinessBookingEmailsToggle key={storeId} storeId={storeId} />}
  <label>Service hours<select value={selectedService} onChange={e=>setSelectedService(e.target.value)}><option value="">Default hours (all services)</option>{services.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
  {selectedService && settings.serviceOverrides[selectedService] && <button type="button" onClick={removeOverride}>Use default hours</button>}
  <legend>Available days</legend><div className="booking-weekdays">{[1,2,3,4,5,6,0].map(day=><label key={day}><input type="checkbox" checked={hours.days.includes(day)} onChange={e=>changeHours({days:e.target.checked?[...hours.days,day]:hours.days.filter(d=>d!==day)})}/>{days[day]}</label>)}</div>
