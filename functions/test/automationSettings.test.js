@@ -54,6 +54,16 @@ const split = parseAutomationSettings({ channels: { 'booking.received': { email:
 assert.equal(isBookingEmailDeliveryEnabled(split, 'booking.received', false, 'store', {}), false)
 assert.equal(isBookingEmailDeliveryEnabled(split, 'booking.received', false, 'customer', {}), true)
 
+const mutedBusiness = parseAutomationSettings({ businessBookingEmailsEnabled: false })
+assert.equal(isBookingEmailDeliveryEnabled(mutedBusiness, 'booking.received', false, 'store', {}), false)
+assert.equal(isBookingEmailDeliveryEnabled(mutedBusiness, 'booking.received', false, 'customer', {}), true)
+assert.equal(isBookingEmailDeliveryEnabled(mutedBusiness, 'order.confirmed', false, 'store', {}), true)
+assert.equal(isBookingEmailDeliveryEnabled(mutedBusiness, 'customer.portal_shared', true, 'store', {}), false)
+const paidConfirmed = { paymentVerified: true, bookingStatus: 'confirmed', paidConfirmedAutomation: true }
+const strictMuted = { ...strict, businessBookingEmailsEnabled: false }
+assert.equal(isBookingEmailDeliveryEnabled(strictMuted, 'booking.payment_confirmed', false, 'store', paidConfirmed), false)
+assert.equal(isBookingEmailDeliveryEnabled(strictMuted, 'booking.payment_confirmed', false, 'customer', paidConfirmed), true)
+
 async function checkTransactionalDelivery() {
   const { defaultDb } = require('../lib/firestore')
   const { deliverTransactionalEmail } = require('../lib/emailDelivery')

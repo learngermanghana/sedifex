@@ -48,6 +48,7 @@ async function assertOwnerAccess(storeId: string, context: functions.https.Calla
 function responseSettings(settings: AutomationSettings) {
   return {
     emailEnabled: settings.emailEnabled,
+    businessBookingEmailsEnabled: settings.businessBookingEmailsEnabled !== false,
     paidBookingEmailOnly: settings.paidBookingEmailOnly,
     requireBookingConfirmation: settings.requireBookingConfirmation === true,
     channels: settings.channels,
@@ -66,22 +67,33 @@ export const saveAutomationCenterSettings = functions.https.onCall(async (data, 
   const storeId = text(data?.storeId, 180)
   if (!storeId) throw new functions.https.HttpsError('invalid-argument', 'storeId is required')
   await assertOwnerAccess(storeId, context)
+  if (typeof data?.businessBookingEmailsEnabled === 'boolean') {
+    if (data.settings !== undefined) throw new functions.https.HttpsError('invalid-argument', 'Send only the booking email switch')
+    const businessBookingEmailsEnabled = data.businessBookingEmailsEnabled
+    await automationSettingsRef(storeId).set({
+      businessBookingEmailsEnabled,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedBy: context.auth?.uid || null,
+    }, { merge: true })
+    return { ok: true, businessBookingEmailsEnabled }
+  }
   const rawSettings = data?.settings
   if (!rawSettings || typeof rawSettings !== 'object' || Array.isArray(rawSettings)) {
     throw new functions.https.HttpsError('invalid-argument', 'settings are required')
   }
 
   const settings = sanitizeAutomationSettings(rawSettings)
+  const { businessBookingEmailsEnabled: _businessBookingEmailsEnabled, ...existingSettings } = responseSettings(settings)
   const now = admin.firestore.FieldValue.serverTimestamp()
   await automationSettingsRef(storeId).set({
-    ...responseSettings(settings),
+    ...existingSettings,
     // Ignore retired SMS settings even for old clients; do not alter historical credit records.
     smsEnabled: false,
     updatedAt: now,
     updatedBy: context.auth?.uid || null,
   }, { merge: true })
 
-  return { ok: true, settings: responseSettings(settings) }
+  return { ok: true, settings: existingSettings }
 })
 
 export const getAutomationEmailHistory = functions.https.onCall(async (data, context) => {

@@ -4,10 +4,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 
-const { getDocs, getDoc, setDoc } = vi.hoisted(() => ({
+const { getDocs, getDoc, setDoc, memberships } = vi.hoisted(() => ({
   getDocs: vi.fn(),
   getDoc: vi.fn(),
   setDoc: vi.fn(),
+  memberships: vi.fn(),
 }))
 vi.mock('firebase/firestore', () => ({
   collection: (_db: unknown, ...path: string[]) => path.join('/'),
@@ -17,7 +18,7 @@ vi.mock('firebase/firestore', () => ({
 }))
 vi.mock('../firebase', () => ({ db: {} }))
 vi.mock('../hooks/useActiveStore', () => ({ useActiveStore: () => ({ storeId: 'test/store' }) }))
-vi.mock('../hooks/useMemberships', () => ({ useMemberships: () => ({ memberships: [] }) }))
+vi.mock('../hooks/useMemberships', () => ({ useMemberships: () => ({ memberships: memberships() }) }))
 vi.mock('../hooks/useStorePreferenceSync', () => ({ useStorePreferenceSync: vi.fn() }))
 
 import Bookings from './Bookings'
@@ -34,6 +35,7 @@ beforeEach(() => {
   getDoc.mockReset().mockResolvedValue({ data: () => ({}) })
   getDocs.mockReset().mockResolvedValue(page())
   setDoc.mockReset()
+  memberships.mockReset().mockReturnValue([])
 })
 
 describe('Bookings first-booking setup', () => {
@@ -57,6 +59,22 @@ describe('Bookings first-booking setup', () => {
     expect(screen.getByRole('heading', { name: 'Your booking link' })).toBeVisible()
     expect(screen.getByRole('textbox', { name: 'Your booking link' })).toHaveValue(bookingUrl)
     expect(setDoc).not.toHaveBeenCalled()
+  })
+
+  it('takes owners from the booking shortcut to the Settings email section', async () => {
+    memberships.mockReturnValue([{ storeId: 'test/store', role: 'owner' }])
+    showBookings()
+    await screen.findByRole('heading', { name: 'No bookings yet' })
+    expect(screen.getByRole('link', { name: 'Notification settings' }))
+      .toHaveAttribute('href', '/account?section=booking-settings')
+    expect(setDoc).not.toHaveBeenCalled()
+  })
+
+  it('keeps the notification shortcut hidden for staff', async () => {
+    memberships.mockReturnValue([{ storeId: 'test/store', role: 'staff' }])
+    showBookings()
+    await screen.findByRole('heading', { name: 'No bookings yet' })
+    expect(screen.queryByRole('link', { name: 'Notification settings' })).not.toBeInTheDocument()
   })
 
   it('hides an online checkout attempt even if its status is paid, then shows a verified payment', async () => {
