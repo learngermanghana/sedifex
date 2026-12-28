@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import * as functions from 'firebase-functions/v1'
 import { admin, defaultDb } from '../firestore'
 
@@ -102,9 +103,44 @@ export const commitSale = functions.https.onCall(async (data, context) => {
   const now = admin.firestore.FieldValue.serverTimestamp()
   const saleRef = defaultDb.collection('sales').doc(saleId)
 
+  const sale = {
+    id: saleId,
+    saleId,
+    storeId: branchId,
+    branchId,
+    items: normalizedItems,
+    totals,
+    subTotal: totals.subTotal,
+    taxTotal: totals.taxTotal,
+    discount: totals.discount,
+    total: totals.total,
+    cashierId: asTrimmedString(data?.cashierId) || (context.auth?.uid ?? null),
+    payment: {
+      method: asTrimmedString(paymentRaw.method) || null,
+      amountPaid: asFiniteNumber(paymentRaw.amountPaid),
+      changeDue: asFiniteNumber(paymentRaw.changeDue),
+      tenders: Array.isArray(paymentRaw.tenders) ? paymentRaw.tenders : [],
+    },
+    customer: customerRaw
+      ? {
+          id: asTrimmedString(customerRaw.id) || null,
+          name: asTrimmedString(customerRaw.name) || null,
+          phone: asTrimmedString(customerRaw.phone) || null,
+        }
+      : null,
+    source: 'pos',
+    committedBy: context.auth?.uid ?? null,
+  }
+
   await defaultDb.runTransaction(async tx => {
     const existingSale = await tx.get(saleRef)
     if (existingSale.exists) {
+      // A lost response must not cause a saved sale to be written twice.
+      // Only acknowledge an exact replay for the original store and cashier account.
+      const sameSale = Object.entries(sale).every(([key, value]) =>
+        isDeepStrictEqual(existingSale.get(key), value),
+      )
+      if (sameSale) return
       throw new functions.https.HttpsError('already-exists', 'Sale already exists')
     }
 
@@ -153,36 +189,7 @@ export const commitSale = functions.https.onCall(async (data, context) => {
       })
     }
 
-    tx.set(saleRef, {
-      id: saleId,
-      saleId,
-      storeId: branchId,
-      branchId,
-      items: normalizedItems,
-      totals,
-      subTotal: totals.subTotal,
-      taxTotal: totals.taxTotal,
-      discount: totals.discount,
-      total: totals.total,
-      cashierId: asTrimmedString(data?.cashierId) || (context.auth?.uid ?? null),
-      payment: {
-        method: asTrimmedString(paymentRaw.method) || null,
-        amountPaid: asFiniteNumber(paymentRaw.amountPaid),
-        changeDue: asFiniteNumber(paymentRaw.changeDue),
-        tenders: Array.isArray(paymentRaw.tenders) ? paymentRaw.tenders : [],
-      },
-      customer: customerRaw
-        ? {
-            id: asTrimmedString(customerRaw.id) || null,
-            name: asTrimmedString(customerRaw.name) || null,
-            phone: asTrimmedString(customerRaw.phone) || null,
-          }
-        : null,
-      source: 'pos',
-      createdAt: now,
-      updatedAt: now,
-      committedBy: context.auth?.uid ?? null,
-    })
+    tx.set(saleRef, { ...sale, createdAt: now, updatedAt: now })
   })
 
   return { ok: true, saleId }

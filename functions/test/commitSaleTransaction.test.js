@@ -65,3 +65,23 @@ test('repeated product lines are checked against combined stock before any write
   await commitSale(payload([line('a', 2), line('a', 1)]), context)
   assert.equal(docs.get('products/a').stockCount, 2)
 })
+
+test('an exact replay by the original cashier makes no additional writes', async () => {
+  const { docs, commitSale } = setup()
+  const sale = payload([line('a', 2), line('b', 1)])
+  await commitSale(sale, context)
+  const before = [...docs.entries()]
+  assert.deepEqual(await commitSale(structuredClone(sale), context), { ok: true, saleId: 'sale-1' })
+  assert.deepEqual([...docs.entries()], before)
+})
+
+test('a changed sale, different workspace, or different cashier is not acknowledged', async () => {
+  const { docs, commitSale } = setup()
+  const sale = payload([line('a', 2)])
+  await commitSale(sale, context)
+  const before = [...docs.entries()]
+  await assert.rejects(commitSale(payload([line('a', 1)]), context), { code: 'already-exists' })
+  await assert.rejects(commitSale({ ...sale, branchId: 'different-store' }, context), { code: 'already-exists' })
+  await assert.rejects(commitSale(sale, { auth: { ...context.auth, uid: 'other-cashier' } }), { code: 'already-exists' })
+  assert.deepEqual([...docs.entries()], before)
+})
