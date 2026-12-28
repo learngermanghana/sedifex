@@ -1,50 +1,73 @@
-import { describe, expect, it, vi } from 'vitest'
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { User } from 'firebase/auth'
+import { pendingSidebarStore, useOnboardingRedirect } from './useOnboardingRedirect'
 
-import { useOnboardingRedirect } from './useOnboardingRedirect'
-
-const mockNavigate = vi.fn()
-const mockGetOnboardingStatus = vi.fn<[], 'pending' | 'completed' | null>(
-  () => 'pending',
-)
-const mockFetchOnboardingStatus = vi.fn((_uid?: string) => Promise.resolve<'pending' | 'completed' | null>('pending'))
-const mockSetOnboardingStatus = vi.fn(() => Promise.resolve())
-
-vi.mock('react-router-dom', async importOriginal => {
-  const actual = await importOriginal<typeof import('react-router-dom')>()
-  return {
-    ...actual,
-    useNavigate: () => mockNavigate,
-    useLocation: () => ({ pathname: '/dashboard' }),
-  }
-})
-
-vi.mock('../utils/onboarding', () => ({
-  getOnboardingStatus: (..._args: unknown[]) => mockGetOnboardingStatus(),
-  fetchOnboardingStatus: (uid: string) => mockFetchOnboardingStatus(uid),
-  setOnboardingStatus: (...args: unknown[]) => mockSetOnboardingStatus(...args),
+const state = vi.hoisted(() => ({
+  navigate: vi.fn(), path: '/dashboard',
+  listen: vi.fn(), unsubscribe: vi.fn(),
+}))
+vi.mock('react-router-dom', async importOriginal => ({
+  ...await importOriginal<typeof import('react-router-dom')>(),
+  useNavigate: () => state.navigate,
+  useLocation: () => ({ pathname: state.path }),
+}))
+vi.mock('../firebase', () => ({ db: {} }))
+vi.mock('firebase/firestore', () => ({
+  doc: (_db: unknown, ...parts: string[]) => parts.join('/'),
+  onSnapshot: (...args: unknown[]) => state.listen(...args),
 }))
 
-describe('useOnboardingRedirect', () => {
-  it('flags onboarding as pending when missing and redirects to onboarding', async () => {
-    renderHook(() => useOnboardingRedirect({ uid: 'user-1' } as any))
+const uid = 'owner-1'
+const owner = { uid } as User
+const eligible = { uid, storeId: uid, role: 'owner', onboardingFlow: 'sidebar-pages', onboardingStatus: 'pending' }
 
-    await waitFor(() => {
-      expect(mockFetchOnboardingStatus).toHaveBeenCalledWith('user-1')
-      expect(mockSetOnboardingStatus).toHaveBeenCalledWith('user-1', 'pending')
-      expect(mockNavigate).toHaveBeenCalledWith('/onboarding', { replace: true })
-    })
+beforeEach(() => {
+  vi.clearAllMocks()
+  state.path = '/dashboard'
+  window.localStorage.clear()
+  state.listen.mockImplementation(() => state.unsubscribe)
+})
+
+describe('signup entry routing', () => {
+  it('redirects an explicitly pending primary owner to the page picker after bootstrap', async () => {
+    const { result } = renderHook(() => useOnboardingRedirect(owner, true))
+    expect(result.current).toBe('checking')
+    act(() => state.listen.mock.calls[0][1]({ data: () => eligible }))
+    await waitFor(() => expect(state.navigate).toHaveBeenCalledWith('/onboarding', { replace: true }))
   })
 
-  it('avoids redirecting when onboarding already completed', async () => {
-    mockNavigate.mockReset()
-    mockFetchOnboardingStatus.mockResolvedValueOnce('completed')
-
-    renderHook(() => useOnboardingRedirect({ uid: 'user-2' } as any))
-
-    await waitFor(() => {
-      expect(mockSetOnboardingStatus).toHaveBeenCalledWith('user-2', 'completed')
-      expect(mockNavigate).not.toHaveBeenCalled()
-    })
+  it.each([
+    ['missing', undefined],
+    ['legacy', { ...eligible, onboardingFlow: undefined }],
+    ['completed', { ...eligible, onboardingStatus: 'completed' }],
+    ['staff', { ...eligible, role: 'staff' }],
+    ['linked', { ...eligible, storeId: 'linked-store' }],
+    ['other user', { ...eligible, uid: 'someone-else' }],
+  ])('does not re-onboard a %s record', (_reason, data) => {
+    expect(pendingSidebarStore(uid, data)).toBeNull()
+    const { result } = renderHook(() => useOnboardingRedirect(owner, true))
+    act(() => state.listen.mock.calls[0][1]({ data: () => data }))
+    expect(result.current).toBe('idle')
+    expect(state.navigate).not.toHaveBeenCalled()
   })
+
+  it('leaves explicit deep links and pending bootstrap alone', () => {
+    state.path = '/account'
+    const { result, rerender } = renderHook(({ enabled }) => useOnboardingRedirect(owner, enabled), {
+      initialProps: { enabled: true },
+    })
+    expect(state.listen).not.toHaveBeenCalled()
+    expect(result.current).toBe('idle')
+    state.path = '/'
+    rerender({ enabled: false })
+    expect(state.listen).not.toHaveBeenCalled()
+  })
+  it('keeps a linked active store out of primary-store setup', () => {
+    window.localStorage.setItem('activeStoreId:' + uid, 'linked-store')
+    renderHook(() => useOnboardingRedirect(owner, true))
+    expect(state.listen).not.toHaveBeenCalled()
+    expect(state.navigate).not.toHaveBeenCalled()
+  })
+
 })

@@ -287,7 +287,7 @@ describe('App signup cleanup', () => {
     )
   })
 
-  it('persists resolved workspace metadata and onboarding without seeding business or catalog data', async () => {
+  it('persists resolved workspace metadata without seeding business or catalog data', async () => {
     const user = userEvent.setup()
     const { user: createdUser } = createTestUser()
 
@@ -349,7 +349,7 @@ describe('App signup cleanup', () => {
     )
 
     const onboardingWrite = firestore.setDocMock.mock.calls.find(([ref]) => ref?.path === `teamMembers/${createdUser.uid}`)
-    expect(onboardingWrite?.[1]).toMatchObject({ onboardingStatus: 'pending' })
+    expect(onboardingWrite).toBeUndefined()
     expect(firestore.docRefByPath.has(`customers/${createdUser.uid}`)).toBe(false)
     const setDocCalls = firestore.setDocMock.mock.calls
 

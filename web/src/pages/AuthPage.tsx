@@ -23,7 +23,6 @@ import {
   INACTIVE_WORKSPACE_MESSAGE,
 } from '../controllers/accessController'
 import { auth } from '../firebase'
-import { setOnboardingStatus } from '../utils/onboarding'
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const PASSWORD_MIN_LENGTH = 8
@@ -144,10 +143,10 @@ export default function AuthPage() {
         let resolution: ResolveStoreAccessResult
         try { resolution = await resolveStoreAccess(initializedStoreId) } catch (error) { setStatus({ tone: 'error', message: getAuthErrorMessage(error, 'signup') }); await cleanupFailedSignup(); return }
         await persistSession(user, { storeId: resolution.storeId, workspaceSlug: resolution.workspaceSlug, role: resolution.role })
+        window.dispatchEvent(new CustomEvent('sedifex:workspace-initialized', { detail: { uid: user.uid } }))
 
 
         try { await user.getIdToken(true); await sendEmailVerification(user, { url: `${window.location.origin}/verify-email`, handleCodeInApp: true }) } catch (error) { console.warn('[auth] Verification setup failed', error) }
-        setOnboardingStatus(user.uid, 'pending')
         setMode('login')
       }
 
