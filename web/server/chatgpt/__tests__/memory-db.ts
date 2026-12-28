@@ -22,12 +22,12 @@ export function memoryDb(seed: Record<string, Record<string, any>> = {}) {
       return { docs, size: docs.length, empty: !docs.length }
     } }
   }
-  function ref(path: string): any { return { path, id: path.split('/').pop()!, get: async () => snapshot(path), create: async (data: any) => db.runTransaction(async (tx: any) => { tx.create(ref(path), data) }), collection: (name: string) => query(path + '/' + name) } }
-  const db = { collection: (path: string) => query(path), runTransaction: async (fn: any) => {
+  function ref(path: string): any { return { path, id: path.split('/').pop()!, get: async () => snapshot(path), update: async (data: any) => db.runTransaction(async (tx: any) => { tx.update(ref(path), data) }), create: async (data: any) => db.runTransaction(async (tx: any) => { tx.create(ref(path), data) }), collection: (name: string) => query(path + '/' + name) } }
+  const db = { getAll: async (...refs: any[]) => refs.map(r=>snapshot(r.path)), collection: (path: string) => query(path), runTransaction: async (fn: any) => {
     let release!: () => void
     const previous = queue; queue = new Promise<void>(resolve => { release = resolve }); await previous
     const pending: any[] = []; let written = false
-    const tx = { get: async (r: any) => { if (written) throw Error('Firestore read after write'); return r.path ? snapshot(r.path) : r.get() }, create: (r: any, data: any) => { written = true; pending.push(['create', r.path, data]) }, update: (r: any, data: any) => { written = true; pending.push(['update', r.path, data]) }, set: (r: any, data: any, opts?: any) => { written = true; pending.push([opts?.merge ? 'merge' : 'set', r.path, data]) }, delete: (r: any) => { written = true; pending.push(['delete', r.path]) } }
+    const tx = { getAll: async (...refs: any[]) => { if (written) throw Error('Firestore read after write'); return refs.map(r=>snapshot(r.path)) }, get: async (r: any) => { if (written) throw Error('Firestore read after write'); return r.path ? snapshot(r.path) : r.get() }, create: (r: any, data: any) => { written = true; pending.push(['create', r.path, data]) }, update: (r: any, data: any) => { written = true; pending.push(['update', r.path, data]) }, set: (r: any, data: any, opts?: any) => { written = true; pending.push([opts?.merge ? 'merge' : 'set', r.path, data]) }, delete: (r: any) => { written = true; pending.push(['delete', r.path]) } }
     try {
       const result = await fn(tx), next = new Map(records)
       for (const [op, path, data] of pending) {

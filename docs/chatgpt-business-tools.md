@@ -43,3 +43,26 @@ by the connected account are not supported by this tool.
 Release the backend before rescanning the Sedifex app tools. Add
 `sales:void` to the OAuth scopes in the app configuration and reconnect
 as an owner if the existing grant lacks it. Test with demo data only.
+
+### Manual SMS (one-time single or bulk send)
+
+Enable **Bulk SMS** in workspace navigation for owners. The former
+`/bulk-messaging` address opens the manual composer. ChatGPT uses
+`preview_store_sms` and `send_store_sms` with the new `sms:send` OAuth scope.
+Show the exact recipients, message, sender and credits, then confirm that the
+recipients may receive it and approve sending. Preview signatures expire in
+five minutes and are single-use. Provider acceptance is not handset delivery.
+
+This release does not restore booking SMS, scheduled jobs, event texts,
+automatic retries or credit checkout. It does not change historic balances.
+Before enabling any store, verify its sender with Hubtel and reconcile any
+historic balance against the trusted provider/payment ledger. Provision
+`chatgpt_manual_sms_config/{storeId}` server-side with `enabled: true`, an
+approved `senderId`, an integer `balance`, and `rates` containing
+`dialCodeToGroup`, optional `defaultGroup`, and `sms[group].perSegment`.
+Do not copy unaudited client-writable legacy balances. Confirm the deployed
+Firestore rules exclude `chatgpt_*` collections from client access before
+enabling. Vercel needs `HUBTEL_CLIENT_ID`, `HUBTEL_CLIENT_SECRET`, and a random
+`SEDIFEX_MANUAL_SMS_PREVIEW_SECRET` (at least 32 characters). Verify test
+credentials before any real send; never expose provider secrets to browsers.
+Register the scope and refresh the ChatGPT app tools after deployment.

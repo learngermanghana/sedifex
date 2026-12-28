@@ -4,6 +4,7 @@ export const scopeDescriptions = {
   'inventory:write': 'Create unpublished products in stores you own.',
   'sales:read': 'Summarize recorded store sales.',
   'sales:write': 'Record approved offline sales and update stock for stores you own or are assigned to as staff.',
+  'sms:send': 'Preview and explicitly approve one-time SMS messages from a Sedifex store you own.',
   'sales:void': 'Void a reviewed offline POS sale in a store you own after you approve. Restores stock but does not issue refunds.',
   'merchant-bookings:read': 'View appointments and customer contact details for stores you own or are assigned to as staff.',
   'owner-bookings:create': 'Create approved pending appointments for customers in stores you own, without sending notifications or collecting payments.',

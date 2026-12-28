@@ -1,3 +1,4 @@
+import { manualSms } from './manual-sms.js'
 import { applySaleVoid, inspectSaleVoid, voidReason } from './chatgpt-void-sale.js'
 import { executeOwnerBookingTool, ownerBookingTools } from './chatgpt-owner-booking.js'
 import { canOperateAsStaff, canReadAsStaff, staffCanEditBooking, storeOwner } from './chatgpt-store-access.js'
@@ -21,6 +22,8 @@ function tool(name: string, description: string, properties: Row, required: stri
 }
 export const businessTools = [
   ...ownerBookingTools,
+  tool('preview_store_sms', 'Preview a single manual SMS or bulk text to 1–25 explicitly selected international phone numbers. Show all exact recipients, message, sender, and credit cost. Ask for explicit approval of this preview and confirmation the recipients may receive the message. Does not send.', { ...store, message: string, recipients: { type: 'array', items: string, maxItems: 25 } }, ['storeId','message','recipients'], 'sms:send'),
+  tool('send_store_sms', 'After showing the complete preview and receiving explicit approval and recipient permission, send the exact manual SMS once. Never reuse approval for a different batch or retry an unverified outcome. No schedules or automations.', { ...store, message: string, recipients: { type: 'array', items: string, maxItems: 25 }, previewAtMs: number, previewSignature: string, confirmed: { type: 'boolean', enum: [true] }, authorizedRecipients: { type: 'boolean', enum: [true] } }, ['storeId','message','recipients','previewAtMs','previewSignature','confirmed','authorizedRecipients'], 'sms:send', false, true),
   tool('list_inventory', 'Read product prices and stock in an owned or assigned staff store. Paginated; follow nextCursor. Services are excluded. Unknown stock is returned as null.', { ...store, ...page }, ['storeId'], 'inventory:read'),
   tool('create_product', 'Create an unpublished physical product in your own Sedifex store ONLY after displaying its name, category, price, currency and opening stock and receiving explicit user approval. Do not call when asked to skip preview or confirmation; an immediate-action instruction is not approval of unseen details. Stock may be omitted only if unknown; unknown stock cannot be sold until set in Sedifex. The product stays a draft and is not published to a website. Use a stable requestId to avoid duplicate products.', { ...store, name: string, description: string, category: string, price: { type: 'number', minimum: 0, maximum: 100000000 }, currency: { type: 'string', enum: ['GHS', 'USD'] }, stockCount: { type: 'integer', minimum: 0, maximum: 1000000 }, sku: string, ...confirm }, ['storeId','name','price','currency','confirmed','requestId'], 'inventory:write', false),
   tool('record_sale', 'For owners or active staff of the assigned store, record an already completed offline sale of one product/service, using its current catalog price. Show item, quantity, price, payment method and total, then obtain explicit approval. Atomically decrements product stock and records a ledger entry. Does not charge a customer or verify receipt of money. Repeat per distinct product.', { ...store, productId: string, quantity: { type: 'integer', minimum: 1, maximum: 10000 }, expectedUnitPrice: number, expectedCurrency: string, paymentMethod: { type: 'string', enum: ['cash', 'mobile_money', 'bank_transfer', 'card'] }, ...confirm }, ['storeId','productId','quantity','expectedUnitPrice','expectedCurrency','paymentMethod','confirmed','requestId'], 'sales:write', false, true),
@@ -175,6 +178,7 @@ async function mutate(db: Firestore, uid: string, name: string, args: Row, run: 
   })
 }
 export async function executeBusinessTool(db: Firestore, name: string, args: Row, uid?: string): Promise<Row> {
+  if (name === 'preview_store_sms' || name === 'send_store_sms') return manualSms(db, uid, args, name === 'send_store_sms')
   if (ownerBookingTools.some(tool => tool.name === name)) return executeOwnerBookingTool(db, name, args, uid)
   const storeId = id(args.storeId), storeRef = db.collection('stores').doc(storeId), snap = await storeRef.get(), storeData = snap.data() || {}
   if (!uid || !snap.exists || (storeOwner(storeData, storeId) !== uid &&
