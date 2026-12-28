@@ -109,31 +109,39 @@ export const commitSale = functions.https.onCall(async (data, context) => {
     }
 
     const inventoryLines = normalizedItems.filter(line => !line.isService && line.productId)
+    const inventory = new Map<string, {
+      ref: typeof saleRef
+      stock: number
+      sold: number
+    }>()
+
+    // Firestore transactions require every read to happen before the first write.
     for (const line of inventoryLines) {
-      const productRef = defaultDb.collection('products').doc(String(line.productId))
-      const productSnap = await tx.get(productRef)
-      if (!productSnap.exists) {
-        throw new functions.https.HttpsError('failed-precondition', `Product not found for ${line.name}`)
+      const productId = String(line.productId)
+      let entry = inventory.get(productId)
+      if (!entry) {
+        const ref = defaultDb.collection('products').doc(productId)
+        const snapshot = await tx.get(ref)
+        if (!snapshot.exists) {
+          throw new functions.https.HttpsError('failed-precondition', `Product not found for ${line.name}`)
+        }
+        const productStoreId = asTrimmedString(snapshot.get('storeId'))
+        if (productStoreId && productStoreId !== branchId) {
+          throw new functions.https.HttpsError('permission-denied', `Item ${line.name} does not belong to this workspace`)
+        }
+        entry = { ref, stock: asFiniteNumber(snapshot.get('stockCount'), 0), sold: 0 }
+        inventory.set(productId, entry)
       }
-
-      const productStoreId = asTrimmedString(productSnap.get('storeId'))
-      if (productStoreId && productStoreId !== branchId) {
-        throw new functions.https.HttpsError('permission-denied', `Item ${line.name} does not belong to this workspace`)
-      }
-
-      const currentStock = asFiniteNumber(productSnap.get('stockCount'), 0)
-      const nextStock = currentStock - line.qty
-      if (nextStock < 0) {
+      entry.sold += line.qty
+      if (entry.stock - entry.sold < 0) {
         throw new functions.https.HttpsError('failed-precondition', `Insufficient stock for ${line.name}`)
       }
+    }
 
-      tx.update(productRef, {
-        stockCount: nextStock,
-        updatedAt: now,
-        lastSoldAt: now,
-        lastSoldQty: line.qty,
-      })
-
+    for (const { ref, stock, sold } of inventory.values()) {
+      tx.update(ref, { stockCount: stock - sold, updatedAt: now, lastSoldAt: now, lastSoldQty: sold })
+    }
+    for (const line of inventoryLines) {
       const ledgerRef = defaultDb.collection('ledger').doc()
       tx.set(ledgerRef, {
         productId: line.productId,
