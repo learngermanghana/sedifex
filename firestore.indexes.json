@@ -1,5 +1,8 @@
 {
   "indexes": [
+    {"collectionGroup": "products", "queryScope": "COLLECTION", "fields": [{"fieldPath": "storeId", "order": "ASCENDING"}, {"fieldPath": "name", "order": "ASCENDING"}]},
+    {"collectionGroup": "customers", "queryScope": "COLLECTION", "fields": [{"fieldPath": "storeId", "order": "ASCENDING"}, {"fieldPath": "name", "order": "ASCENDING"}]},
+    {"collectionGroup": "sales", "queryScope": "COLLECTION", "fields": [{"fieldPath": "storeId", "order": "ASCENDING"}, {"fieldPath": "createdAt", "order": "ASCENDING"}]},
     {"collectionGroup": "donor_profiles", "queryScope": "COLLECTION", "fields": [{"fieldPath": "storeId", "order": "ASCENDING"}, {"fieldPath": "createdAt", "order": "DESCENDING"}]},
     {"collectionGroup": "fund_transactions", "queryScope": "COLLECTION", "fields": [{"fieldPath": "storeId", "order": "ASCENDING"}, {"fieldPath": "createdAt", "order": "DESCENDING"}]},
     {"collectionGroup": "fund_transactions", "queryScope": "COLLECTION", "fields": [{"fieldPath": "storeId", "order": "ASCENDING"}, {"fieldPath": "date", "order": "DESCENDING"}, {"fieldPath": "createdAt", "order": "DESCENDING"}]},
