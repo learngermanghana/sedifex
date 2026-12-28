@@ -27,3 +27,19 @@ The new `chatgpt_reminders` and `chatgpt_reminder_limits` collections are server
 - Web: `npm run test:chatgpt` and `npm run typecheck:chatgpt` in web.
 - Reminder worker: `node test/chatgptBookingReminder.test.js` in functions.
 - Full functions type checking currently encounters a pre-existing Google Sheets / Google Auth type mismatch in googleSheets.ts; deploy only after normal repository CI/build is green.
+
+### Correcting a staff sale
+
+In an owned store, use the exact POS sale ID from Sedifex and a correction reason.
+`preview_store_sale_void` (scope `sales:read`) is read-only. Review the sale,
+amount/currency, reason, and stock to restore with the owner. Only after they
+approve that preview, use `void_store_sale` (new scope `sales:void`) with
+the returned revision and timestamp and a stable request ID. The preview
+expires in ten minutes. The action retains the sale, reverses stock, and
+writes an audit entry. It does not issue refunds or notify customers.
+Staff, online/provider sales, and linked workspaces not directly owned
+by the connected account are not supported by this tool.
+
+Release the backend before rescanning the Sedifex app tools. Add
+`sales:void` to the OAuth scopes in the app configuration and reconnect
+as an owner if the existing grant lacks it. Test with demo data only.

@@ -7,6 +7,8 @@ if (!endpoint || !/^https:\/\//.test(endpoint)) {
   process.exit(2)
 }
 const expected = {
+  preview_store_sale_void: { scope: 'sales:read', required: ['storeId', 'saleId', 'reason'], readOnly: true },
+  void_store_sale: { scope: 'sales:void', required: ['storeId', 'saleId', 'reason', 'previewAtMs', 'previewRevision', 'requestId', 'confirmed'], destructive: true },
   preview_store_booking_deletion: { scope: 'merchant-bookings:read', required: ['storeId', 'bookingId'], readOnly: true },
   delete_store_booking: { scope: 'merchant-bookings:delete', required: ['storeId', 'bookingId', 'previewRevision', 'previewAtMs', 'requestId', 'confirmed'], destructive: true },
   create_product: { scope: 'inventory:write', required: ['storeId', 'name', 'price', 'currency', 'requestId', 'confirmed'] },
@@ -52,7 +54,7 @@ try {
     process.exitCode = 1
   } else {
     console.log('Deployed MCP contract OK: tool scopes, destructive behavior and approval requirements are present.')
-    console.log('Next: refresh/rescan the Sedifex plugin tools and reconnect with the required scopes (including merchant-bookings:delete for booking deletion).')
+    console.log('Next: refresh/rescan the Sedifex plugin tools and reconnect with the required scopes (including sales:void and merchant-bookings:delete).')
   }
 } catch (error) {
   console.error('Unable to check deployed MCP contract:', error.message)
