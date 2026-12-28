@@ -290,3 +290,9 @@ describe('resolveNavigation', () => {
   })
 
 })
+
+it('restores the Bulk SMS link only for owners who enable it', () => {
+  const workspaceProfile = { industry:'shop' as const, enabledModules:['bulk-messaging'] }
+  expect(resolveNavigation({role:'owner',workspaceProfile})).toContainEqual(expect.objectContaining({label:'Bulk SMS',target:'/bulk-messaging'}))
+  expect(resolveNavigation({role:'staff',workspaceProfile})).not.toContainEqual(expect.objectContaining({target:'/bulk-messaging'}))
+})

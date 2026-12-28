@@ -8,6 +8,7 @@ import metadata from '../server/chatgpt/chatgpt-oauth-metadata.js'
 import resource from '../server/chatgpt/chatgpt-oauth-resource.js'
 import revoke from '../server/chatgpt/chatgpt-oauth-revoke.js'
 import token from '../server/chatgpt/chatgpt-oauth-token.js'
+import manualSms from '../server/chatgpt/manual-sms-http.js'
 import privateStudentCard from '../server/students/private-student-card.js'
 
 // Single Vercel serverless function. Public paths are rewritten here so the
@@ -23,6 +24,7 @@ const handlers: Record<string, (req: VercelRequest, res: VercelResponse) => unkn
   'oauth-token': token,
   'oauth-revoke': revoke,
   'private-student-card': privateStudentCard,
+  'manual-sms': manualSms,
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
