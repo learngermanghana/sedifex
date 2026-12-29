@@ -37,8 +37,6 @@ import Support from './pages/Support'
 import SupportRequests from './pages/SupportRequests'
 import ReportsHome from './pages/reports/ReportsHome'
 import InventoryReport from './pages/reports/InventoryReport'
-import PosSalesReport from './pages/reports/PosSalesReport'
-import WebsiteSalesReport from './pages/reports/WebsiteSalesReport'
 import BookingsReport from './pages/reports/BookingsReport'
 import StudentRegistrationsReport from './pages/reports/StudentRegistrationsReport'
 import VolunteersReport from './pages/reports/VolunteersReport'
@@ -145,11 +143,11 @@ const router = createBrowserRouter(isBookingHost ? [
       { index: true, element: <Navigate to="/dashboard" replace /> },
       { path: 'dashboard', element: <DashboardHub />, children: [{ index: true, element: <Dashboard /> }] },
       { path: 'reports', element: <ReportsHome /> },
-      { path: 'reports/sales-cash', element: <LazyPage><SalesCashReport /></LazyPage> },
+      { path: 'reports/sales-cash', element: <Navigate to="/reports/sales?range=all" replace /> },
       { path: 'reports/inventory', element: <InventoryReport /> },
-      { path: 'reports/sales', element: <Navigate to="/reports/pos-sales" replace /> },
-      { path: 'reports/pos-sales', element: <PosSalesReport /> },
-      { path: 'reports/website-sales', element: <WebsiteSalesReport /> },
+      { path: 'reports/sales', element: <LazyPage><SalesCashReport /></LazyPage> },
+      { path: 'reports/pos-sales', element: <Navigate to="/reports/sales?source=pos&amp;range=all" replace /> },
+      { path: 'reports/website-sales', element: <Navigate to="/reports/sales?source=website&amp;range=all" replace /> },
       { path: 'reports/settlement', element: <SettlementReport /> },
       { path: 'reports/bookings', element: <BookingsReport /> },
       { path: 'reports/student-registrations', element: <StudentRegistrationsReport /> },

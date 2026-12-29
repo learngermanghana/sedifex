@@ -12,11 +12,9 @@ type ReportGroup = { title: string; reports: ReportItem[] }
 const REPORT_SEARCH_KEY_PREFIX = 'sedifex-report-search-'
 
 const REPORTS = {
-  allSales: { title: 'Website and In App Sales', href: '/reports/sales-cash', description: 'All sales activity from Sedifex and connected websites.', badge: 'Main' },
+  allSales: { title: 'Sales', href: '/reports/sales', description: 'Sell / POS, Quick Pay, website and booking transactions by branch and staff.', badge: 'Main' },
   settlement: { title: 'Payment Activity', href: '/reports/settlement', description: 'Booking and website payments, Paystack split status, commission, and merchant net.', badge: 'Finance' },
   inventory: { title: 'Inventory Report', href: '/reports/inventory', description: 'Products, services, stock levels, low-stock alerts, and value history.', badge: 'Stock' },
-  posSales: { title: 'In App Sales', href: '/reports/pos-sales', description: 'Sales recorded directly inside Sedifex through Sell/POS.', badge: 'POS' },
-  websiteSales: { title: 'Website Sales Report', href: '/reports/website-sales', description: 'Payment and sales activity from connected websites and public pages.', badge: 'Online' },
   bookings: { title: 'Bookings Report', href: '/reports/bookings', description: 'Service bookings, appointment status, payment status, and exports.', badge: 'Bookings' },
   students: { title: 'Student Registrations', href: '/reports/student-registrations', description: 'Admissions, enquiries, program interest, and payment progress.', badge: 'School' },
   donors: { title: 'Donors Report', href: '/reports/donors', description: 'Donor profiles, giving totals, and engagement history.', badge: 'Donors' },
@@ -29,13 +27,13 @@ function reportGroupsForIndustry(industry: string): ReportGroup[] {
   if (industry === 'shop') {
     return [
       { title: 'Essentials', reports: [REPORTS.allSales, REPORTS.settlement, REPORTS.inventory] },
-      { title: 'More reports', reports: [REPORTS.posSales, REPORTS.websiteSales, REPORTS.blog] },
+      { title: 'More reports', reports: [REPORTS.blog] },
     ]
   }
   if (industry === 'school') {
     return [
       { title: 'Essentials', reports: [REPORTS.allSales, REPORTS.settlement, REPORTS.students] },
-      { title: 'More reports', reports: [REPORTS.bookings, REPORTS.posSales, REPORTS.websiteSales, REPORTS.blog] },
+      { title: 'More reports', reports: [REPORTS.bookings, REPORTS.blog] },
     ]
   }
   if (industry === 'ngo') {
@@ -48,12 +46,11 @@ function reportGroupsForIndustry(industry: string): ReportGroup[] {
     return [
       eventReportGroup,
       { title: 'Money', reports: [REPORTS.allSales, REPORTS.settlement] },
-      { title: 'More reports', reports: [REPORTS.websiteSales, REPORTS.posSales] },
     ]
   }
   return [
     { title: 'Essentials', reports: [REPORTS.allSales, REPORTS.settlement, REPORTS.bookings] },
-    { title: 'More reports', reports: [REPORTS.websiteSales, REPORTS.posSales, REPORTS.blog] },
+    { title: 'More reports', reports: [REPORTS.blog] },
   ]
 }
 
