@@ -8,6 +8,20 @@ const clean = (s: unknown) => typeof s === 'string' ? s.trim() : ''
 const validId = (s: string) => /^[\w-]{1,180}$/.test(s)
 const timeToLive = 5 * 60_000
 
+type RecipientOutcome =
+  | { status: 'accepted'; providerMessageId: string }
+  | { status: 'rejected' | 'unverified' }
+
+function withRecipients(result: Record<string, unknown>, phones: string[], batchReference: string) {
+  // The approved input is sorted and bound to this request. Store the outcome
+  // in that order so the audit record need not duplicate the phone numbers.
+  const { outcomes, ...summary } = result
+  const recipientOutcomes = Array.isArray(outcomes) && outcomes.length === phones.length
+    ? phones.map((recipient, i) => ({ ...outcomes[i], recipient }))
+    : undefined
+  return { ...summary, batchReference, ...(recipientOutcomes ? { recipientOutcomes } : {}) }
+}
+
 export function smsInput(raw: Record<string, unknown>) {
   const storeId = clean(raw.storeId)
   const message = clean(raw.message)
@@ -77,31 +91,44 @@ export async function manualSms(db: Firestore, uid: string | undefined, raw: Rec
     const [store, rates, member, existing] = await tx.getAll(storeRef, ratesRef, staffRef, job)
     const s = store.data()
     if (!s || s.ownerUid !== uid || member.data()?.role === 'staff') return fail('Store owner required.')
-    if (existing.exists) return { existing: existing.data()?.result ?? { providerStatus:'already_submitted', message:'Do not retry this preview; the provider outcome may be pending.' } } as const
+    if (existing.exists) {
+      const prior = existing.data()
+      if (typeof prior?.sender === 'string' &&
+          !timingSafeEqual(Buffer.from(signature, 'hex'), Buffer.from(sign(at, { sender: prior.sender, credits: prior.credits }), 'hex'))) {
+        return fail('The preview no longer matches.')
+      }
+      return { existing: prior?.result ?? { providerStatus:'already_submitted', message:'Do not retry this preview; the provider outcome may be pending.' } } as const
+    }
     const q = quote(s, uid, input, rates.data())
     if (!timingSafeEqual(Buffer.from(signature, 'hex'), Buffer.from(sign(at,q), 'hex'))) return fail('The preview no longer matches. Preview again before sending.')
     tx.update(ratesRef, { balance: q.balance - q.credits })
-    tx.create(job, { uid, storeId: input.storeId, credits: q.credits, recipientCount: input.recipients.length, state:'submitted', createdAt: new Date() })
+    tx.create(job, { uid, storeId: input.storeId, credits: q.credits, sender: q.sender, recipientCount: input.recipients.length, state:'submitted', createdAt: new Date() })
     return { q } as const
   })
-  if ('existing' in reserved) return reserved.existing
+  if ('existing' in reserved) return withRecipients(reserved.existing, input.recipients, job.id)
   // Unknown outcomes are not retried or automatically refunded: the provider
   // might already have accepted a message despite a timeout or malformed reply.
-  const outcomes = await Promise.all(input.recipients.map(async to => {
+  const outcomes = await Promise.all(input.recipients.map(async (to): Promise<RecipientOutcome> => {
     try {
       const url = new URL('https://smsc.hubtel.com/v1/messages/send')
       url.search = new URLSearchParams({ clientid:clientId, clientsecret:clientSecret, from:reserved.q.sender, to, content:input.message }).toString()
       const res = await fetch(url, { signal: AbortSignal.timeout(7_000), redirect:'error' })
-      if (!res.ok) return false
+      if (!res.ok) return { status: 'unverified' }
       const data = await res.json()
       const id = data?.messageId ?? data?.MessageId ?? data?.data?.messageId
       const status = data?.status ?? data?.Status ?? data?.data?.status
       const code = data?.responseCode ?? data?.ResponseCode
-      return typeof id === 'string' && Boolean(id) && (['0','success'].includes(String(status).toLowerCase()) || ['0000','0','success'].includes(String(code).toLowerCase()))
-    } catch { return false }
+      const accepted = ['0','success'].includes(String(status).toLowerCase()) || ['0000','0','success'].includes(String(code).toLowerCase())
+      if (accepted && typeof id === 'string' && id.trim().length > 0 && id.length <= 256) {
+        return { status: 'accepted', providerMessageId: id }
+      }
+      if (!accepted && id == null && String(status).toLowerCase() === 'rejected') return { status: 'rejected' }
+      return { status: 'unverified' }
+    } catch { return { status: 'unverified' } }
   }))
-  const accepted = outcomes.filter(Boolean).length
-  const result = { providerStatus: accepted === outcomes.length ? 'accepted' : 'review_required', accepted, unverified: outcomes.length - accepted, credits: reserved.q.credits, message: 'Provider acceptance is not delivery. Do not resend unverified texts without checking with support.' }
-  await job.update({ state: 'reviewed', result, finishedAt: new Date() })
-  return result
+  const accepted = outcomes.filter(outcome => outcome.status === 'accepted').length
+  const rejected = outcomes.filter(outcome => outcome.status === 'rejected').length
+  const result = { providerStatus: accepted === outcomes.length ? 'accepted' : 'review_required', accepted, rejected, unverified: outcomes.length - accepted - rejected, credits: reserved.q.credits, message: 'Provider acceptance is not delivery. Do not resend unverified texts without checking with support.' }
+  await job.update({ state: 'reviewed', result: { ...result, outcomes }, finishedAt: new Date() })
+  return withRecipients({ ...result, outcomes }, input.recipients, job.id)
 }

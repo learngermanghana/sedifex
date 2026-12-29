@@ -61,6 +61,35 @@ describe('one-time manual SMS',()=>{
     m.put(configPath,{...config,enabled:false})
     await expect(preview(m)).rejects.toThrow('not enabled')
   })
+  it('matches mixed outcomes to recipients, without storing numbers or resending on replay', async()=>{
+    const m=make()
+    const recipients=['+233550000002', '+233550000000', '+233550000001']
+    const p=await executeTool(m.db,'preview_store_sms',{...data,recipients},'owner')
+    vi.mocked(fetch).mockImplementation(async url=>{
+      switch (new URL(String(url)).searchParams.get('to')) {
+        case '+233550000000': return new Response(JSON.stringify({status:'success', messageId:'fake-accepted'}))
+        case '+233550000001': return new Response(JSON.stringify({status:'rejected'}))
+        default: throw new Error('synthetic timeout')
+      }
+    })
+    const result=await send(m,p)
+    expect(result).toMatchObject({providerStatus:'review_required',accepted:1,rejected:1,unverified:1,recipientOutcomes:[
+      {recipient:'+233550000000',status:'accepted',providerMessageId:'fake-accepted'},
+      {recipient:'+233550000001',status:'rejected'},
+      {recipient:'+233550000002',status:'unverified'},
+    ]})
+    expect(m.get('chatgpt_manual_sms_requests/'+result.batchReference)?.result).toMatchObject({
+      outcomes:[{status:'accepted',providerMessageId:'fake-accepted'},{status:'rejected'},{status:'unverified'}],
+    })
+    const audit=JSON.stringify(m.get('chatgpt_manual_sms_requests/'+result.batchReference))
+    expect(audit).not.toContain('+233')
+    expect(audit).not.toContain(data.message)
+    await expect(send(m,p)).resolves.toEqual(result)
+    await expect(send(m,p,{recipients:['+233550000009',...recipients.slice(1)]})).rejects.toThrow('no longer matches')
+    await expect(send(m,p,{},'staff')).rejects.toThrow('owner')
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(m.get(configPath)?.balance).toBe(64)
+  })
   it('publishes a confirm-gated tool, not a booking automation',()=>{
     expect(tools.find(t=>t.name==='send_store_sms')).toMatchObject({annotations:{destructiveHint:true},securitySchemes:[{scopes:['sms:send']}]})
     const index = new URL('../../../../functions/src/index.ts', import.meta.url)

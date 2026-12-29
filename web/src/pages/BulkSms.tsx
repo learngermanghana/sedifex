@@ -4,7 +4,7 @@ import { useActiveStore } from '../hooks/useActiveStore'
 import PageSection from '../layout/PageSection'
 
 type Preview = { storeId:string; recipients:string[]; message:string; sender:string; credits:number; balance:number; segments:number; previewAtMs:number; previewSignature:string }
-type Result = { providerStatus:string; accepted?:number; unverified?:number; message?:string }
+type Result = { providerStatus:string; accepted?:number; rejected?:number; unverified?:number; message?:string; batchReference?:string; recipientOutcomes?:{recipient:string; status:'accepted'|'rejected'|'unverified'; providerMessageId?:string}[] }
 
 async function request<T>(data: object): Promise<T> {
   const token = await auth.currentUser?.getIdToken()
@@ -47,7 +47,13 @@ function SmsComposer({storeId}:{storeId:string}) {
   return <div className="workspace-card">
     <p>Send a one-time text to one person or a list. Nothing is scheduled.</p>
     {error && <p role="alert">{error}</p>}
-    {result && <p role="status">{result.accepted != null ? `${result.accepted} accepted by the provider. ${result.unverified} unverified. ` : ''}{result.message}</p>}
+    {result && <section aria-label="SMS send results">
+      <p role="status">{result.accepted != null ? `${result.accepted} accepted by the provider. ${result.rejected ?? 0} rejected. ${result.unverified} unverified. ` : ''}{result.message}</p>
+      {result.recipientOutcomes && <ul>{result.recipientOutcomes.map(({recipient, status, providerMessageId}) =>
+        <li key={recipient}>{recipient}: {status === 'accepted' ? 'Accepted by provider (delivery not confirmed)' : status === 'rejected' ? 'Rejected by provider' : 'Unverified; check before resending'}{providerMessageId && ` · Provider reference: ${providerMessageId}`}</li>
+      )}</ul>}
+      {result.batchReference && <details><summary>Batch reference for support</summary><code>{result.batchReference}</code></details>}
+    </section>}
     {review ? <form onSubmit={e=>void act(e,true)}>
       <h2>Review SMS</h2>
       <p>From {review.sender} to {review.recipients.length} recipient(s). {review.credits} credits from a balance of {review.balance}.</p>
