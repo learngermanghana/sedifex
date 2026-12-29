@@ -165,7 +165,7 @@ function Report({scope,search,limited}:{scope:string;search:string;limited:boole
           Collected:money(r.paid,r.currency),Outstanding:money(r.due,r.currency),Discount:r.discount?money(r.discount,r.currency):'',
           Booking:r.booking,Created:date(r.date),Paid:r.paidAt?date(r.paidAt):'',Updated:r.updated?date(r.updated):'',
           Voided:r.voided?date(r.voided):'',Reason:r.reason}).filter(([,v])=>v).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-        {owner && r.source==='Sell/POS' && r.status==='Paid' && <button type="button" disabled={busy} onClick={()=>void voidSale(r)}>Void sale</button>}
+        {owner && r.source==='Sell/POS' && ['Paid','Pending','Partial'].includes(r.status) && <button type="button" disabled={busy} onClick={()=>void voidSale(r)}>Void sale</button>}
         {owner && !r.staff && r.source==='Quick Pay' && r.store===branches[0].id && <Link to="/sell/history">Assign by reference in My Sales</Link>}
       </details>)}
       <footer className="us-tools"><span>{start+1}–{Math.min(rows.length,start+size)} of {rows.length}</span>

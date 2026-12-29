@@ -42,14 +42,19 @@ export function projectSale(id:string, d:RecordData, collection:string, assigned
   const full = !intent && ((pos && !raw) || d.cashConfirmed === true || d.cash_confirmed === true || p.confirmed === true ||
     ['paid','payment_paid','success','successful','succeeded','paid_cash','paid_online','captured','settled','confirmed','complete','completed'].includes(raw))
   const part = ['partial','partially_paid','deposit_paid','payment_partial','part_paid'].includes(raw)
-  const paid = excluded || intent ? 0 : full ? amount : part ? Math.min(amount, cents(d.amountPaid ?? d.amount_paid ?? p.amountPaid) ||
+  // Sell stores the absolute difference as changeDue even for underpayments.
+  // Only actual overpayment reduces the cash tender.
+  const tendered = pos && p.amountPaid != null ? cents(p.amountPaid) : null
+  const paid = excluded || intent ? 0 : tendered !== null ? Math.min(amount,tendered) : full ? amount : part ? Math.min(amount, cents(d.amountPaid ?? d.amount_paid ?? p.amountPaid) ||
     cents(d.depositPaid ?? d.deposit_paid ?? d.depositAmount ?? d.deposit_amount ?? p.depositAmount)) : 0
-  const status = excluded || (full ? 'Paid' : part && !intent ? 'Partial' : 'Pending')
+  const status = excluded || (tendered !== null
+    ? paid === amount ? 'Paid' : paid > 0 ? 'Partial' : 'Pending'
+    : full ? 'Paid' : part && !intent ? 'Partial' : 'Pending')
   const primary = method(cash ? 'cash' : d.paystackChannel || d.paystack_channel || p.method || d.paymentChannel || d.paymentMethod || d.payment_method || d.paymentCollectionMode || p.mode || d.paymentProvider)
   const tenders = Array.isArray(p.tenders) ? p.tenders : []
   const methods = [...new Set<string>(tenders.length ? tenders.map((t:RecordData)=>method(t?.method)) : [primary])]
   const cashPaid = tenders.length && methods.length===1 && methods[0]==='Cash' ? paid : tenders.length ? Math.min(paid, Math.max(0,tenders.reduce((a:number,t:RecordData) =>
-    a + (method(t?.method)==='Cash' ? cents(t.amount) : 0),0) - cents(p.changeDue))) : primary === 'Cash' ? paid : 0
+    a + (method(t?.method)==='Cash' ? cents(t.amount) : 0),0) - (tendered===null ? cents(p.changeDue) : Math.max(0,tendered-amount)))) : primary === 'Cash' ? paid : 0
   const online = !pos && !cash && (key(d.paymentProvider)==='paystack' || primary==='Online' || key(d.paymentCollectionMode)==='online_checkout')
   const items = (Array.isArray(d.items) ? d.items : []).filter(Boolean)
   const item: string = items.map((i:RecordData) => {

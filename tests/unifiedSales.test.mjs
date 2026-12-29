@@ -54,3 +54,14 @@ test('online provider channels and POS cash portions stay separate',()=>{
   assert.equal(pos.online,0)
   assert.equal(pos.paid,10000)
 })
+
+test('POS uses actual tender even if changeDue contains the outstanding balance',()=>{
+  const receipt=(amountPaid,tenders=[])=>sale({payment:{method:'cash',amountPaid,changeDue:Math.abs(100-amountPaid),tenders}},'sales')
+  const part=receipt(40)
+  assert.deepEqual([part.paid,part.due,part.cash,part.status],[4000,6000,4000,'Partial'])
+  const split=receipt(50,[{method:'cash',amount:30},{method:'card',amount:20}])
+  assert.deepEqual([split.paid,split.cash,split.due],[5000,3000,5000])
+  assert.equal(receipt(0).status,'Pending')
+  assert.equal(receipt(120).cash,10000)
+  assert.equal(receipt(120).due,0)
+})
