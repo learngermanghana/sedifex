@@ -1,3 +1,4 @@
+import { projectSale } from './salesProjection'
 import * as functions from 'firebase-functions/v1'
 import { createHash, randomBytes } from 'crypto'
 import { admin, defaultDb } from './firestore'
@@ -128,17 +129,27 @@ function text(value: unknown) {
 }
 
 function row(reference: string, source: 'pos' | 'quick_pay', data: Data, cash = false) {
+  if (source === 'pos') {
+    const sale = projectSale(reference, data, 'sales')
+    if (!sale) return null
+    return {
+      reference, source, item: sale.item, date: sale.date, currency: sale.currency,
+      amount: sale.amount / 100, paid: sale.status === 'Paid', status: sale.status,
+      collected: sale.paid / 100, outstanding: sale.due / 100,
+    }
+  }
   const status = text(data.paymentStatus ?? data.payment_status ?? data.status).toLowerCase()
   const orderStatus = text(data.orderStatus ?? data.order_status).toLowerCase()
   const voided = data.voided === true || Boolean(data.voidedAt)
     || [status, orderStatus].some(value => ['voided', 'cancelled', 'canceled', 'refunded'].includes(value))
-  const paid = !voided && (source === 'pos' || data.cashConfirmed === true || data.cash_confirmed === true
+  const paid = !voided && (data.cashConfirmed === true || data.cash_confirmed === true
     || ['paid', 'payment_paid', 'success', 'successful', 'succeeded', 'paid_cash', 'paid_online', 'captured', 'settled', 'confirmed'].includes(status))
   const amount = Number(data.total ?? data.totals?.total ?? data.amount ?? 0)
   return {
+    collected: paid && Number.isFinite(amount) ? amount : 0,
     reference, source, paid, amount: Number.isFinite(amount) ? amount : 0,
     date: timestamp(data.createdAt ?? data.created_at),
-    item: text(data.itemName ?? data.serviceName ?? data.productName ?? data.items?.[0]?.name) || (source === 'pos' ? 'POS sale' : 'Quick Pay'),
+    item: text(data.itemName ?? data.serviceName ?? data.productName ?? data.items?.[0]?.name) || 'Quick Pay',
     currency: /^[A-Z]{3}$/.test(text(data.currency)) ? data.currency as string : 'GHS',
     status: voided ? 'Voided, cancelled or refunded' : paid ? 'Paid'
       : status === 'failed' ? 'Payment failed' : cash ? 'Cash awaiting confirmation' : 'Awaiting payment',
@@ -187,5 +198,5 @@ export const listMySales = functions.https.onCall(async (data, context) => {
       ? [{ uid: doc.id, name: text(member.displayName ?? member.name ?? member.email) || doc.id }]
       : []
   }) ?? []
-  return { rows: rows.sort((a, b) => b.date - a.date).slice(0, pageSize), team }
+  return { rows: rows.filter((r): r is NonNullable<typeof r> => r !== null).sort((a, b) => b.date - a.date).slice(0, pageSize), team }
 })

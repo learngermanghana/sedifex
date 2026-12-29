@@ -1,3 +1,4 @@
+import { projectSale } from '../salesProjection'
 import { isDeepStrictEqual } from 'node:util'
 import * as functions from 'firebase-functions/v1'
 import { admin, defaultDb } from '../firestore'
@@ -144,6 +145,41 @@ export const commitSale = functions.https.onCall(async (data, context) => {
       throw new functions.https.HttpsError('already-exists', 'Sale already exists')
     }
 
+    // Only add receivables for an explicitly recorded payment and a linked customer.
+    // This runs after replay detection and before any writes in this transaction.
+    const customerId = sale.customer?.id
+    const unpaid = customerId && paymentRaw.amountPaid != null
+      ? projectSale(saleId, sale, 'sales')?.due ?? 0 : 0
+    let debtUpdate: (() => void) | undefined
+    if (customerId && unpaid > 0) {
+      if ([customerId, branchId].some(id => id.includes('/') || id === '.' || id === '..') ||
+          !Number.isSafeInteger(unpaid) || !Number.isFinite(Number(paymentRaw.amountPaid)) || Number(paymentRaw.amountPaid) < 0) {
+        throw new functions.https.HttpsError('invalid-argument', 'Check the customer and payment amount.')
+      }
+      const uid = context.auth!.uid
+      const member = await tx.get(defaultDb.collection('teamMembers').doc(uid))
+      const store = await tx.get(defaultDb.collection('stores').doc(branchId))
+      const parent = store.get('parentStoreId')
+      const ownBranch = member.get('storeId') === branchId && VALID_ROLES.has(member.get('role'))
+      const parentOwner = parent && member.get('storeId') === parent && member.get('role') === 'owner'
+      if (!store.exists || !(store.get('ownerUid') === uid || (member.get('uid') === uid && (ownBranch || parentOwner)))) {
+        throw new functions.https.HttpsError('permission-denied', 'Workspace membership required for credit sales.')
+      }
+      const ref = defaultDb.collection('customers').doc(customerId)
+      const customer = await tx.get(ref)
+      if (!customer.exists || customer.get('storeId') !== branchId) {
+        throw new functions.https.HttpsError('failed-precondition', 'Select a customer in this workspace.')
+      }
+      const debt = customer.get('debt') ?? {}
+      const previous = Number(debt.outstandingCents ?? 0)
+      if (!Number.isSafeInteger(previous) || previous < 0 || !Number.isSafeInteger(previous + unpaid)) {
+        throw new functions.https.HttpsError('failed-precondition', 'Check the existing customer balance.')
+      }
+      debtUpdate = () => tx.update(ref, {
+        debt: { ...debt, outstandingCents: previous + unpaid }, updatedAt: now,
+      })
+    }
+
     const inventoryLines = normalizedItems.filter(line => !line.isService && line.productId)
     const inventory = new Map<string, {
       ref: typeof saleRef
@@ -189,7 +225,11 @@ export const commitSale = functions.https.onCall(async (data, context) => {
       })
     }
 
-    tx.set(saleRef, { ...sale, createdAt: now, updatedAt: now })
+    debtUpdate?.()
+    tx.set(saleRef, {
+      ...sale, createdAt: now, updatedAt: now,
+      ...(debtUpdate ? { customerDebtAddedCents: unpaid } : {}),
+    })
   })
 
   return { ok: true, saleId }

@@ -88,6 +88,24 @@ export const voidSale = functions.https.onCall(async (data, context) => {
       productSnapshots.set(productId, await tx.get(productRef))
     }
 
+    // Historical receipts without a posting marker never increased customer debt.
+    const posted = saleSnap.get('customerDebtAddedCents')
+    if (Number.isSafeInteger(posted) && posted > 0) {
+      const customerId = text(saleSnap.get('customer')?.id)
+      if (!customerId || customerId.includes('/')) {
+        throw new functions.https.HttpsError('failed-precondition', 'Check the customer on this receipt.')
+      }
+      const ref = defaultDb.collection('customers').doc(customerId)
+      const customer = await tx.get(ref)
+      const debt = customer.get('debt') ?? {}
+      const balance = Number(debt.outstandingCents)
+      if (!customer.exists || customer.get('storeId') !== storeId ||
+          !Number.isSafeInteger(balance) || balance < posted) {
+        throw new functions.https.HttpsError('failed-precondition', 'Reconcile the customer balance before voiding this receipt.')
+      }
+      tx.update(ref, { debt: { ...debt, outstandingCents: balance - posted }, updatedAt: now })
+    }
+
     for (const [productId, quantity] of restoreByProduct) {
       const productRef = defaultDb.collection('products').doc(productId)
       const productSnap = productSnapshots.get(productId)

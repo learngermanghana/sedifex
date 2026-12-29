@@ -918,10 +918,7 @@ export default function Sell() {
     return diff > 0 ? diff : 0
   }, [totalAfterDiscount, totalAmountPaid])
 
-  const isShortPayment = useMemo(() => {
-    if (totalAmountPaid <= 0) return false
-    return totalAmountPaid < totalAfterDiscount
-  }, [totalAfterDiscount, totalAmountPaid])
+  const isShortPayment = Math.round(totalAmountPaid * 100) < Math.round(totalAfterDiscount * 100)
 
   useEffect(() => {
     if (!displayLink) {
@@ -1562,6 +1559,9 @@ export default function Sell() {
     if (amountPaidError) return setErrorMessage(amountPaidError)
     if (additionalTenderError) return setErrorMessage(additionalTenderError)
     if (customerMode === 'named' && !customerNameInput.trim()) return setErrorMessage('Enter or choose a customer name.')
+    if (isShortPayment && customerMode === 'named' && !selectedCustomerId) {
+      return setErrorMessage('Select a saved customer to add the balance to their account, or choose Walk-in to record it on this sale only.')
+    }
     if (cart.some(line => !Number.isFinite(line.price) || line.price <= 0)) {
       return setErrorMessage('Enter a valid price for every item before saving.')
     }
@@ -2221,6 +2221,14 @@ export default function Sell() {
           </details>
 
           {errorMessage && <p className="sell-page__message sell-page__message--error">{errorMessage}</p>}
+          {isShortPayment && !awaitingNextSale && (
+            <p role="status">
+              Outstanding {formatCurrency(totalAfterDiscount - totalAmountPaid)}.{' '}
+              {customerMode === 'named' && selectedCustomerId
+                ? 'This will be added to the selected customer’s balance.'
+                : 'Choose Existing customer and select a saved customer to track this balance. Walk-in balances stay on the sale only.'}
+            </p>
+          )}
           {successMessage && <p className="sell-page__message sell-page__message--success">{successMessage}</p>}
           {successMessage && (
             <div className="sell-page__actions" style={{ marginTop: 12 }}>
