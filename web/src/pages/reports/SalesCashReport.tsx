@@ -1,347 +1,171 @@
 import { useEffect, useMemo, useState } from 'react'
-import { collection, onSnapshot, query, where } from 'firebase/firestore'
-import { isReportableBookingFinancialRecord } from '../../lib/bookingReportVisibility'
-import { db } from '../../firebase'
+import { Link, useLocation } from 'react-router-dom'
+import { httpsCallable } from 'firebase/functions'
+import { functions } from '../../firebase'
 import { useActiveStore } from '../../hooks/useActiveStore'
-import ReportDataTable, { type ReportColumn } from './ReportDataTable'
-import { asNumber, asText, downloadCsv, exportReportPdf, formatDate, formatMoney, getNestedObject, toDate } from './reportUtils'
-import { canonicalBookingOrderKey, chooseMoreCompleteRecord, deriveReportPaymentFields } from '../../lib/bookingStatus'
+import { useAuthUser } from '../../hooks/useAuthUser'
+import { useMemberships } from '../../hooks/useMemberships'
+import { exportReportPdf, formatDate, formatMoney } from './reportUtils'
+import { excelXml, inPeriod, joinBranch, totals, type Page, type Row } from './salesModel'
+import './unifiedSales.css'
 
-type BusinessSaleRow = {
-  id: string
-  type: 'pos' | 'online' | 'booking' | 'cash'
-  label: string
-  reference: string
-  bookingId: string
-  customerName: string
-  customerContact: string
-  itemName: string
-  amount: number
-  currency: string
-  paymentMethod: string
-  paymentStatus: string
-  settlementScope: 'store_only' | 'sedifex_settlement' | 'pos'
-  createdAt: Date | null
-  updatedAt: Date | null
-}
+const fetchPage = httpsCallable<{storeId:string;source:string;cursor:string|null},Page>(functions,'salesReportPage')
+const channels=['All sales','Sell/POS','Quick Pay','Website','Bookings']
+const ranges=['Today','Yesterday','This week','This month','All dates','Custom']
+const money=(value:number, currency:string)=>formatMoney(value/100,currency)
+const date=(value:number)=>value ? formatDate(value) : '—'
+const size=25
+type Branch = { id:string; name:string; owner:boolean; rows:Row[] }
 
-function firstItem(data: Record<string, unknown>) {
-  const items = Array.isArray(data.items) ? data.items : Array.isArray(data.cart) ? data.cart : []
-  const first = items[0]
-  return first && typeof first === 'object' ? first as Record<string, unknown> : {}
-}
-
-function readAmount(data: Record<string, unknown>) {
-  const payment = getNestedObject(data, 'payment')
-  const pricing = getNestedObject(data, 'pricingSnapshot')
-  const pricingSnake = getNestedObject(data, 'pricing_snapshot')
-  const amountMinor = asNumber(data.amountMinor, 0)
-  if (amountMinor > 0) return amountMinor / 100
-  return asNumber(
-    data.total ??
-      data.grandTotal ??
-      data.amountPaid ??
-      data.amount_paid ??
-      data.confirmedAmount ??
-      data.amount ??
-      payment.customerTotal ??
-      payment.amount ??
-      pricing.final_total ??
-      pricingSnake.final_total ??
-      pricing.subtotal ??
-      pricingSnake.subtotal,
-    0,
-  )
-}
-
-function isPaidLike(status: string) {
-  const normalized = status.toLowerCase()
-  return ['paid', 'paid_cash', 'success', 'confirmed', 'captured', 'completed'].some(token => normalized.includes(token))
-}
-
-function isPendingLike(status: string) {
-  return status.toLowerCase().includes('pending') || status.toLowerCase().includes('awaiting')
-}
-
-function rangeStart(range: string) {
-  const now = new Date()
-  const start = new Date(now)
-  if (range === 'today') start.setHours(0, 0, 0, 0)
-  if (range === '7d') start.setDate(now.getDate() - 7)
-  if (range === '30d') start.setDate(now.getDate() - 30)
-  if (range === 'month') {
-    start.setDate(1)
-    start.setHours(0, 0, 0, 0)
+async function loadBranch(storeId:string, cancelled:()=>boolean):Promise<Branch> {
+  async function read(source:string) {
+    let cursor:string|null=null
+    const pages:Page[]=[]
+    do {
+      if (cancelled()) throw new Error('Cancelled')
+      const result:Page=(await fetchPage({storeId,source,cursor})).data
+      pages.push(result)
+      cursor=result.next
+    } while(cursor)
+    return pages
   }
-  return start
-}
-
-function inRange(date: Date | null, range: string) {
-  if (range === 'all') return true
-  if (!date) return false
-  return date >= rangeStart(range)
-}
-
-function mapPosSale(id: string, data: Record<string, unknown>): BusinessSaleRow {
-  const customer = getNestedObject(data, 'customer')
-  const first = firstItem(data)
-  const isVoided = asText(data.status).toLowerCase() === 'voided'
-  const amount = isVoided ? 0 : asNumber(data.total ?? data.grandTotal ?? data.amount, readAmount(data))
-  return {
-    id: `pos-${id}`,
-    type: 'pos',
-    label: 'POS / Sell',
-    reference: asText(data.receiptNumber ?? data.reference ?? data.saleId, id),
-    bookingId: '',
-    customerName: asText(customer.name ?? data.customerName, 'Walk-in customer'),
-    customerContact: asText(customer.phone ?? customer.email ?? data.customerPhone ?? data.customerEmail, ''),
-    itemName: asText(first.name ?? first.itemName ?? data.itemName, 'POS sale'),
-    amount,
-    currency: asText(data.currency, 'GHS'),
-    paymentMethod: asText(data.paymentMethod ?? data.paymentType, 'POS'),
-    paymentStatus: asText(data.paymentStatus ?? data.status, 'completed'),
-    settlementScope: 'pos',
-    createdAt: toDate(data.createdAt ?? data.saleDate ?? data.updatedAt),
-    updatedAt: toDate(data.updatedAt ?? data.updated_at),
-  }
-}
-
-function mapIntegrationOrder(id: string, data: Record<string, unknown>, type: 'online' | 'booking'): BusinessSaleRow {
-  const customer = getNestedObject(data, 'customer')
-  const payment = getNestedObject(data, 'payment')
-  const first = firstItem(data)
-  const storeOnly = data.storeOnly === true || data.excludedFromSedifexSettlement === true
-  const reportFields = deriveReportPaymentFields(data)
-  return {
-    id: `${type}-${id}`,
-    type,
-    label: type === 'booking' ? 'Booking / Service' : 'Website sale',
-    reference: asText(data.reference ?? data.paymentReference ?? data.payment_reference ?? payment.reference, id),
-    bookingId: asText(data.booking_id ?? data.bookingId, type === 'booking' ? id : ''),
-    customerName: asText(customer.name ?? data.customerName ?? data.name, 'Customer'),
-    customerContact: asText(customer.phone ?? customer.email ?? data.customerPhone ?? data.customerEmail ?? data.phone ?? data.email, ''),
-    itemName: asText(data.itemName ?? data.productName ?? data.serviceName ?? first.name ?? first.itemName ?? first.productName, type === 'booking' ? 'Service booking' : 'Website sale'),
-    amount: reportFields.amountReceived,
-    currency: asText(payment.currency ?? data.currency, 'GHS'),
-    paymentMethod: asText(data.paymentCollectionMode ?? data.paymentMethod ?? data.payment_method ?? payment.mode, 'online_checkout'),
-    paymentStatus: reportFields.paymentStatus,
-    settlementScope: storeOnly ? 'store_only' : 'sedifex_settlement',
-    createdAt: toDate(data.createdAtServer ?? data.createdAt ?? data.updatedAt),
-    updatedAt: toDate(data.updatedAt ?? data.updated_at ?? data.paymentUpdatedAt),
-  }
-}
-
-function mapCashOrder(id: string, data: Record<string, unknown>): BusinessSaleRow {
-  const customer = getNestedObject(data, 'customer')
-  const first = firstItem(data)
-  return {
-    id: `cash-${id}`,
-    type: 'cash',
-    label: 'Store cash / Manual',
-    reference: asText(data.reference ?? data.paymentReference ?? data.payment_reference, id),
-    bookingId: '',
-    customerName: asText(customer.name ?? data.customerName, 'Customer'),
-    customerContact: asText(customer.phone ?? customer.email ?? data.customerPhone ?? data.customerEmail, ''),
-    itemName: asText(data.itemName ?? data.serviceName ?? data.productName ?? first.name ?? first.itemName, 'Manual cash sale'),
-    amount: readAmount(data),
-    currency: asText(data.currency, 'GHS'),
-    paymentMethod: asText(data.paymentMethod ?? data.payment_method ?? data.paymentCollectionMode, 'CASH'),
-    paymentStatus: asText(data.paymentStatus ?? data.payment_status, 'pending_cash'),
-    settlementScope: 'store_only',
-    createdAt: toDate(data.createdAtServer ?? data.createdAt ?? data.updatedAt),
-    updatedAt: toDate(data.updatedAt ?? data.updated_at ?? data.paymentUpdatedAt),
-  }
+  const pos=await read('sales')
+  const owner=pos[0].owner
+  const sources=owner ? ['cashOrders','integrationOrders','integrationBookings','checkoutIntents'] : ['cashOrders']
+  const pages=pos.concat(...await Promise.all(sources.map(read)))
+  if (pages.some(p=>p.owner!==owner)) throw new Error('Store access changed. Refresh to continue.')
+  return {id:storeId,name:pos[0].branch || storeId,owner,rows:joinBranch(storeId,pages)}
 }
 
 export default function SalesCashReport() {
-  const { storeId } = useActiveStore()
-  const [posRows, setPosRows] = useState<BusinessSaleRow[]>([])
-  const [onlineRows, setOnlineRows] = useState<BusinessSaleRow[]>([])
-  const [bookingRows, setBookingRows] = useState<BusinessSaleRow[]>([])
-  const [cashRows, setCashRows] = useState<BusinessSaleRow[]>([])
-  const [range, setRange] = useState('30d')
-  const [typeFilter, setTypeFilter] = useState('all')
-  const [statusFilter, setStatusFilter] = useState('all')
+  const {storeId,error}=useActiveStore()
+  const user=useAuthUser()
+  const {memberships,loading,linkedLoadFailed}=useMemberships(storeId)
+  const {search}=useLocation()
+  if (!storeId || !user || loading) return <p role="status">{error || 'Loading store…'}</p>
+  const owner=memberships.some(m=>m.uid===user.uid && m.storeId===storeId && m.role==='owner')
+  const stores=[...new Set([storeId,...memberships.flatMap(m=>owner && m.uid===user.uid && m.role==='owner' && m.storeId ? [m.storeId] : [])])]
+  const scope=JSON.stringify(stores)
+  return <Report key={JSON.stringify([user.uid,scope,search])} scope={scope} search={search} limited={linkedLoadFailed}/>
+}
 
-  useEffect(() => {
-    if (!storeId) {
-      setPosRows([])
-      setOnlineRows([])
-      setBookingRows([])
-      setCashRows([])
-      return undefined
+function Report({scope,search,limited}:{scope:string;search:string;limited:boolean}) {
+  const params=new URLSearchParams(search)
+  const [source,setSource]=useState(params.get('source')==='pos'?'Sell/POS':params.get('source')==='website'?'Website':'All sales')
+  const [range,setRange]=useState(params.get('range')==='all'?'All dates':'Today')
+  const [branches,setBranches]=useState<Branch[]>([])
+  const [branch,setBranch]=useState<string>(()=>JSON.parse(scope)[0])
+  const [refresh,setRefresh]=useState(0)
+  const [error,setError]=useState('')
+  const [busy,setBusy]=useState(false)
+  const [filters,setFilters]=useState({staff:'',method:'',kind:'',status:'',query:'',from:'',to:''})
+  const [page,setPage]=useState(0)
+  const [advanced,setAdvanced]=useState(false)
+  const update=(key:keyof typeof filters,value:string)=>{setFilters(f=>({...f,[key]:value}));setPage(0)}
+  useEffect(()=>{
+    let stopped=false
+    setBranches([]);setError('')
+    async function load() {
+      const results:Branch[]=[]
+      for (const id of JSON.parse(scope) as string[]) {
+        if (stopped) return
+        results.push(await loadBranch(id,()=>stopped))
+      }
+      if (!stopped) setBranches(results)
     }
-
-    const unsubSales = onSnapshot(query(collection(db, 'sales'), where('storeId', '==', storeId)), snapshot => {
-      setPosRows(snapshot.docs.map(docSnap => mapPosSale(docSnap.id, docSnap.data() as Record<string, unknown>)))
-    })
-    const unsubOrders = onSnapshot(query(collection(db, 'integrationOrders'), where('storeId', '==', storeId)), snapshot => {
-      setOnlineRows(snapshot.docs.filter(docSnap => isReportableBookingFinancialRecord(docSnap.data())).map(docSnap => mapIntegrationOrder(docSnap.id, docSnap.data() as Record<string, unknown>, 'online')))
-    })
-    const unsubBookings = onSnapshot(query(collection(db, 'integrationBookings'), where('storeId', '==', storeId)), snapshot => {
-      setBookingRows(snapshot.docs.filter(docSnap => isReportableBookingFinancialRecord(docSnap.data())).map(docSnap => mapIntegrationOrder(docSnap.id, docSnap.data() as Record<string, unknown>, 'booking')))
-    })
-    const unsubCash = onSnapshot(collection(db, 'stores', storeId, 'cashOrders'), snapshot => {
-      setCashRows(snapshot.docs.map(docSnap => mapCashOrder(docSnap.id, docSnap.data() as Record<string, unknown>)))
-    })
-
-    return () => {
-      unsubSales()
-      unsubOrders()
-      unsubBookings()
-      unsubCash()
-    }
-  }, [storeId])
-
-  const rows = useMemo(() => {
-    const rowsByKey = new Map<string, BusinessSaleRow>()
-    ;[...onlineRows, ...bookingRows].forEach(row => {
-      const key = canonicalBookingOrderKey({ booking_id: row.bookingId, payment_reference: row.reference }, row.id)
-      const existing = rowsByKey.get(key)
-      rowsByKey.set(key, existing ? chooseMoreCompleteRecord(existing, { ...existing, ...row, id: row.bookingId ? `booking-${row.bookingId}` : row.id }) : row)
-    })
-    return [...posRows, ...Array.from(rowsByKey.values()), ...cashRows]
-      .filter(row => inRange(row.createdAt, range))
-    .filter(row => typeFilter === 'all' || row.type === typeFilter)
-    .filter(row => {
-      if (statusFilter === 'all') return true
-      if (statusFilter === 'paid') return isPaidLike(row.paymentStatus)
-      if (statusFilter === 'pending') return isPendingLike(row.paymentStatus)
-      if (statusFilter === 'store_only') return row.settlementScope === 'store_only'
-      if (statusFilter === 'settlement') return row.settlementScope === 'sedifex_settlement'
-      return true
-    })
-      .sort((a, b) => (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0))
-  }, [bookingRows, cashRows, onlineRows, posRows, range, statusFilter, typeFilter])
-
-  const totals = useMemo(() => {
-    const paidRows = rows.filter(row => isPaidLike(row.paymentStatus))
-    const pendingRows = rows.filter(row => isPendingLike(row.paymentStatus))
-    const basis = rows
-    return {
-      records: rows.length,
-      totalValue: basis.reduce((sum, row) => sum + row.amount, 0),
-      paidValue: paidRows.reduce((sum, row) => sum + row.amount, 0),
-      pendingValue: pendingRows.reduce((sum, row) => sum + row.amount, 0),
-      posValue: rows.filter(row => row.type === 'pos').reduce((sum, row) => sum + row.amount, 0),
-      onlineValue: rows.filter(row => row.type === 'online').reduce((sum, row) => sum + row.amount, 0),
-      cashValue: rows.filter(row => row.type === 'cash').reduce((sum, row) => sum + row.amount, 0),
-      bookingValue: rows.filter(row => row.type === 'booking').reduce((sum, row) => sum + row.amount, 0),
-      storeOnlyValue: rows.filter(row => row.settlementScope === 'store_only').reduce((sum, row) => sum + row.amount, 0),
-      settlementValue: rows.filter(row => row.settlementScope === 'sedifex_settlement').reduce((sum, row) => sum + row.amount, 0),
-      currency: rows[0]?.currency ?? 'GHS',
-    }
-  }, [rows])
-
-  const columns: ReportColumn<BusinessSaleRow>[] = [
-    { key: 'date', label: 'Date', sortable: true, value: row => row.createdAt ?? undefined, render: row => formatDate(row.createdAt) },
-    { key: 'type', label: 'Type', sortable: true, value: row => row.label, render: row => <><strong>{row.label}</strong><br /><small>{row.settlementScope === 'store_only' ? 'Store-only' : row.settlementScope === 'pos' ? 'POS' : 'Settlement data'}</small></> },
-    { key: 'reference', label: 'Reference', sortable: true, value: row => row.reference },
-    { key: 'customer', label: 'Customer', sortable: true, value: row => `${row.customerName} ${row.customerContact}`, render: row => <><strong>{row.customerName}</strong><br /><small>{row.customerContact || 'No contact'}</small></> },
-    { key: 'item', label: 'Item / Service', sortable: true, value: row => row.itemName },
-    { key: 'amount', label: 'Amount', sortable: true, align: 'right', value: row => row.amount, render: row => formatMoney(row.amount, row.currency) },
-    { key: 'payment', label: 'Payment', sortable: true, value: row => `${row.paymentMethod} ${row.paymentStatus}`, render: row => <>{row.paymentMethod}<br /><small>{row.paymentStatus}</small></> },
-  ]
-
-  function exportRows() {
-    downloadCsv('sedifex-sales-and-cash-report.csv', rows.map(row => ({
-      date: formatDate(row.createdAt),
-      type: row.label,
-      settlementScope: row.settlementScope,
-      reference: row.reference,
-      customer: row.customerName,
-      contact: row.customerContact,
-      item: row.itemName,
-      amount: row.amount,
-      currency: row.currency,
-      paymentMethod: row.paymentMethod,
-      paymentStatus: row.paymentStatus,
-    })))
+    load().catch(e=>{if (!stopped) setError(e instanceof Error ? e.message : 'Could not load sales. Try again.')})
+    return ()=>{stopped=true}
+  },[scope,refresh])
+  const owner=branches.length>0 && branches.every(b=>b.owner)
+  const all=useMemo(()=>branches.flatMap(b=>b.rows).sort((a,b)=>b.date-a.date),[branches])
+  const people=new Map(all.filter(r=>r.staff).map(r=>[r.staff,r.person]))
+  const invalid=range==='Custom' && filters.from && filters.to && filters.from>filters.to
+  const rows=all.filter(r=>
+    !invalid && (!branch || branch===r.store) && (source==='All sales' || source===r.source) &&
+    inPeriod(r.date,range,filters.from,filters.to) &&
+    (!filters.staff || (r.staff||'__none')===filters.staff) && (!filters.method || r.methods.includes(filters.method)) &&
+    (!filters.kind || filters.kind===r.kind) && (!filters.status || filters.status===r.status) &&
+    [r.customer,r.contact,r.reference,r.person,r.item,r.booking,r.id].join(' ').toLowerCase().includes(filters.query.toLowerCase().trim()))
+  const sums=totals(rows)
+  const start=Math.min(page*size,Math.max(0,Math.floor((rows.length-1)/size)*size))
+  const count=Number(!!filters.staff)+Number(!!filters.method)+Number(!!filters.kind)+Number(!!filters.status)
+  function reset(){
+    setFilters({staff:'',method:'',kind:'',status:'',query:'',from:'',to:''})
+    setRange('All dates');setSource('All sales');setPage(0)
   }
-
-  function exportPdf() {
-    exportReportPdf({
-      title: 'Website and In App Sales',
-      subtitle: 'Combined website and in-app sales activity, including Sell/POS, bookings, and store-only manual cash entries.',
-      summary: [
-        { label: 'Records', value: totals.records },
-        { label: 'Total activity', value: formatMoney(totals.totalValue, totals.currency) },
-        { label: 'Paid/confirmed', value: formatMoney(totals.paidValue, totals.currency) },
-        { label: 'Store-only cash', value: formatMoney(totals.storeOnlyValue, totals.currency) },
-      ],
-      rows: rows.map(row => ({
-        date: formatDate(row.createdAt),
-        type: row.label,
-        scope: row.settlementScope,
-        reference: row.reference,
-        customer: row.customerName,
-        item: row.itemName,
-        amount: row.amount,
-        payment: row.paymentMethod,
-        paymentStatus: row.paymentStatus,
-      })),
-    })
+  async function voidSale(r:Row) {
+    const reason=window.prompt('Why void this receipt? Enter at least five characters.')?.trim()
+    if (!reason) return
+    if (reason.length<5) return window.alert('Please enter at least five characters.')
+    if (!window.confirm('Void '+r.reference+' at '+r.branch+' and restore stock? This cannot be undone. Refund separately through the payment provider.')) return
+    setBusy(true)
+    try {
+      await httpsCallable(functions,'voidSale')({storeId:r.store,saleId:r.id,reason})
+      setRefresh(x=>x+1)
+    } catch(e) {window.alert(e instanceof Error ? e.message : 'Unable to void sale.')}
+    finally {setBusy(false)}
   }
-
-  return (
-    <div className="workspace-page">
-      <section className="workspace-card">
-        <p className="workspace-eyebrow">Reports / Website and In App Sales</p>
-        <h1>Website and In App Sales</h1>
-        <p className="workspace-muted">This combined report includes connected-website sales, Sell/POS activity, service bookings, and store-only cash/manual records.</p>
-      </section>
-
-      <section className="workspace-grid workspace-grid--four">
-        <article className="workspace-card"><strong>{formatMoney(totals.totalValue, totals.currency)}</strong><span>Total activity</span></article>
-        <article className="workspace-card"><strong>{formatMoney(totals.paidValue, totals.currency)}</strong><span>Paid / confirmed</span></article>
-        <article className="workspace-card"><strong>{formatMoney(totals.pendingValue, totals.currency)}</strong><span>Pending / awaiting</span></article>
-        <article className="workspace-card"><strong>{formatMoney(totals.storeOnlyValue, totals.currency)}</strong><span>Store-only cash</span></article>
-      </section>
-
-      <section className="workspace-grid workspace-grid--four">
-        <article className="workspace-card"><strong>{formatMoney(totals.posValue, totals.currency)}</strong><span>POS / Sell</span></article>
-        <article className="workspace-card"><strong>{formatMoney(totals.onlineValue, totals.currency)}</strong><span>Website sales</span></article>
-        <article className="workspace-card"><strong>{formatMoney(totals.bookingValue, totals.currency)}</strong><span>Bookings / services</span></article>
-        <article className="workspace-card"><strong>{formatMoney(totals.settlementValue, totals.currency)}</strong><span>Sedifex settlement value</span></article>
-      </section>
-
-      <section className="workspace-card">
-        <div className="workspace-section-header">
-          <div>
-            <h2>Filter report</h2>
-            <p className="workspace-muted">Use this page for business activity. Use Payments for Paystack commission, split status and payout tracking.</p>
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <button type="button" className="button button--secondary" onClick={exportPdf} disabled={!rows.length}>Export PDF</button>
-            <button type="button" className="button button--primary" onClick={exportRows} disabled={!rows.length}>Export CSV</button>
-          </div>
-        </div>
-        <div className="workspace-toolbar">
-          <select value={range} onChange={event => setRange(event.target.value)}>
-            <option value="today">Today</option>
-            <option value="7d">Last 7 days</option>
-            <option value="30d">Last 30 days</option>
-            <option value="month">This month</option>
-            <option value="all">All time</option>
-          </select>
-          <select value={typeFilter} onChange={event => setTypeFilter(event.target.value)}>
-            <option value="all">All activity</option>
-            <option value="pos">POS / Sell</option>
-            <option value="online">Website sales</option>
-            <option value="booking">Bookings / services</option>
-            <option value="cash">Store cash / manual</option>
-          </select>
-          <select value={statusFilter} onChange={event => setStatusFilter(event.target.value)}>
-            <option value="all">All statuses</option>
-            <option value="paid">Paid / confirmed</option>
-            <option value="pending">Pending / awaiting</option>
-            <option value="store_only">Store-only records</option>
-            <option value="settlement">Sedifex settlement records</option>
-          </select>
-        </div>
-      </section>
-
-      <ReportDataTable rows={rows} columns={columns} getRowKey={row => row.id} searchPlaceholder="Search reference, customer, item, payment status…" />
+  function download(pdf:boolean) {
+    const data=rows.map(r=>({Date:date(r.date),Branch:r.branch,Reference:r.reference,Customer:r.customer,Staff:r.person,Source:r.source,
+      Items:r.item,Method:r.methods.join(', '),Currency:r.currency,Amount:r.amount/100,Collected:r.paid/100,Outstanding:r.due/100,Status:r.status}))
+    if (pdf) return exportReportPdf({title:'Sales',subtitle:source+' · '+range+' · '+rows.length+' transactions',rows:data})
+    const url=URL.createObjectURL(new Blob([excelXml(data)],{type:'application/vnd.ms-excel'}))
+    const a=document.createElement('a')
+    a.href=url;a.download='Sedifex-sales.xml';a.click()
+    setTimeout(()=>URL.revokeObjectURL(url),30000)
+  }
+  const select=(label:string,key:'status'|'method'|'kind',options:string[])=>
+    <label>{label}<select value={filters[key]} onChange={e=>update(key,e.target.value)}>
+      <option value="">All</option>{options.map(x=><option key={x}>{x}</option>)}</select></label>
+  return <div className="workspace-page unified-sales">
+    <header><div><Link to="/reports">Reports</Link><h1>Sales</h1></div>
+      <div className="us-tools"><button type="button" onClick={()=>setRefresh(x=>x+1)}>Refresh</button>
+      <button type="button" disabled={!rows.length} onClick={()=>download(true)}>PDF</button>
+      <button type="button" disabled={!rows.length} onClick={()=>download(false)}>Excel</button></div>
+    </header>
+    {limited && <p role="alert">Some linked branches could not be loaded. Only available stores are shown.</p>}
+    {error ? <p role="alert">{error}</p> : !branches.length ? <p role="status">Loading sales…</p> : <>
+    <div className="us-tools">
+      <label>Period<select value={range} onChange={e=>{setRange(e.target.value);setPage(0)}}>{ranges.map(v=><option key={v}>{v}</option>)}</select></label>
+      {range==='Custom' && <><label>From<input type="date" value={filters.from} onChange={e=>update('from',e.target.value)}/></label>
+        <label>Through<input type="date" value={filters.to} onChange={e=>update('to',e.target.value)}/></label></>}
+      {owner ? <label>Branch<select value={branch} onChange={e=>{setBranch(e.target.value);setPage(0)}}>
+        {branches.length>1 && <option value="">All available branches</option>}
+        {branches.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}</select></label> : <p>My transactions · {branches[0].name}</p>}
     </div>
-  )
+    {invalid && <p role="alert">Choose an end date on or after the start date.</p>}
+    <div className="us-stats">{['Total sales','Collected','Outstanding','Cash received','Online payments','Transactions'].map((label,i)=>
+      <section key={label}><span>{label}</span>{i===5 ? <strong>{rows.length}</strong> : sums.length ? sums.map(([currency,values])=>
+        <strong key={currency}>{money(values[i],currency)}</strong>) : <strong>—</strong>}</section>)}</div>
+    <small>Total sales includes outstanding amounts. Failed, cancelled, refunded and voided records count only toward transactions.</small>
+    <div className="us-panel">
+      <nav aria-label="Sales source">{channels.map(x=><button type="button" key={x} aria-pressed={source===x} onClick={()=>{setSource(x);setPage(0)}}>{x}</button>)}</nav>
+      <div className="us-tools"><input type="search" aria-label="Search sales" placeholder="Customer, staff, item or reference" value={filters.query} onChange={e=>update('query',e.target.value)}/>
+        <button type="button" aria-expanded={advanced} onClick={()=>setAdvanced(!advanced)}>Filters{count?' ('+count+')':''}</button>
+        <button type="button" onClick={reset}>Reset</button></div>
+      {advanced && <div className="us-tools">
+        {owner && <label>Staff<select value={filters.staff} onChange={e=>update('staff',e.target.value)}><option value="">All staff</option>
+          <option value="__none">Unassigned</option>{[...people].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>}
+        {select('Payment method','method',[...new Set(all.flatMap(r=>r.methods))].sort())}
+        {select('Status','status',['Paid','Pending','Partial','Failed','Refunded','Cancelled','Voided'])}
+        {select('Type','kind',['Product','Service','Booking','Donation','Other'])}
+      </div>}
+      {!rows.length ? <p>No transactions match these filters.</p> : <>
+      <div className="us-grid us-head">{['Customer / Date','Recorded by','Source','Amount','Status'].map(x=><span key={x}>{x}</span>)}</div>
+      {rows.slice(start,start+size).map(r=><details key={r.identity}>
+        <summary className="us-grid"><span><b>{r.customer}</b><small>{date(r.date)}</small></span>
+          <span>{r.person}<small>{r.branch}</small></span><span>{r.source}</span><b>{money(r.amount,r.currency)}</b>
+          <span className="us-status" data-status={r.status}>{r.status}</span></summary>
+        <dl>{Object.entries({Reference:r.reference,Contact:r.contact,Items:r.item,Type:r.kind,Payment:r.methods.join(' + '),
+          Collected:money(r.paid,r.currency),Outstanding:money(r.due,r.currency),Discount:r.discount?money(r.discount,r.currency):'',
+          Booking:r.booking,Created:date(r.date),Paid:r.paidAt?date(r.paidAt):'',Updated:r.updated?date(r.updated):'',
+          Voided:r.voided?date(r.voided):'',Reason:r.reason}).filter(([,v])=>v).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+        {owner && r.source==='Sell/POS' && r.status==='Paid' && <button type="button" disabled={busy} onClick={()=>void voidSale(r)}>Void sale</button>}
+        {owner && !r.staff && r.source==='Quick Pay' && r.store===branches[0].id && <Link to="/sell/history">Assign by reference in My Sales</Link>}
+      </details>)}
+      <footer className="us-tools"><span>{start+1}–{Math.min(rows.length,start+size)} of {rows.length}</span>
+        <button type="button" disabled={!start} onClick={()=>setPage(start/size-1)}>Previous</button>
+        <button type="button" disabled={start+size>=rows.length} onClick={()=>setPage(start/size+1)}>Next</button></footer></>}
+    </div></>}
+  </div>
 }

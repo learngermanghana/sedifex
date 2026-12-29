@@ -1,0 +1,40 @@
+.unified-sales{display:grid;gap:16px;min-width:0;grid-template-columns:minmax(0,1fr);color:#172b42}
+.unified-sales header,.unified-sales .us-tools,.unified-sales nav{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.unified-sales header{justify-content:space-between}
+.unified-sales h1{margin:5px 0;font-size:1.85rem}
+.unified-sales :is(input,select,button){background:#fff;color:#18334c;font:inherit;padding:9px 13px;min-height:42px;border:1px solid #d3dee7;border-radius:10px;max-width:100%}
+.unified-sales button{cursor:pointer;font-weight:600}
+.unified-sales button:disabled{opacity:.48;cursor:default}
+.unified-sales button:not(:disabled):hover,.unified-sales summary:hover{background:#eff8f6}
+.unified-sales button[aria-pressed=true],.unified-sales button[aria-pressed=true]:hover{background:#104e4b;color:white;border-color:#104e4b}
+.unified-sales label{display:grid;gap:5px;font-weight:600;font-size:.9rem;min-width:0}
+.unified-sales .us-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:10px}
+.unified-sales .us-stats section,.unified-sales .us-panel{background:white;border:1px solid #dfe7ec;border-radius:16px;padding:16px;min-width:0}
+.unified-sales .us-stats section:first-child{background:#15354b;color:white}
+.unified-sales .us-stats section:nth-child(2){background:#e6f7ef;color:#095b43}
+.unified-sales .us-stats section:nth-child(3){background:#fff5df;color:#75450b}
+.unified-sales .us-stats strong{display:block;font-size:1.16rem;margin-top:8px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.unified-sales .us-panel>.us-tools{margin:16px 0}
+.unified-sales input[type=search]{flex:1 1 250px;min-width:0}
+.unified-sales .us-grid{display:grid;grid-template-columns:1.6fr 1.25fr 1fr 1fr 1fr;align-items:center;gap:12px;overflow-wrap:anywhere;padding:14px 8px}
+.unified-sales summary{cursor:pointer}
+.unified-sales .us-head,.unified-sales dt,.unified-sales small{color:#52687a;font-size:.85rem}
+.unified-sales small{display:block;margin-top:3px}
+.unified-sales details{border-top:1px solid #e5eaee;padding-bottom:4px}
+.unified-sales .us-status{font-size:.82rem;padding:5px 10px;border-radius:14px;background:#f4e8eb;color:#883247;justify-self:start}
+.unified-sales [data-status=Paid]{color:#0a6848;background:#dbf6e9}
+.unified-sales :is([data-status=Pending],[data-status=Partial]){color:#80510f;background:#fff1cf}
+.unified-sales dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));padding:15px;gap:16px;background:#f4f8fa;border-radius:12px}
+.unified-sales dd{margin:4px 0 0;overflow-wrap:anywhere}
+.unified-sales footer{justify-content:flex-end}
+@media(max-width:740px){
+.unified-sales .us-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+.unified-sales .us-panel,.unified-sales .us-stats section{padding:12px}
+.unified-sales .us-head{display:none}
+.unified-sales summary.us-grid{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:8px;padding:14px 0}
+.unified-sales summary.us-grid>b{grid-area:1/2;text-align:right}
+.unified-sales .us-status{grid-area:2/2;justify-self:end}
+.unified-sales .us-tools label{flex:1 1 130px}
+.unified-sales nav{flex-wrap:nowrap;overflow-x:auto;padding-bottom:5px}
+.unified-sales nav button{white-space:nowrap}
+}
