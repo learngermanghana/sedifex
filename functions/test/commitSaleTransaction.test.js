@@ -85,3 +85,29 @@ test('a changed sale, different workspace, or different cashier is not acknowled
   await assert.rejects(commitSale(sale, { auth: { ...context.auth, uid: 'other-cashier' } }), { code: 'already-exists' })
   assert.deepEqual([...docs.entries()], before)
 })
+
+test('staff service sale stores partial cash and cashier without moving product stock',async()=>{
+  const {docs,commitSale}=setup()
+  const sale={...payload([{type:'service',name:'Pedicure',price:100,qty:1,isService:true}]),cashierId:'cashier',totals:{total:100},payment:{method:'cash',amountPaid:40}}
+  await commitSale(sale,context)
+  const saved=docs.get('sales/sale-1')
+  assert.equal(saved.committedBy,'cashier')
+  assert.equal(saved.storeId,'test-store')
+  assert.equal(saved.payment.amountPaid,40)
+  assert.equal(saved.total,100)
+  assert.equal(docs.size,3)
+})
+test('staff mixed cart records MoMo and cash with one inventory movement',async()=>{
+  const {docs,commitSale}=setup()
+  const tenders=[{method:'cash',amount:60},{method:'momo',amount:41}]
+  await commitSale({...payload([line('a',1),{type:'service',price:100,qty:1}]),payment:{amountPaid:101,tenders},totals:{total:101}},context)
+  assert.equal(docs.get('products/a').stockCount,4)
+  assert.equal([...docs.keys()].filter(k=>k.startsWith('ledger/')).length,1)
+  assert.deepEqual(docs.get('sales/sale-1').payment.tenders,tenders)
+})
+test('signed out and non-selling roles cannot record a sale', async()=>{
+  const {docs,commitSale}=setup()
+  await assert.rejects(commitSale(payload([line('a',1)]),{}),{code:'unauthenticated'})
+  await assert.rejects(commitSale(payload([line('a',1)]),{auth:{uid:'viewer',token:{role:'viewer'}}}),{code:'permission-denied'})
+  assert.equal(docs.size,2)
+})
