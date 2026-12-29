@@ -44,3 +44,13 @@ test('local dates include the last day, Excel fields stay literal',()=>{
   assert.ok(!inPeriod(last,'Today','','',now))
   assert.match(excelXml([{Name:'=1<&'}]),/Type="String">=1&lt;&amp;/)
 })
+
+test('online provider channels and POS cash portions stay separate',()=>{
+  const online=sale({paymentStatus:'paid',paymentProvider:'paystack',paymentMethod:'ONLINE',paystackChannel:'mobile_money'})
+  assert.deepEqual(online.methods,['MoMo'])
+  assert.equal(online.online,10000)
+  const pos=sale({payment:{method:'cash',tenders:[{method:'cash',amount:40},{method:'card',amount:70}],changeDue:10}},'sales')
+  assert.equal(pos.cash,3000)
+  assert.equal(pos.online,0)
+  assert.equal(pos.paid,10000)
+})

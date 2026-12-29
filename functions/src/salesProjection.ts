@@ -37,7 +37,7 @@ export function projectSale(id:string, d:RecordData, collection:string, assigned
     : d.refunded || has('refunded','reversed') ? 'Refunded'
     : has('cancelled','canceled','booking_cancelled') ? 'Cancelled'
     : has('failed','payment_failed','abandoned','rejected','expired') ? 'Failed' : ''
-  const amount = Number(d.amountMinor ?? d.amount_minor) > 0 ? Math.round(Number(d.amountMinor ?? d.amount_minor))
+  const amount = Number.isFinite(Number(d.amountMinor ?? d.amount_minor)) && Number(d.amountMinor ?? d.amount_minor) > 0 ? Math.round(Number(d.amountMinor ?? d.amount_minor))
     : cents(d.totalAmount ?? d.grandTotal ?? d.total ?? d.totals?.total ?? d.paymentAmount ?? d.amount ?? p.customerTotal ?? p.amount ?? d.pricingSnapshot?.final_total ?? d.pricing_snapshot?.final_total ?? d.amountPaid ?? d.confirmedAmount)
   const full = !intent && ((pos && !raw) || d.cashConfirmed === true || d.cash_confirmed === true || p.confirmed === true ||
     ['paid','payment_paid','success','successful','succeeded','paid_cash','paid_online','captured','settled','confirmed','complete','completed'].includes(raw))
@@ -45,10 +45,10 @@ export function projectSale(id:string, d:RecordData, collection:string, assigned
   const paid = excluded || intent ? 0 : full ? amount : part ? Math.min(amount, cents(d.amountPaid ?? d.amount_paid ?? p.amountPaid) ||
     cents(d.depositPaid ?? d.deposit_paid ?? d.depositAmount ?? d.deposit_amount ?? p.depositAmount)) : 0
   const status = excluded || (full ? 'Paid' : part && !intent ? 'Partial' : 'Pending')
-  const primary = method(cash ? 'cash' : p.method || d.paymentChannel || d.paymentMethod || d.payment_method || d.paymentCollectionMode || p.mode || d.paymentProvider)
+  const primary = method(cash ? 'cash' : d.paystackChannel || d.paystack_channel || p.method || d.paymentChannel || d.paymentMethod || d.payment_method || d.paymentCollectionMode || p.mode || d.paymentProvider)
   const tenders = Array.isArray(p.tenders) ? p.tenders : []
   const methods = [...new Set<string>(tenders.length ? tenders.map((t:RecordData)=>method(t?.method)) : [primary])]
-  const cashPaid = tenders.length ? Math.min(paid, Math.max(0,tenders.reduce((a:number,t:RecordData) =>
+  const cashPaid = tenders.length && methods.length===1 && methods[0]==='Cash' ? paid : tenders.length ? Math.min(paid, Math.max(0,tenders.reduce((a:number,t:RecordData) =>
     a + (method(t?.method)==='Cash' ? cents(t.amount) : 0),0) - cents(p.changeDue))) : primary === 'Cash' ? paid : 0
   const online = !pos && !cash && (key(d.paymentProvider)==='paystack' || primary==='Online' || key(d.paymentCollectionMode)==='online_checkout')
   const items = (Array.isArray(d.items) ? d.items : []).filter(Boolean)
@@ -56,8 +56,8 @@ export function projectSale(id:string, d:RecordData, collection:string, assigned
     const name = text(i.name || i.productName || i.itemName || i.serviceName)
     return name && Number(i.qty ?? i.quantity)>1 ? name+' × '+Number(i.qty ?? i.quantity) : name
   }).filter(Boolean).join(', ') || text(d.itemName || d.serviceName || d.productName || d.data?.itemName) || source
-  const types = [d.itemType,d.accountingType,d.recordType,...items.map((i:RecordData)=>i.isService ? 'service' : i.itemType || i.type)].map(key).join(' ')
-  const kind = booking ? 'Booking' : types.includes('donation') ? 'Donation' : types.includes('service') || d.serviceName ? 'Service' :
+  const types = [d.itemType,d.item_type,d.data?.itemType,d.metadata?.itemType,d.accountingType,d.recordType,...items.map((i:RecordData)=>i.isService ? 'service' : i.itemType || i.type)].map(key).join(' ')
+  const kind = booking ? 'Booking' : types.includes('donation') ? 'Donation' : types.includes('course') ? 'Course' : types.includes('service') || d.serviceName || d.serviceId ? 'Service' :
     types.includes('product') || d.productName || pos ? 'Product' : 'Other'
   return {id, source, reference, booking, collection, status, amount, paid, due:excluded ? 0 : amount-paid,
     cash:cashPaid, online:online ? paid-cashPaid : 0, methods, item, kind, discount:cents(d.discount ?? d.totals?.discount),
@@ -66,6 +66,6 @@ export function projectSale(id:string, d:RecordData, collection:string, assigned
     customer:text(customer.name || d.customerName || d.customer_name || d.name) || 'Walk-in',
     contact:text(customer.phone || d.customerPhone || d.phone || customer.email || d.customerEmail),
     date:time(d.createdAtServer || d.createdAt || d.created_at || d.saleDate || d.updatedAt),
-    updated:time(d.updatedAt || d.updated_at || d.paymentUpdatedAt), paidAt:time(d.paidAt || d.verifiedOnlinePaymentAt || d.cashConfirmedAt),
+    updated:time(d.updatedAt || d.updated_at || d.paymentUpdatedAt), paidAt:time(d.paidAt || d.paymentConfirmedAt || d.verifiedOnlinePaymentAt || d.cashConfirmedAt),
     voided:time(d.voidedAt), reason:text(d.voidReason)}
 }

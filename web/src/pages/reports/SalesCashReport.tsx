@@ -59,6 +59,7 @@ function Report({scope,search,limited}:{scope:string;search:string;limited:boole
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
   const [filters,setFilters]=useState({staff:'',method:'',kind:'',status:'',query:'',from:'',to:''})
+  const [asOf,setAsOf]=useState(0)
   const [page,setPage]=useState(0)
   const [advanced,setAdvanced]=useState(false)
   const update=(key:keyof typeof filters,value:string)=>{setFilters(f=>({...f,[key]:value}));setPage(0)}
@@ -71,7 +72,7 @@ function Report({scope,search,limited}:{scope:string;search:string;limited:boole
         if (stopped) return
         results.push(await loadBranch(id,()=>stopped))
       }
-      if (!stopped) setBranches(results)
+      if (!stopped) {setAsOf(Date.now());setBranches(results)}
     }
     load().catch(e=>{if (!stopped) setError(e instanceof Error ? e.message : 'Could not load sales. Try again.')})
     return ()=>{stopped=true}
@@ -108,7 +109,11 @@ function Report({scope,search,limited}:{scope:string;search:string;limited:boole
   function download(pdf:boolean) {
     const data=rows.map(r=>({Date:date(r.date),Branch:r.branch,Reference:r.reference,Customer:r.customer,Staff:r.person,Source:r.source,
       Items:r.item,Method:r.methods.join(', '),Currency:r.currency,Amount:r.amount/100,Collected:r.paid/100,Outstanding:r.due/100,Status:r.status}))
-    if (pdf) return exportReportPdf({title:'Sales',subtitle:source+' · '+range+' · '+rows.length+' transactions',rows:data})
+    if (pdf) return exportReportPdf({
+      title:'Sales',subtitle:source+' · '+(range==='Custom' ? [filters.from,filters.to].join(' – ') : range)+' · '+rows.length+' transactions',
+      rows:rows.map(r=>({Date:r.date ? new Date(r.date).toLocaleDateString() : '—',Reference:r.reference,Branch:r.branch,Customer:r.customer,
+        Staff:r.person,Source:r.source,Total:money(r.amount,r.currency),Collected:money(r.paid,r.currency),Status:r.status}))
+    })
     const url=URL.createObjectURL(new Blob([excelXml(data)],{type:'application/vnd.ms-excel'}))
     const a=document.createElement('a')
     a.href=url;a.download='Sedifex-sales.xml';a.click()
@@ -137,7 +142,7 @@ function Report({scope,search,limited}:{scope:string;search:string;limited:boole
     <div className="us-stats">{['Total sales','Collected','Outstanding','Cash received','Online payments','Transactions'].map((label,i)=>
       <section key={label}><span>{label}</span>{i===5 ? <strong>{rows.length}</strong> : sums.length ? sums.map(([currency,values])=>
         <strong key={currency}>{money(values[i],currency)}</strong>) : <strong>—</strong>}</section>)}</div>
-    <small>Total sales includes outstanding amounts. Failed, cancelled, refunded and voided records count only toward transactions.</small>
+    <small>Updated {date(asOf)}. Total sales includes outstanding amounts. Failed, cancelled, refunded and voided records count only toward transactions.</small>
     <div className="us-panel">
       <nav aria-label="Sales source">{channels.map(x=><button type="button" key={x} aria-pressed={source===x} onClick={()=>{setSource(x);setPage(0)}}>{x}</button>)}</nav>
       <div className="us-tools"><input type="search" aria-label="Search sales" placeholder="Customer, staff, item or reference" value={filters.query} onChange={e=>update('query',e.target.value)}/>
@@ -148,7 +153,7 @@ function Report({scope,search,limited}:{scope:string;search:string;limited:boole
           <option value="__none">Unassigned</option>{[...people].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>}
         {select('Payment method','method',[...new Set(all.flatMap(r=>r.methods))].sort())}
         {select('Status','status',['Paid','Pending','Partial','Failed','Refunded','Cancelled','Voided'])}
-        {select('Type','kind',['Product','Service','Booking','Donation','Other'])}
+        {select('Type','kind',['Product','Service','Booking','Donation','Course','Other'])}
       </div>}
       {!rows.length ? <p>No transactions match these filters.</p> : <>
       <div className="us-grid us-head">{['Customer / Date','Recorded by','Source','Amount','Status'].map(x=><span key={x}>{x}</span>)}</div>
