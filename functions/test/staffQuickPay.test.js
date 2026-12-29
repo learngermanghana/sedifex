@@ -67,6 +67,17 @@ async function run() {
   assert.equal((await find('pos-b')).rows.length, 0)
   assert.equal((await find('pay-b')).rows.length, 0)
 
+  for (const [amountPaid, status, collected, outstanding] of [
+    [40, 'Partial', 40, 60], [0, 'Pending', 0, 100], [100, 'Paid', 100, 0], [120, 'Paid', 100, 0],
+  ]) {
+    db.setRaw('sales/pos-a', { storeId: 'store-a', committedBy: 'staff-a', total: 100, payment: { amountPaid } })
+    const [sale] = (await find('pos-a')).rows
+    assert.deepEqual([sale.status, sale.collected, sale.outstanding, sale.paid], [status, collected, outstanding, status === 'Paid'])
+  }
+  db.setRaw('sales/pos-a', { storeId: 'store-a', committedBy: 'staff-a', total: 100, payment: { amountPaid: 40 }, status: 'voided' })
+  const [voided] = (await find('pos-a')).rows
+  assert.deepEqual([voided.status, voided.collected, voided.outstanding], ['Voided', 0, 0])
+
   const online = { storeId: 'store-a', sourceChannel: 'quick_pay_qr', amount: 120, paymentStatus: 'pending' }
   db.setRaw('checkoutIntents/pay-online', online)
   db.setRaw('staffQuickPay/store-a/staffSales/pay-online', { staffUid: 'staff-a', source: 'online' })

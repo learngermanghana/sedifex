@@ -30,6 +30,12 @@ jobs:
         run: npm run build
         working-directory: functions
 
+      - name: Check staff payments, customer balances and voids
+        working-directory: functions
+        run: |
+          node --test test/commitSaleTransaction.test.js test/customerCreditSale.test.js test/voidSale.test.js test/staffQuickPay.test.js test/salesReport.test.js
+          node --experimental-strip-types --test ../tests/unifiedSales.test.mjs
+
       - name: Test customer identity backfill
         run: node test/backfillCustomerIdentity.test.js
         working-directory: functions

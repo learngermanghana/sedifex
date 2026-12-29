@@ -14,6 +14,8 @@ type Sale = {
   amount: number
   currency: string
   paid: boolean
+  collected?: number
+  outstanding?: number
   status: string
 }
 
@@ -73,7 +75,8 @@ export default function MySales() {
   const rows = sales?.rows.filter(sale => source === 'all' || source === sale.source) ?? []
   const collected = new Map<string, number>()
   for (const sale of rows) {
-    if (sale.paid) collected.set(sale.currency, (collected.get(sale.currency) ?? 0) + sale.amount)
+    const received = sale.collected ?? (sale.paid ? sale.amount : 0)
+    collected.set(sale.currency, (collected.get(sale.currency) ?? 0) + Math.round(received * 100))
   }
 
   return (
@@ -107,7 +110,7 @@ export default function MySales() {
       {rows.length > 0 && (
         <div style={{ overflowX: 'auto' }}>
           <p>Collected in these results {Array.from(collected, ([currency, amount]) =>
-            new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount)).join(' · ') || '0'}</p>
+            new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(amount / 100)).join(' · ') || '0'}</p>
           <table className="table">
             <caption>{search ? 'Matching transaction' : 'Recent sales and payments'}</caption>
             <thead><tr><th>Reference</th><th>Item</th><th>Source</th><th>Date</th><th>Amount</th><th>Status</th></tr></thead>
@@ -118,7 +121,15 @@ export default function MySales() {
                 <td>{sale.source === 'pos' ? 'POS' : 'Quick Pay'}</td>
                 <td>{sale.date ? new Date(sale.date).toLocaleString() : '—'}</td>
                 <td>{new Intl.NumberFormat(undefined, { style: 'currency', currency: sale.currency }).format(sale.amount)}</td>
-                <td>{sale.status}</td>
+                <td>
+                  {sale.status}
+                  {sale.outstanding != null && sale.outstanding > 0 && (
+                    <div style={{ fontSize: '0.85rem', marginTop: 4 }}>
+                      Collected {sale.currency} {(sale.collected ?? 0).toFixed(2)}
+                      <br />Outstanding {sale.currency} {sale.outstanding.toFixed(2)}
+                    </div>
+                  )}
+                </td>
               </tr>
             ))}</tbody>
           </table>
