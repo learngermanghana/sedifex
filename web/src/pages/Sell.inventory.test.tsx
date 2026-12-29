@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor, fireEvent } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -17,7 +17,7 @@ vi.mock('../firebase', () => ({ db: {}, functions: {} }))
 vi.mock('../hooks/useActiveStore', () => ({
   useActiveStore: () => ({ storeId: 'store-1', isLoading: false, error: null }),
 }))
-vi.mock('../hooks/useAuthUser', () => ({ useAuthUser: () => null }))
+vi.mock('../hooks/useAuthUser', () => ({ useAuthUser: () => ({uid:'staff-1',displayName:'Staff'}) }))
 vi.mock('../hooks/useStoreBilling', () => ({ useStoreBilling: () => ({ billing: null }) }))
 vi.mock('../components/ToastProvider', () => ({ useToast: () => ({ publish: vi.fn() }) }))
 vi.mock('../components/StaffQuickPayButton', () => ({ default: () => null }))
@@ -30,9 +30,10 @@ vi.mock('../utils/offlineCache', () => ({
   loadCachedCustomers: vi.fn(async () => []),
   saveCachedCustomers: vi.fn(async () => {}),
 }))
-vi.mock('firebase/functions', () => ({ httpsCallable: vi.fn() }))
+const {commit,receipt} = vi.hoisted(()=>({commit:vi.fn(),receipt:vi.fn()}))
+vi.mock('firebase/functions', () => ({ httpsCallable: (_f:any,name:string) => name==='commitSale'?commit:vi.fn() }))
 vi.mock('firebase/firestore', () => ({
-  doc: vi.fn(),
+  doc: (_db:unknown,...parts:string[])=>parts.join('/'), setDoc:receipt,addDoc:vi.fn(),serverTimestamp:()=>null,
   Timestamp: { fromDate: (date: Date) => date },
   collection: (_db: unknown, path: string) => path,
   query: (path: string) => path,
@@ -55,10 +56,30 @@ function updateInventory(snapshot: InventorySnapshot) {
 
 describe('Sell inventory loading', () => {
   beforeEach(() => {
+    commit.mockReset().mockResolvedValue({data:{ok:true}})
+    receipt.mockReset().mockResolvedValue(undefined)
     subscribeToProducts.mockReset()
     subscribeToProducts.mockReturnValue(() => {})
     loadCachedProducts.mockReset()
     loadCachedProducts.mockResolvedValue([])
+  })
+
+  it.each(['cash','mobile_money','card','transfer'])('staff records %s sale with receipt and prevents repeat',async method=>{
+    renderSell()
+    await act(async()=>updateInventory({docs:[{id:'coffee',data:()=>({name:'Coffee',price:100,stockCount:5})}],metadata:{fromCache:false}}))
+    const user=userEvent.setup()
+    await user.click(screen.getByRole('button',{name:/coffee/i}))
+    await user.click(screen.getByRole('tab',{name:/checkout/i}))
+    await user.click(screen.getByText(/choose the payment method/i))
+    await user.selectOptions(screen.getByRole('option',{name:'Cash'}).parentElement!,method)
+    if(method==='cash') fireEvent.change(screen.getByPlaceholderText('Enter amount paid by client'),{target:{value:'40'}})
+    await user.click(screen.getByRole('button',{name:/record sale/i}))
+    await waitFor(()=>expect(commit).toHaveBeenCalledTimes(1))
+    const payload=commit.mock.calls[0][0]
+    expect(payload).toMatchObject({branchId:'store-1',cashierId:'staff-1',payment:{method,amountPaid:method==='cash'?40:100}})
+    expect(receipt).toHaveBeenCalledWith('receipts/'+payload.saleId,expect.anything())
+    expect(await screen.findByText(/sale recorded successfully/i)).toBeVisible()
+    expect(screen.getByRole('button',{name:/record sale/i})).toBeDisabled()
   })
 
   it('waits for inventory instead of showing no matches for an empty local snapshot', async () => {

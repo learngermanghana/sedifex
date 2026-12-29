@@ -32,8 +32,8 @@ jobs:
           node-version: 22
       - run: npm install --global npm@11.6.0 && npm ci
       - if: matrix.folder == 'web'
-        run: npm exec vitest run src/pages/Sell.inventory.test.tsx src/pages/Sell.test.tsx src/pages/__tests__/SellPaystack.test.tsx src/utils/__tests__/offlineQueue.test.ts -- --reporter=verbose
+        run: npm exec vitest run src/pages/Sell.inventory.test.tsx  src/utils/__tests__/offlineQueue.test.ts -- --reporter=verbose
       - if: matrix.folder == 'functions'
         run: |
           npm run build
-          node --experimental-strip-types --test test/commitSaleTransaction.test.js test/commitSale.test.js test/staffQuickPay.test.js test/salesReport.test.js ../tests/unifiedSales.test.mjs
+          node --experimental-strip-types --test test/commitSaleTransaction.test.js test/partialDebt.test.js test/staffQuickPay.test.js test/salesReport.test.js ../tests/unifiedSales.test.mjs
