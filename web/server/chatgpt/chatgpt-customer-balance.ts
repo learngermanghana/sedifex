@@ -1,5 +1,5 @@
 import { Timestamp, type Firestore } from 'firebase-admin/firestore'
-import { storeOwner } from './chatgpt-store-access.js'
+import { ownsStore } from './chatgpt-store-access.js'
 import { ToolError } from './chatgpt-tools.js'
 
 export const customerBalanceTools = [{
@@ -30,7 +30,7 @@ export async function executeCustomerBalanceTool(db: Firestore, args: Record<str
   const storeId = exactId(args.storeId), customerId = exactId(args.customerId)
   return db.runTransaction(async tx => {
     const store = await tx.get(db.collection('stores').doc(storeId))
-    if (!uid || !store.exists || storeOwner(store.data() || {}, storeId) !== uid) throw new ToolError('Store owner required')
+    if (!uid || !store.exists || !await ownsStore(db, store.data() || {}, storeId, uid, tx)) throw new ToolError('Store owner required')
     const snapshot = await tx.get(db.collection('customers').doc(customerId)), customer = snapshot.data() || {}
     if (!snapshot.exists || customer.storeId !== storeId || customer.archivedAt || customer.deletedAt ||
       customer.archived === true || customer.deleted === true || customer.isArchived === true || customer.isDeleted === true ||
@@ -49,3 +49,4 @@ export async function executeCustomerBalanceTool(db: Firestore, args: Record<str
       ...(debt.dueDate && !dueDate ? { dueDateNeedsReview: true } : {}) }
   }, { readOnly: true })
 }
+
