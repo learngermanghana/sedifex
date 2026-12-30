@@ -109,3 +109,16 @@ The focused suite checks real JWT signatures, PKCE, single-use codes, refresh ro
 **Deploy the updated Firestore rules before enabling the new connector.** They block all client access to `chatgpt_*` records, scope root/store bookings and blog posts to store members, and prevent client reassignment of ChatGPT booking ownership.
 
 Before public release, test the deployed OAuth connection with one merchant and a distinct customer, verify domain ownership, scan all tools, book a real test slot, review its change request in the merchant dashboard, and check draft/publish behavior on the public blog. Confirm deployment is READY and the consolidated function remains within the hosting plan's function count. This change adds a route to the existing function, not another serverless function. Public app review/submission, payment checkout and deployment configuration are separate release steps.
+
+
+## Master accounts and linked branches
+
+Call `list_stores` first. The backend now discovers direct stores, the authenticated active canonical owner membership, and directly linked child workspaces. Staff remain restricted to their canonical assigned store and existing allowed operations. The parent relationship and owner access are checked again inside transactions; a branch name or user-provided parent ID does not authorize access. No recursive inherited access is granted.
+
+Select branches using their exact returned store IDs, not similar names. Inventory and existing booking/sales responses carry the selected store ID and branch label. Any booking or sale mutation must target one exact branch and preserve existing approval and revision checks. Never guess a missing customer or product name.
+
+`list_branch_bookings` reads all four booking sources for one selected branch and merges matching booking IDs/references. A conflicting customer name or reference is flagged for review instead of being guessed. If the tool returns `complete:false`, use the original paginated source-specific tool or the dashboard; do not present partial data as a complete list.
+
+`get_branch_sales_report` aggregates recorded sales for explicitly selected owned branches, with a per-branch and per-currency breakdown. It returns no aggregate if the bounded scan cannot complete. It is not a provider-verified collections or profit report.
+
+These two new read tools reuse existing OAuth scopes; refresh the ChatGPT plugin tool schema after the backend is deployed. The existing direct-owner-only manual SMS credit/send flow is unchanged.
