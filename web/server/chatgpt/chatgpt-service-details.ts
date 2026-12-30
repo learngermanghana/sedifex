@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { FieldValue, Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore'
 import { onlineBookingPolicy } from './chatgpt-online-booking-policy.js'
-import { storeOwner } from './chatgpt-store-access.js'
+import { ownsStore } from './chatgpt-store-access.js'
 import { ToolError } from './chatgpt-tools.js'
 
 type Row = Record<string, unknown>
@@ -70,7 +70,7 @@ async function calculate(db: Firestore, tx: Transaction | undefined, uid: string
   const storeRef = db.collection('stores').doc(storeId), ref = db.collection('products').doc(serviceId)
   const read = (r: typeof ref) => tx ? tx.get(r) : r.get()
   const [store, snap, settings] = await Promise.all([read(storeRef), read(ref), read(db.collection('storeSettings').doc(storeId))])
-  if (!store.exists || storeOwner(store.data() || {}, storeId) !== uid) fail('Store owner required')
+  if (!store.exists || !await ownsStore(db, store.data() || {}, storeId, uid, tx)) fail('Store owner required')
   const d = snap.data() || {}
   if (!snap.exists || d.storeId !== storeId || d.itemType !== 'service') return fail('Service not found')
   if ((d.listingType != null && d.listingType !== 'service') || statusForManual.includes(str(d.status).toLowerCase()) ||
@@ -148,7 +148,7 @@ export async function executeServiceDetailTool(db: Firestore, name: string, args
   const requestFingerprint = hash(Object.keys(args).sort().map(key => [key,args[key]]))
   const result = await db.runTransaction(async tx => {
     const [owner, previous] = await Promise.all([tx.get(db.collection('stores').doc(storeId)), tx.get(request)])
-    if (!owner.exists || storeOwner(owner.data() || {},storeId) !== uid) fail('Store owner required')
+    if (!owner.exists || !await ownsStore(db, owner.data() || {}, storeId, uid, tx)) fail('Store owner required')
     if (previous.exists) {
       if (previous.data()?.fingerprint !== requestFingerprint) fail('Request ID already used with different details')
       return {...previous.data()?.result,duplicate:true} as Row
@@ -177,3 +177,4 @@ export async function executeServiceDetailTool(db: Firestore, name: string, args
     message: 'The current service no longer matches this saved revision. Review it again before acting.',
   }) }
 }
+
