@@ -1,5 +1,5 @@
 import { FieldPath, Timestamp, type DocumentData, type Firestore, type Query } from 'firebase-admin/firestore'
-import { storeOwner } from './chatgpt-store-access.js'
+import { ownsStore } from './chatgpt-store-access.js'
 
 type Row = Record<string, unknown>
 const pages = ['students', 'funds_ledger', 'expenses', 'invoices', 'payments', 'upcoming_events', 'sell', 'bulk_email', 'design_studio', 'reports'] as const
@@ -38,7 +38,7 @@ export async function executeWorkspacePageTool(db: Firestore, args: Row, uid?: s
   const store = db.collection('stores').doc(storeId)
   const snap = await store.get()
   const data = snap.data() ?? {}
-  if (!snap.exists || storeOwner(data, storeId) !== uid) throw new WorkspacePageError('Store owner required.')
+  if (!snap.exists || !await ownsStore(db, data, storeId, uid)) throw new WorkspacePageError('Store owner required.')
   const head = { page, storeId, url: origin + paths[page] }
 
   if (args.studentId != null) {
@@ -131,3 +131,4 @@ export async function executeWorkspacePageTool(db: Firestore, args: Row, uid?: s
   })
   return { ...head, rows, coverage, nextCursor: batch.size === 30 ? batch.docs[29].id : null }
 }
+
