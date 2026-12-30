@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { FieldPath, Timestamp, type Firestore } from 'firebase-admin/firestore'
 import { ToolError, availableSlot, iso } from './chatgpt-tools.js'
-import { storeOwner } from './chatgpt-store-access.js'
+import { ownsStore } from './chatgpt-store-access.js'
 
 type Row = Record<string, unknown>
 const fail = (message: string): never => { throw new ToolError(message) }
@@ -63,7 +63,7 @@ export async function executeOwnerBookingTool(db: Firestore, name: string, args:
   const storeRef = db.collection('stores').doc(storeId), product = db.collection('products').doc(serviceId)
   const slots = storeRef.collection('integrationAvailabilitySlots')
   const existingStore = await storeRef.get()
-  if (!existingStore.exists || storeOwner(existingStore.data() || {}, storeId) !== uid) return fail('Store owner required')
+  if (!existingStore.exists || !await ownsStore(db, existingStore.data() || {}, storeId, uid)) return fail('Store owner required')
   if (name === 'list_owner_booking_slots') {
     const service = serviceDetails((await product.get()).data(), storeId)
     let query = slots.where('serviceId', '==', serviceId).orderBy(FieldPath.documentId()).limit(50)
@@ -99,7 +99,7 @@ export async function executeOwnerBookingTool(db: Firestore, name: string, args:
   const ref = storeRef.collection('integrationBookings').doc()
   return db.runTransaction(async tx => {
     const [owner, previous] = await Promise.all([tx.get(storeRef), tx.get(previousRef)])
-    if (!owner.exists || storeOwner(owner.data() || {}, storeId) !== uid) return fail('Store owner required')
+    if (!owner.exists || !await ownsStore(db, owner.data() || {}, storeId, uid, tx)) return fail('Store owner required')
     if (previous.exists) {
       if (previous.data()?.fingerprint !== reqFingerprint) return fail('requestId already used with different details')
       return { ...previous.data()?.result, duplicate: true }
@@ -131,3 +131,4 @@ export async function executeOwnerBookingTool(db: Firestore, name: string, args:
     return result
   })
 }
+

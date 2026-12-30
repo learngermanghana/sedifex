@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { FieldValue, Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore'
-import { storeOwner } from './chatgpt-store-access.js'
+import { ownsStore } from './chatgpt-store-access.js'
 import { ToolError } from './chatgpt-tools.js'
 
 type Row = Record<string, unknown>
@@ -90,7 +90,7 @@ export async function executeStudentTool(db: Firestore, name: string, args: Row,
   const fingerprint = hash(uid, storeId, student)
   if (name === 'preview_store_student') {
     const owner = await store.get()
-    if (!owner.exists || storeOwner(owner.data() || {}, storeId) !== uid) return fail('Store owner required')
+    if (!owner.exists || !await ownsStore(db, owner.data() || {}, storeId, uid)) return fail('Store owner required')
     const label = str(owner.data()?.name ?? owner.data()?.storeName)
     await assertNoStudent(db, storeId, student)
     const previewRevision = randomUUID(), expiresAt = Timestamp.fromMillis(Date.now() + 10 * 60_000)
@@ -115,7 +115,7 @@ export async function executeStudentTool(db: Firestore, name: string, args: Row,
   ].map(([field, value]) => db.collection('chatgpt_student_contact_claims').doc(hash(storeId, field, value)))
   return db.runTransaction(async tx => {
     const [owner, prior] = await Promise.all([tx.get(store), tx.get(request)])
-    if (!owner.exists || storeOwner(owner.data() || {}, storeId) !== uid) return fail('Store owner required')
+    if (!owner.exists || !await ownsStore(db, owner.data() || {}, storeId, uid, tx)) return fail('Store owner required')
     if (prior.exists) {
       if (prior.data()?.fingerprint !== requestFingerprint) return fail('Request ID was already used with other details')
       return { ...prior.data()?.result, duplicate: true }
@@ -148,3 +148,4 @@ export async function executeStudentTool(db: Firestore, name: string, args: Row,
     return result
   })
 }
+
