@@ -54,6 +54,57 @@ describe('master owner branch access', () => {
     const result = await executeTool(db,'list_branch_bookings',{storeId:'branch-a'},owner)
     expect(result.bookings).toMatchObject([{requiresReview:true,customer:{name:null,email:null,phone:null}}])
   })
+  it.each(['bookingId','booking_id'])('deduplicates a checkout linked via %s while retaining the appointment document ID', async (linkField) => {
+    const {db,put} = fixture()
+    put('stores/branch-a/integrationOrders/checkout-doc',{
+      storeId:'branch-a',reference:'payment-ref-2',recordType:'service_booking',
+      [linkField]:'visit',customerName:'Actual Customer A',
+    })
+    put('integrationOrders/checkout-mirror',{
+      storeId:'branch-a',reference:'payment-ref-2',recordType:'service_booking',
+      [linkField]:'visit',customerName:'Actual Customer A',
+    })
+    // Same name is not a valid identifier; an independent appointment stays separate.
+    put('stores/branch-a/integrationBookings/second-visit',{
+      storeId:'branch-a',reference:'ref-2',customerName:'Actual Customer A',
+    })
+    const result = await executeTool(db,'list_branch_bookings',{storeId:'branch-a'},owner)
+    expect(result).toMatchObject({complete:true,bookingCount:2})
+    expect(result.bookings).toContainEqual(expect.objectContaining({
+      bookingId:'visit',source:'storeBookings',reference:'ref-1',requiresReview:false,
+      customer:expect.objectContaining({name:'Actual Customer A'}),
+    }))
+    const appointment = await executeTool(db,'get_store_booking',{storeId:'branch-a',source:'storeBookings',bookingId:'visit'},owner)
+    expect(appointment).toMatchObject({bookingId:'visit',customer:{name:'Actual Customer A'}})
+  })
+  it('flags conflicting names between a booking and its differently referenced checkout order', async () => {
+    const {db,put} = fixture()
+    put('integrationOrders/payment-ref-2',{
+      storeId:'branch-a',reference:'payment-ref-2',recordType:'service_booking',
+      bookingId:'visit',booking_id:'visit',customerName:'Wrong Customer',
+    })
+    const result = await executeTool(db,'list_branch_bookings',{storeId:'branch-a'},owner)
+    expect(result).toMatchObject({complete:true,bookingCount:1,bookings:[{
+      bookingId:'visit',source:'storeBookings',requiresReview:true,customer:{name:null,email:null,phone:null},
+    }]})
+  })
+  it('keeps checkout document IDs callable when the linked appointment document is unavailable', async () => {
+    const {db,put} = fixture()
+    put('stores/branch-c/integrationOrders/checkout-doc',{
+      storeId:'branch-c',reference:'payment-ref-3',recordType:'service_booking',
+      booking_id:'missing-appointment',customerName:'Checkout Customer',
+    })
+    put('integrationOrders/mirror-doc',{
+      storeId:'branch-c',reference:'payment-ref-4',recordType:'service_booking',
+      bookingId:'missing-appointment',customerName:'Checkout Customer',
+    })
+    const result = await executeTool(db,'list_branch_bookings',{storeId:'branch-c'},owner)
+    expect(result).toMatchObject({complete:true,bookingCount:1,bookings:[{
+      bookingId:'checkout-doc',source:'storeOrders',requiresReview:false,
+    }]})
+    expect(await executeTool(db,'get_store_booking',{storeId:'branch-c',source:'storeOrders',bookingId:'checkout-doc'},owner))
+      .toMatchObject({bookingId:'checkout-doc',customer:{name:'Checkout Customer'}})
+  })
   it('aggregates complete branch sales and separates currencies', async () => {
     const {db} = fixture()
     const report = await executeTool(db,'get_branch_sales_report',{storeIds:['branch-a','branch-b','branch-c'],...day},owner)
@@ -91,3 +142,4 @@ describe('master owner branch access', () => {
     expect(get('products/a')?.stockCount).toBe(5)
   })
 })
+

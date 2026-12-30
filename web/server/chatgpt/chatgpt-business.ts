@@ -319,21 +319,35 @@ export async function executeBusinessTool(db: Firestore, name: string, args: Row
     const pages = await Promise.all(sources.map(source => collection(db,storeId,source).where('storeId','==',storeId).orderBy(FieldPath.documentId()).limit(101).get()))
     const base = {storeId,storeName:storeData.name || storeData.storeName || storeId}
     if (pages.some(page => page.size > 100)) return {...base,complete:false,bookings:[],reason:'Too many records for a complete branch list. Use paginated list_store_bookings for all four sources or the Sedifex Bookings dashboard.'}
-    const groups: Row[][] = []
+    // Checkout orders can use a payment reference as their document ID while
+    // retaining the appointment ID in bookingId/booking_id. Keep these keys
+    // separately from the public document ID used by get/manage_store_booking.
+    type GroupEntry = { row: ReturnType<typeof view>; savedIds: string[]; ids: string[] }
+    const groups: GroupEntry[][] = []
     for (const [index,page] of pages.entries()) for (const d of page.docs) {
       const data = d.data()
       if (data.storeId !== storeId || !isBooking(data,sources[index])) continue
       const row = view(d.id,sources[index],data)
-      const matches = groups.filter(group => group.some(existing => existing.bookingId === row.bookingId || (row.reference && existing.reference === row.reference)))
-      const merged = [row,...matches.flat()]
+      const savedIds = [...new Set([str(data.bookingId),str(data.booking_id)].filter(Boolean))]
+      const entry = {row,savedIds,ids:[...new Set([row.bookingId,...savedIds])]}
+      const matches = groups.filter(group => group.some(existing =>
+        existing.ids.some(key => entry.ids.includes(key)) ||
+        (row.reference && existing.row.reference === row.reference)))
+      const merged = [entry,...matches.flat()]
       for (const group of matches) groups.splice(groups.indexOf(group),1)
       groups.push(merged)
     }
     const bookings = groups.map(group => {
-      const canonical = [...group].sort((a,b)=>sources.indexOf(a.source)-sources.indexOf(b.source))[0]
-      const names = [...new Set(group.map(row=>row.customer.name).filter(name=>typeof name==='string' && name.trim()))]
-      const references = [...new Set(group.map(row=>row.reference).filter(Boolean))]
-      const conflict = names.length > 1 || references.length > 1
+      const canonical = [...group].sort((a,b)=>sources.indexOf(a.row.source)-sources.indexOf(b.row.source))[0].row
+      const names = [...new Set(group.map(entry=>entry.row.customer.name).filter(name=>typeof name==='string' && name.trim()))]
+      const savedIds = new Set(group.flatMap(entry=>entry.savedIds))
+      // A separate checkout reference is expected for an explicitly linked
+      // order; only appointment references should agree in a linked group.
+      const hasExplicitLink = group.some(entry=>entry.savedIds.some(key=>
+        group.some(other=>other!==entry && other.ids.includes(key))))
+      const referenceEntries = hasExplicitLink ? group.filter(entry=>entry.row.source.endsWith('Bookings')) : group
+      const references = new Set(referenceEntries.map(entry=>entry.row.reference).filter(Boolean))
+      const conflict = names.length > 1 || savedIds.size > 1 || references.size > 1
       return {...canonical, customer:conflict ? {name:null,email:null,phone:null} : {...canonical.customer,name:names.length===1 ? names[0] : null},requiresReview:conflict}
     })
     return {...base,complete:true,bookings,bookingCount:bookings.length,coverage:sources}
@@ -524,4 +538,5 @@ export async function executeBusinessTool(db: Firestore, name: string, args: Row
     return {...view(ref.id,str(args.source),{...s,...patch}),refundIssued:false}
   })
 }
+
 
